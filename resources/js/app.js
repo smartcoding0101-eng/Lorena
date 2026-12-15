@@ -4720,7 +4720,20 @@ function initGardenStatuses24h() {
     const btnPrev = document.getElementById('btn-status-prev');
     const btnNext = document.getElementById('btn-status-next');
 
+    // Elementos de Comentarios del Visor
+    const btnToggleComments = document.getElementById('btn-toggle-status-comments');
+    const viewerCommentsCount = document.getElementById('status-viewer-comments-count');
+    const commentsDrawer = document.getElementById('status-comments-drawer');
+    const btnCloseComments = document.getElementById('btn-close-status-comments');
+    const commentsList = document.getElementById('status-comments-list');
+    const commentForm = document.getElementById('status-comment-form');
+    const commentAuthorInput = document.getElementById('status-comment-author');
+    const commentBodyInput = document.getElementById('status-comment-body');
+    const commentSubmitBtn = document.getElementById('btn-submit-status-comment');
+    const commentFeedback = document.getElementById('status-comment-feedback');
+
     const STORY_DURATION_MS = 6000; // 6 segundos por estado
+    let isCommentsOpen = false;
     let currentIndex = 0;
     let isPaused = false;
     let progressPct = 0;
@@ -4767,6 +4780,7 @@ function initGardenStatuses24h() {
         article.dataset.timeAgo = st.time_ago || 'Justo ahora';
         article.dataset.remaining = st.remaining_label || '24h';
         article.dataset.expiresAt = st.expires_at_iso || '';
+        article.dataset.commentsCount = String(st.comments_count ?? 0);
         article.setAttribute('aria-label', `Ver estado de Carla: ${st.caption || 'Instante del jardín'}`);
 
         const safeCaption = (st.caption || '')
@@ -4797,7 +4811,12 @@ function initGardenStatuses24h() {
             </div>
             <div class="status-card-bottom">
                 ${safeCaption ? `<p class="status-card-caption">${safeCaption}</p>` : ''}
-                <span class="status-card-time">${st.time_ago || 'Justo ahora'}</span>
+                <div class="status-card-meta-row">
+                    <span class="status-card-time">${st.time_ago || 'Justo ahora'}</span>
+                    <span class="status-card-comments-pill" ${(st.comments_count ?? 0) > 0 ? '' : 'hidden'}>
+                        💬 <span class="status-card-comments-num">${st.comments_count ?? 0}</span>
+                    </span>
+                </div>
             </div>
         `;
         return article;
@@ -5078,7 +5097,12 @@ function initGardenStatuses24h() {
         }
         if (viewerTime) viewerTime.textContent = `${timeAgo} · ⏳ Expira en ${remaining}`;
         if (viewerCaption) viewerCaption.textContent = caption;
-        if (viewerFooter) viewerFooter.hidden = !caption;
+        if (viewerCaption) viewerCaption.hidden = !caption;
+        if (viewerFooter) viewerFooter.hidden = false;
+        if (viewerCommentsCount) {
+            viewerCommentsCount.textContent = activeCard.dataset.commentsCount || '0';
+        }
+        closeCommentsDrawer({ resume: false });
 
         progressPct = 0;
         isPaused = false;
@@ -5106,6 +5130,10 @@ function initGardenStatuses24h() {
     }
 
     function closeStatusViewer() {
+        closeCommentsDrawer({ resume: false });
+        if (viewerVideo) {
+            viewerVideo.pause();
+        }
         stopViewerLoop();
         if (!viewerDialog) return;
         if (typeof viewerDialog.close === 'function') {
@@ -5169,6 +5197,273 @@ function initGardenStatuses24h() {
         }
     });
 
+    // ── Comentarios en Estados 24h ──
+    function setCommentFeedback(msg = '', isError = false) {
+        if (!commentFeedback) return;
+        commentFeedback.textContent = msg;
+        commentFeedback.hidden = !msg;
+        commentFeedback.classList.toggle('is-error', isError);
+    }
+
+    function updateStatusCommentsCount(statusId, count) {
+        const safeCount = Math.max(0, Number(count) || 0);
+        const card = strip.querySelector(`.status-active-item[data-status-id="${statusId}"]`);
+        if (card) {
+            card.dataset.commentsCount = String(safeCount);
+            const pill = card.querySelector('.status-card-comments-pill');
+            const num = card.querySelector('.status-card-comments-num');
+            if (num) num.textContent = String(safeCount);
+            if (pill) pill.hidden = safeCount === 0;
+        }
+        const activeCard = getActiveCards()[currentIndex];
+        if (activeCard && activeCard.dataset.statusId === String(statusId) && viewerCommentsCount) {
+            viewerCommentsCount.textContent = String(safeCount);
+        }
+    }
+
+    function buildCommentElement(comment) {
+        const item = document.createElement('article');
+        item.className = 'status-comment-item';
+        item.dataset.commentId = String(comment.id);
+
+        const head = document.createElement('div');
+        head.className = 'status-comment-head';
+
+        const authorWrap = document.createElement('div');
+        authorWrap.className = 'status-comment-author-wrap';
+
+        const author = document.createElement('strong');
+        author.className = 'status-comment-author';
+        author.textContent = comment.author_name || 'Visitante';
+        authorWrap.appendChild(author);
+
+        if (comment.is_admin_reply) {
+            const badge = document.createElement('span');
+            badge.className = 'status-comment-admin-badge';
+            badge.textContent = 'Admin';
+            authorWrap.appendChild(badge);
+        }
+
+        const rightMeta = document.createElement('div');
+        rightMeta.className = 'status-comment-meta';
+
+        const time = document.createElement('span');
+        time.className = 'status-comment-time';
+        time.textContent = comment.time_ago || 'Justo ahora';
+        rightMeta.appendChild(time);
+
+        if (isAdmin) {
+            const delBtn = document.createElement('button');
+            delBtn.type = 'button';
+            delBtn.className = 'status-comment-delete-btn';
+            delBtn.dataset.deleteComment = String(comment.id);
+            delBtn.title = 'Eliminar comentario';
+            delBtn.setAttribute('aria-label', 'Eliminar comentario');
+            delBtn.textContent = '🗑️';
+            rightMeta.appendChild(delBtn);
+        }
+
+        head.appendChild(authorWrap);
+        head.appendChild(rightMeta);
+
+        const body = document.createElement('p');
+        body.className = 'status-comment-body';
+        body.textContent = comment.body || '';
+
+        item.appendChild(head);
+        item.appendChild(body);
+        return item;
+    }
+
+    function renderCommentsEmpty(text = 'Sé la primera persona en comentar este instante.') {
+        if (!commentsList) return;
+        commentsList.innerHTML = '';
+        const empty = document.createElement('p');
+        empty.className = 'status-comments-empty';
+        empty.textContent = text;
+        commentsList.appendChild(empty);
+    }
+
+    async function loadCommentsForStatus(statusId) {
+        if (!commentsList || !statusId) return;
+        commentsList.innerHTML = '<p class="status-comments-loading">Cargando comentarios...</p>';
+        setCommentFeedback('');
+
+        try {
+            const res = await fetch(`/garden-statuses/${statusId}/comments`, {
+                headers: { 'Accept': 'application/json' }
+            });
+            const data = await res.json();
+            if (!res.ok || !data.success) {
+                renderCommentsEmpty(data.message || 'No se pudieron cargar los comentarios.');
+                return;
+            }
+            const items = Array.isArray(data.comments) ? data.comments : [];
+            updateStatusCommentsCount(statusId, items.length);
+            if (items.length === 0) {
+                renderCommentsEmpty();
+                return;
+            }
+            commentsList.innerHTML = '';
+            items.forEach((c) => commentsList.appendChild(buildCommentElement(c)));
+            commentsList.scrollTop = commentsList.scrollHeight;
+        } catch (err) {
+            console.error('Error al cargar comentarios:', err);
+            renderCommentsEmpty('Ocurrió un error al cargar los comentarios.');
+        }
+    }
+
+    function openCommentsDrawer() {
+        if (!commentsDrawer) return;
+        const activeCard = getActiveCards()[currentIndex];
+        const statusId = activeCard?.dataset.statusId;
+        if (!statusId) return;
+
+        isCommentsOpen = true;
+        isPaused = true;
+        if (btnPause) btnPause.textContent = '▶';
+        if (viewerVideo && viewerVideo.style.display !== 'none') {
+            viewerVideo.pause();
+        }
+
+        commentsDrawer.hidden = false;
+        btnToggleComments?.setAttribute('aria-expanded', 'true');
+
+        if (commentAuthorInput && commentAuthorInput.type !== 'hidden' && !commentAuthorInput.value.trim()) {
+            const savedAuthor = localStorage.getItem('garden_status_comment_author') || '';
+            if (savedAuthor) commentAuthorInput.value = savedAuthor;
+        }
+
+        loadCommentsForStatus(statusId);
+    }
+
+    function closeCommentsDrawer({ resume = true } = {}) {
+        if (!commentsDrawer) return;
+        isCommentsOpen = false;
+        commentsDrawer.hidden = true;
+        btnToggleComments?.setAttribute('aria-expanded', 'false');
+        setCommentFeedback('');
+
+        if (resume && viewerDialog?.open) {
+            isPaused = false;
+            if (btnPause) btnPause.textContent = '⏸';
+            if (viewerVideo && viewerVideo.style.display !== 'none') {
+                viewerVideo.play().catch(() => {});
+            }
+        }
+    }
+
+    btnToggleComments?.addEventListener('click', (e) => {
+        e.stopPropagation();
+        if (isCommentsOpen) {
+            closeCommentsDrawer({ resume: true });
+        } else {
+            openCommentsDrawer();
+        }
+    });
+
+    btnCloseComments?.addEventListener('click', (e) => {
+        e.stopPropagation();
+        closeCommentsDrawer({ resume: true });
+    });
+
+    commentForm?.addEventListener('submit', async (e) => {
+        e.preventDefault();
+        const activeCard = getActiveCards()[currentIndex];
+        const statusId = activeCard?.dataset.statusId;
+        if (!statusId) return;
+
+        const authorName = commentAuthorInput?.value?.trim() || '';
+        const bodyText = commentBodyInput?.value?.trim() || '';
+        if (!authorName || !bodyText) {
+            setCommentFeedback('Completa tu nombre y tu comentario.', true);
+            return;
+        }
+
+        if (commentAuthorInput && commentAuthorInput.type !== 'hidden') {
+            localStorage.setItem('garden_status_comment_author', authorName);
+        }
+
+        if (commentSubmitBtn) {
+            commentSubmitBtn.disabled = true;
+            commentSubmitBtn.textContent = 'Enviando...';
+        }
+        setCommentFeedback('');
+
+        try {
+            const res = await fetch(`/garden-statuses/${statusId}/comments`, {
+                method: 'POST',
+                headers: {
+                    'Content-Type': 'application/json',
+                    'X-CSRF-TOKEN': csrfToken,
+                    'Accept': 'application/json'
+                },
+                body: JSON.stringify({
+                    author_name: authorName,
+                    body: bodyText
+                })
+            });
+            const data = await res.json();
+            if (!res.ok || !data.success) {
+                const firstErr = data?.errors ? Object.values(data.errors).flat()[0] : null;
+                setCommentFeedback(firstErr || data.message || 'No se pudo publicar el comentario.', true);
+                return;
+            }
+
+            if (commentsList?.querySelector('.status-comments-empty')) {
+                commentsList.innerHTML = '';
+            }
+            if (data.comment && commentsList) {
+                commentsList.appendChild(buildCommentElement(data.comment));
+                commentsList.scrollTop = commentsList.scrollHeight;
+            }
+            if (commentBodyInput) commentBodyInput.value = '';
+            updateStatusCommentsCount(statusId, data.comments_count ?? (Number(activeCard.dataset.commentsCount || 0) + 1));
+        } catch (err) {
+            console.error('Error al publicar comentario:', err);
+            setCommentFeedback('Error de conexión al publicar comentario.', true);
+        } finally {
+            if (commentSubmitBtn) {
+                commentSubmitBtn.disabled = false;
+                commentSubmitBtn.textContent = 'Enviar';
+            }
+        }
+    });
+
+    commentsList?.addEventListener('click', async (e) => {
+        const delBtn = e.target.closest('[data-delete-comment]');
+        if (!delBtn || !isAdmin) return;
+
+        const commentId = delBtn.dataset.deleteComment;
+        const activeCard = getActiveCards()[currentIndex];
+        const statusId = activeCard?.dataset.statusId;
+        if (!commentId) return;
+
+        delBtn.disabled = true;
+        try {
+            const res = await fetch(`/admin/garden-status-comments/${commentId}`, {
+                method: 'DELETE',
+                headers: {
+                    'X-CSRF-TOKEN': csrfToken,
+                    'Accept': 'application/json'
+                }
+            });
+            const data = await res.json();
+            if (res.ok && data.success) {
+                delBtn.closest('.status-comment-item')?.remove();
+                if (commentsList.children.length === 0) {
+                    renderCommentsEmpty();
+                }
+                if (statusId) {
+                    updateStatusCommentsCount(statusId, data.comments_count ?? 0);
+                }
+            }
+        } catch (err) {
+            console.error('Error al eliminar comentario:', err);
+            delBtn.disabled = false;
+        }
+    });
+
     // Mantener presionado sobre la imagen pausa el estado (como en WhatsApp)
     const viewerStage = document.getElementById('status-viewer-stage');
     viewerStage?.addEventListener('pointerdown', (e) => {
@@ -5177,6 +5472,7 @@ function initGardenStatuses24h() {
         if (btnPause) btnPause.textContent = '▶';
     });
     viewerStage?.addEventListener('pointerup', (e) => {
+        if (isCommentsOpen) return;
         if (e.target.closest('button')) return;
         isPaused = false;
         if (btnPause) btnPause.textContent = '⏸';

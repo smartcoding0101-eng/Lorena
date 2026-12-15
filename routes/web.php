@@ -206,6 +206,7 @@ Route::middleware(['auth', 'admin'])->prefix('admin')->name('admin.')->group(fun
     // ── Estados Efímeros 24h (Estilo WhatsApp en Inicio) ──
     Route::post('garden-statuses', [\App\Http\Controllers\GardenStatusController::class, 'store'])->name('garden-statuses.store');
     Route::delete('garden-statuses/{gardenStatus}', [\App\Http\Controllers\GardenStatusController::class, 'destroy'])->name('garden-statuses.destroy');
+    Route::delete('garden-status-comments/{gardenStatusComment}', [\App\Http\Controllers\GardenStatusCommentController::class, 'destroy'])->name('garden-status-comments.destroy');
 
     // ── Bóveda Familiar "Mi Familia" (Zafiro del Mapa · Exclusivo Admin) ──
     Route::get('family-sanctuary', [\App\Http\Controllers\FamilySanctuaryController::class, 'index'])->name('family-sanctuary.index');
@@ -236,6 +237,10 @@ Route::get('/season-audios', [\App\Http\Controllers\SeasonAudioController::class
 
 // Ruta pública para leer los Estados Efímeros activos (< 24h)
 Route::get('/garden-statuses', [\App\Http\Controllers\GardenStatusController::class, 'index'])->name('garden-statuses.index');
+Route::get('/garden-statuses/{gardenStatus}/comments', [\App\Http\Controllers\GardenStatusCommentController::class, 'index'])->name('garden-statuses.comments.index');
+Route::post('/garden-statuses/{gardenStatus}/comments', [\App\Http\Controllers\GardenStatusCommentController::class, 'store'])
+    ->middleware('throttle:20,1')
+    ->name('garden-statuses.comments.store');
 
 // Ruta pública de respaldo para servir archivos de almacenamiento público
 Route::get('/storage/{path}', function (string $path) {

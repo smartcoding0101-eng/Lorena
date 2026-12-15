@@ -19,6 +19,7 @@ class GardenStatusController extends Controller
     public function index(): JsonResponse
     {
         $statuses = GardenStatus::active()
+            ->withCount('comments')
             ->orderBy('created_at', 'asc')
             ->get();
 
@@ -71,7 +72,7 @@ class GardenStatusController extends Controller
 
         foreach ($files as $uploadedFile) {
             $ext = strtolower($uploadedFile->getClientOriginalExtension() ?: 'jpg');
-            $isVideo = in_array($ext, ['mp4', 'webm', 'mov', 'quicktime'], true) 
+            $isVideo = in_array($ext, ['mp4', 'webm', 'mov', 'quicktime'], true)
                 || str_starts_with((string)$uploadedFile->getMimeType(), 'video/');
 
             $mediaType = $isVideo ? 'video' : 'image';
@@ -86,7 +87,7 @@ class GardenStatusController extends Controller
                 'expires_at' => $expiresAt,
             ]);
 
-            $created[] = $status->fresh();
+            $created[] = $status->fresh()->loadCount('comments');
         }
 
         return response()->json([

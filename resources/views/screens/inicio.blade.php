@@ -219,6 +219,7 @@
                              data-time-ago="{{ $status->time_ago }}"
                              data-remaining="{{ $status->remaining_label }}"
                              data-expires-at="{{ $status->expires_at_iso }}"
+                             data-comments-count="{{ (int) ($status->comments_count ?? 0) }}"
                              aria-label="Ver estado de Carla: {{ $status->caption ?: 'Instante del jardín' }}">
                         <!-- Fondo difuminado + miniatura autoajustada (foto o video) -->
                         @if($isStatusVideo)
@@ -253,7 +254,12 @@
                             @if($status->caption)
                             <p class="status-card-caption">{{ $status->caption }}</p>
                             @endif
-                            <span class="status-card-time">{{ $status->time_ago }}</span>
+                            <div class="status-card-meta-row">
+                                <span class="status-card-time">{{ $status->time_ago }}</span>
+                                <span class="status-card-comments-pill" @if((int) ($status->comments_count ?? 0) === 0) hidden @endif>
+                                    💬 <span class="status-card-comments-num">{{ (int) ($status->comments_count ?? 0) }}</span>
+                                </span>
+                            </div>
                         </div>
                     </article>
                     @endforeach
@@ -385,10 +391,63 @@
                         <button type="button" class="status-viewer-nav status-nav-next" id="btn-status-next" aria-label="Siguiente estado">›</button>
                     </div>
 
-                    <!-- Pie con frase / leyenda -->
+                    <!-- Pie con frase / leyenda y botón de comentarios -->
                     <footer class="status-viewer-footer" id="status-viewer-footer">
                         <p class="status-viewer-caption" id="status-viewer-caption"></p>
+                        <div class="status-viewer-actions-row">
+                            <button type="button" class="status-comments-toggle-btn" id="btn-toggle-status-comments" aria-expanded="false" aria-controls="status-comments-drawer">
+                                <span aria-hidden="true">💬</span>
+                                <span>Comentarios</span>
+                                <span class="status-comments-count-badge" id="status-viewer-comments-count">0</span>
+                            </button>
+                        </div>
                     </footer>
+
+                    <!-- Cajón deslizable de comentarios del estado -->
+                    <section class="status-comments-drawer" id="status-comments-drawer" aria-label="Comentarios del estado" hidden>
+                        <header class="status-comments-drawer-header">
+                            <div class="status-comments-drawer-title">
+                                <span>💬 Comentarios</span>
+                                <span class="status-comments-drawer-sub">Visibles durante 24h</span>
+                            </div>
+                            <button type="button" class="status-viewer-ctrl-btn" id="btn-close-status-comments" aria-label="Cerrar comentarios">✕</button>
+                        </header>
+
+                        <div class="status-comments-list" id="status-comments-list" role="log" aria-live="polite"></div>
+
+                        <form class="status-comment-form" id="status-comment-form">
+                            @guest
+                            <input type="text"
+                                   class="status-comment-author-input"
+                                   id="status-comment-author"
+                                   name="author_name"
+                                   maxlength="80"
+                                   placeholder="Tu nombre o apodo..."
+                                   autocomplete="name"
+                                   required>
+                            @else
+                            <input type="hidden"
+                                   id="status-comment-author"
+                                   name="author_name"
+                                   value="{{ auth()->user()->name }}">
+                            <div class="status-comment-logged-as">
+                                Comentando como <strong>{{ auth()->user()->name }}</strong>
+                            </div>
+                            @endguest
+                            <div class="status-comment-input-row">
+                                <input type="text"
+                                       class="status-comment-body-input"
+                                       id="status-comment-body"
+                                       name="body"
+                                       maxlength="500"
+                                       placeholder="Escribe un comentario..."
+                                       autocomplete="off"
+                                       required>
+                                <button type="submit" class="status-comment-submit-btn" id="btn-submit-status-comment">Enviar</button>
+                            </div>
+                            <p class="status-comment-feedback" id="status-comment-feedback" hidden></p>
+                        </form>
+                    </section>
                 </div>
             </dialog>
 

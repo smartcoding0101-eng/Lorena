@@ -39,7 +39,7 @@ class HomeController extends Controller
             }
         }
 
-        
+
         if (Schema::hasTable('garden_gallery_items') && ! app()->runningUnitTests() && GardenGalleryItem::count() === 0) {
             \Database\Seeders\DynamicGardenContentSeeder::seedGallery();
         }
@@ -125,7 +125,10 @@ class HomeController extends Controller
             if (!app()->runningUnitTests() && GardenStatus::active()->count() === 0) {
                 $this->ensureDefaultGardenStatuses();
             }
-            $activeStatuses = GardenStatus::active()->orderBy('created_at', 'asc')->get();
+            $activeStatuses = GardenStatus::active()
+                ->withCount('comments')
+                ->orderBy('created_at', 'asc')
+                ->get();
         }
 
         $isFamilyAdmin = auth()->check() && ((auth()->user()->is_admin ?? false) || in_array(auth()->id(), [1, 2], true));
