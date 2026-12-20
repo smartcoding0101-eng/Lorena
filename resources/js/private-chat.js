@@ -42,8 +42,10 @@ export function initPrivateChatSystem() {
     const wallpaperInput = document.getElementById('pchat-wallpaper-input');
     const wallpaperDimInput = document.getElementById('pchat-wallpaper-dim');
     const wallpaperClearBtn = document.getElementById('pchat-wallpaper-clear');
+    const wallpaperBlurEl = document.getElementById('pchat-wallpaper-blur');
     const wallpaperBgEl = document.getElementById('pchat-wallpaper-bg');
     const wallpaperScrimEl = document.getElementById('pchat-wallpaper-scrim');
+    const wallpaperFitBtns = document.querySelectorAll('[data-wp-fit]');
     const unpairBtn = document.getElementById('pchat-unpair-btn');
     const closeRoomBtn = document.getElementById('pchat-close-room-btn');
     const historyBar = document.getElementById('pchat-history-bar');
@@ -691,16 +693,29 @@ export function initPrivateChatSystem() {
         if (!wallpaperBgEl || !wp) return;
         const url = wp.url || null;
         const dim = typeof wp.dim === 'number' ? wp.dim : 0.25;
+        const fit = wp.fit === 'cover' ? 'cover' : 'contain';
 
         if (url) {
             wallpaperBgEl.style.backgroundImage = `url('${url}')`;
             wallpaperBgEl.classList.add('has-custom-wallpaper');
+            wallpaperBgEl.classList.toggle('is-cover', fit === 'cover');
+            if (wallpaperBlurEl) {
+                wallpaperBlurEl.style.backgroundImage = `url('${url}')`;
+                wallpaperBlurEl.classList.toggle('is-visible', fit !== 'cover');
+            }
             if (wallpaperClearBtn) wallpaperClearBtn.hidden = false;
         } else {
             wallpaperBgEl.style.backgroundImage = '';
-            wallpaperBgEl.classList.remove('has-custom-wallpaper');
+            wallpaperBgEl.classList.remove('has-custom-wallpaper', 'is-cover');
+            if (wallpaperBlurEl) {
+                wallpaperBlurEl.style.backgroundImage = '';
+                wallpaperBlurEl.classList.remove('is-visible');
+            }
             if (wallpaperClearBtn) wallpaperClearBtn.hidden = true;
         }
+        wallpaperFitBtns.forEach((btn) => {
+            btn.classList.toggle('is-active', btn.dataset.wpFit === fit);
+        });
         if (wallpaperScrimEl) {
             wallpaperScrimEl.style.opacity = url ? String(dim) : '0';
         }
@@ -708,6 +723,30 @@ export function initPrivateChatSystem() {
             wallpaperDimInput.value = String(dim);
         }
     }
+
+    wallpaperFitBtns.forEach((btn) => {
+        btn.addEventListener('click', async () => {
+            const fit = btn.dataset.wpFit === 'cover' ? 'cover' : 'contain';
+            wallpaperFitBtns.forEach((b) => b.classList.toggle('is-active', b.dataset.wpFit === fit));
+            if (wallpaperBgEl) wallpaperBgEl.classList.toggle('is-cover', fit === 'cover');
+            if (wallpaperBlurEl && wallpaperBgEl?.classList.contains('has-custom-wallpaper')) {
+                wallpaperBlurEl.classList.toggle('is-visible', fit !== 'cover');
+            }
+            try {
+                const res = await fetch('/private-chat/wallpaper', {
+                    method: 'POST',
+                    headers: {
+                        'Content-Type': 'application/json',
+                        'X-CSRF-TOKEN': getCsrf(),
+                        'Accept': 'application/json',
+                    },
+                    body: JSON.stringify({ fit }),
+                });
+                const data = await res.json();
+                if (res.ok && data.wallpaper) applyWallpaper(data.wallpaper);
+            } catch (_) {}
+        });
+    });
 
     wallpaperBtn?.addEventListener('click', () => {
         if (!wallpaperPanel) return;

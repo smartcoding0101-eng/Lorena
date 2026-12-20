@@ -222,13 +222,20 @@ class PrivateChatAndStatusMediaTest extends TestCase
             'wallpaper' => $wallpaperFile,
             'dim' => 0.45,
         ])->assertOk()
-            ->assertJsonPath('wallpaper.dim', 0.45);
+            ->assertJsonPath('wallpaper.dim', 0.45)
+            ->assertJsonPath('wallpaper.fit', 'contain');
 
         $this->assertNotEmpty($wpRes->json('wallpaper.url'));
 
+        $this->postJson('/private-chat/wallpaper', [
+            'fit' => 'cover',
+        ])->assertOk()
+            ->assertJsonPath('wallpaper.fit', 'cover');
+
         $this->getJson('/private-chat/messages')
             ->assertOk()
-            ->assertJsonPath('wallpaper.dim', 0.45);
+            ->assertJsonPath('wallpaper.dim', 0.45)
+            ->assertJsonPath('wallpaper.fit', 'cover');
 
         $this->deleteJson('/private-chat/wallpaper')
             ->assertOk()

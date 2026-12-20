@@ -90,6 +90,10 @@
                         <span>📁 Elegir foto</span>
                         <input type="file" id="pchat-wallpaper-input" accept="image/jpeg,image/png,image/webp,image/gif" hidden>
                     </label>
+                    <div class="pchat-wp-fit-group" role="group" aria-label="Ajuste de imagen">
+                        <button type="button" class="pchat-wp-fit-btn is-active" data-wp-fit="contain" title="Mostrar toda la imagen completa sin recortes">🖼️ Completa</button>
+                        <button type="button" class="pchat-wp-fit-btn" data-wp-fit="cover" title="Rellenar todo el fondo">⛶ Cubrir</button>
+                    </div>
                     <div class="pchat-wp-dim-wrap">
                         <label for="pchat-wallpaper-dim">Contraste</label>
                         <input type="range" id="pchat-wallpaper-dim" min="0" max="0.80" step="0.05" value="0.25">
@@ -103,9 +107,9 @@
             </div>
 
             <div class="pchat-messages-stage">
-                <div class="pchat-wallpaper-bg" id="pchat-wallpaper-bg" aria-hidden="true">
-                    <div class="pchat-wallpaper-scrim" id="pchat-wallpaper-scrim"></div>
-                </div>
+                <div class="pchat-wallpaper-blur" id="pchat-wallpaper-blur" aria-hidden="true"></div>
+                <div class="pchat-wallpaper-bg" id="pchat-wallpaper-bg" aria-hidden="true"></div>
+                <div class="pchat-wallpaper-scrim" id="pchat-wallpaper-scrim" aria-hidden="true"></div>
                 <div class="pchat-messages-list" id="pchat-messages-list" role="log" aria-live="polite"></div>
             </div>
 

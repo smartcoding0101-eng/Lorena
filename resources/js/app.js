@@ -25,6 +25,7 @@ import { initHeroMotion } from './hero-motion.js';
 import { openStickerPicker, closeStickerPicker, positionReactionPalette } from './stickers-catalog.js';
 import { createVoiceRecorderController, buildWhatsAppAudioBubble, formatAudioSeconds } from './voice-recorder.js';
 import { initPrivateChatSystem } from './private-chat.js';
+import '../css/private-chat-wallpaper.css';
 import { initAdminCommentNotifications } from './admin-notifications.js';
 
 

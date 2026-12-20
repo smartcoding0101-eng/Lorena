@@ -637,6 +637,7 @@ class PrivateChatController extends Controller
         $validated = $request->validate([
             'wallpaper' => ['nullable', 'file', 'max:15360'],
             'dim' => ['nullable', 'numeric', 'min:0', 'max:0.85'],
+            'fit' => ['nullable', 'string', 'in:contain,cover'],
         ]);
 
         if ($request->hasFile('wallpaper')) {
@@ -660,6 +661,10 @@ class PrivateChatController extends Controller
 
         if (array_key_exists('dim', $validated) && $validated['dim'] !== null) {
             GardenSetting::setValue('private_chat_wallpaper_dim', (string) round((float) $validated['dim'], 2));
+        }
+
+        if (! empty($validated['fit'])) {
+            GardenSetting::setValue('private_chat_wallpaper_fit', $validated['fit']);
         }
 
         return response()->json([
@@ -698,10 +703,15 @@ class PrivateChatController extends Controller
         $path = trim((string) (GardenSetting::getValue('private_chat_wallpaper_path') ?? ''));
         $dim = (float) (GardenSetting::getValue('private_chat_wallpaper_dim', '0.25') ?? '0.25');
         $dim = max(0, min(0.85, $dim));
+        $fit = GardenSetting::getValue('private_chat_wallpaper_fit', 'contain');
+        if (! in_array($fit, ['contain', 'cover'], true)) {
+            $fit = 'contain';
+        }
 
         return [
             'url' => $path !== '' ? asset('storage/' . ltrim($path, '/')) : null,
             'dim' => $dim,
+            'fit' => $fit,
         ];
     }
 
