@@ -161,12 +161,17 @@
 
             @php
                 $isStatusAdmin = auth()->check() && ((auth()->user()->is_admin ?? false) || in_array(auth()->id(), [1, 2], true));
+                $canUploadStatus = $isStatusAdmin || ($allowGuestStatuses ?? true);
                 $statusesList = isset($activeStatuses) ? $activeStatuses : collect();
             @endphp
             <!-- Franja de Estados Efímeros 24h (Estilo WhatsApp · Autoajuste Inteligente) -->
             <div class="content-width home-statuses-wrapper"
                  id="home-statuses-section"
-                 data-is-admin="{{ $isStatusAdmin ? '1' : '0' }}">
+                 data-is-admin="{{ $isStatusAdmin ? '1' : '0' }}"
+                 data-can-upload="{{ $canUploadStatus ? '1' : '0' }}"
+                 data-allow-guest="{{ ($allowGuestStatuses ?? true) ? '1' : '0' }}"
+                 data-admin-online="{{ ($adminPresence['is_online'] ?? false) ? '1' : '0' }}"
+                 data-admin-presence="{{ $adminPresence['label'] ?? 'Últ. vez desconectado' }}">
 
                 <div class="statuses-strip-header">
                     <div class="statuses-strip-title-wrap">
@@ -174,20 +179,16 @@
                         <span class="statuses-eyebrow">INSTANTES EFÍMEROS · 24 HORAS</span>
                         <span class="statuses-count-pill" id="home-statuses-count-pill">{{ $statusesList->count() }} {{ $statusesList->count() === 1 ? 'estado activo' : 'estados activos' }}</span>
                     </div>
-                    @if($isStatusAdmin)
+                    @if($canUploadStatus)
                     <button type="button" class="statuses-quick-add-btn" id="btn-header-add-status">
                         <span aria-hidden="true">＋</span> Subir estado (24h)
                     </button>
-                    @else
-                    <a href="{{ route('login') }}" class="statuses-quick-add-btn" style="text-decoration: none;">
-                        <span aria-hidden="true">＋</span> Subir estado (24h)
-                    </a>
                     @endif
                 </div>
 
                 <div class="home-statuses-strip" id="home-statuses-strip" aria-label="Estados de 24 horas del Jardín de Carla">
-                    @if($isStatusAdmin)
-                    <!-- Tarjeta del Administrador para Subir Estado Directamente desde Inicio -->
+                    @if($canUploadStatus)
+                    <!-- Tarjeta para Subir Estado Directamente desde Inicio (Admin o Invitado si está habilitado) -->
                     <button type="button" class="status-story-card status-create-card" id="btn-open-status-uploader" aria-label="Subir nuevo estado de 24 horas">
                         <div class="status-create-ring-wrap">
                             <span class="status-create-plus" aria-hidden="true">＋</span>
@@ -195,14 +196,6 @@
                         <strong class="status-create-title">Nuevo Estado</strong>
                         <span class="status-create-sub">Autoajuste · 24h</span>
                     </button>
-                    @else
-                    <a href="{{ route('login') }}" class="status-story-card status-create-card" style="text-decoration: none;" aria-label="Iniciar sesión como administrador para subir un estado de 24 horas">
-                        <div class="status-create-ring-wrap">
-                            <span class="status-create-plus" aria-hidden="true">＋</span>
-                        </div>
-                        <strong class="status-create-title">Nuevo Estado</strong>
-                        <span class="status-create-sub">Admin · Autoajuste 24h</span>
-                    </a>
                     @endif
 
                     @foreach($statusesList as $status)
@@ -219,8 +212,10 @@
                              data-time-ago="{{ $status->time_ago }}"
                              data-remaining="{{ $status->remaining_label }}"
                              data-expires-at="{{ $status->expires_at_iso }}"
+                             data-author-name="{{ $status->display_author }}"
+                             data-is-guest="{{ $status->is_guest ? '1' : '0' }}"
                              data-comments-count="{{ (int) ($status->comments_count ?? 0) }}"
-                             aria-label="Ver estado de Carla: {{ $status->caption ?: 'Instante del jardín' }}">
+                             aria-label="Ver estado de {{ $status->display_author }}: {{ $status->caption ?: 'Instante del jardín' }}">
                         <!-- Fondo difuminado + miniatura autoajustada (foto o video) -->
                         @if($isStatusVideo)
                             <div class="status-card-bg-blur status-video-bg-blur">
@@ -249,8 +244,9 @@
                             @endif
                         </div>
 
-                        <!-- Pie con frase y tiempo relativo -->
+                        <!-- Pie con autor, frase y tiempo relativo -->
                         <div class="status-card-bottom">
+                            <span class="status-card-author-tag">{{ $status->is_guest ? '🌸 ' : '🌹 ' }}{{ $status->display_author }}</span>
                             @if($status->caption)
                             <p class="status-card-caption">{{ $status->caption }}</p>
                             @endif
@@ -275,7 +271,7 @@
                                 <span class="status-empty-desc">Los instantes compartidos florecen aquí durante 24 horas antes de convertirse en recuerdos eternos.</span>
                             </div>
                         </div>
-                        @if($isStatusAdmin)
+                        @if($canUploadStatus)
                         <button type="button" class="status-empty-action-btn" onclick="document.getElementById('btn-open-status-uploader')?.click()">
                             <span>✦ Publicar el primer instante</span>
                         </button>
@@ -284,7 +280,7 @@
                 </div>
             </div>
 
-            @if($isStatusAdmin)
+            @if($canUploadStatus)
             <!-- Modal de Subida de Estados WhatsApp Premium (Fotos & Videos con Autoajuste) -->
             <dialog class="status-upload-dialog" id="garden-status-upload-dialog" aria-labelledby="status-upload-title">
                 <div class="status-upload-card">
@@ -329,7 +325,19 @@
                             </div>
                         </label>
 
-                        <!-- Input de Leyenda Estilo WhatsApp -->
+                        <!-- Input de Nombre (solo para invitados) y Leyenda Estilo WhatsApp -->
+                        @if(!$isStatusAdmin)
+                        <div class="status-upload-field" style="padding-bottom: 0;">
+                            <label for="status-upload-author" class="status-caption-label">
+                                <span>Tu nombre o apodo</span>
+                                <span class="status-caption-counter">Visible en tu estado</span>
+                            </label>
+                            <div class="status-caption-input-wrap">
+                                <input type="text" id="status-upload-author" name="author_name" maxlength="80" placeholder="Ej. Ana, Carlos, Lucía..." autocomplete="name" required>
+                            </div>
+                        </div>
+                        @endif
+
                         <div class="status-upload-field">
                             <label for="status-upload-caption" class="status-caption-label">
                                 <span>Añadir un pensamiento o frase</span>
@@ -340,8 +348,8 @@
                                 <div class="status-quick-emojis">
                                     <button type="button" class="btn-quick-emoji" data-emoji="🌹">🌹</button>
                                     <button type="button" class="btn-quick-emoji" data-emoji="✨">✨</button>
-                                    <button type="button" class="btn-quick-emoji" data-emoji="💖">💖</button>
-                                    <button type="button" class="btn-quick-emoji" data-emoji="🌸">🌸</button>
+                                    <button type="button" class="btn-quick-emoji" data-emoji="😂">😂</button>
+                                    <button type="button" class="btn-emoji-picker-trigger" id="btn-status-caption-emoji" data-emoji-target="status-upload-caption" title="Más emojis" aria-label="Abrir selector de emojis">😊+</button>
                                 </div>
                             </div>
                         </div>
@@ -367,10 +375,13 @@
                     <!-- Cabecera del visor -->
                     <header class="status-viewer-header">
                         <div class="status-viewer-author">
-                            <span class="status-viewer-avatar">🌹</span>
+                            <span class="status-viewer-avatar" id="status-viewer-avatar">🌹</span>
                             <div class="status-viewer-meta">
-                                <strong>El Jardín de Carla</strong>
+                                <strong id="status-viewer-author-name">El Jardín de Carla</strong>
                                 <span id="status-viewer-time">Justo ahora · ⏳ 24h</span>
+                                <span class="status-presence-pill {{ ($adminPresence['is_online'] ?? false) ? 'is-online' : '' }}" id="status-viewer-presence">
+                                    {{ ($adminPresence['is_online'] ?? false) ? '🟢 ' : '🕒 ' }}{{ $adminPresence['label'] ?? 'Últ. vez desconectado' }}
+                                </span>
                             </div>
                         </div>
                         <div class="status-viewer-controls">
@@ -403,53 +414,93 @@
                         </div>
                     </footer>
 
-                    <!-- Cajón deslizable de comentarios del estado -->
-                    <section class="status-comments-drawer" id="status-comments-drawer" aria-label="Comentarios del estado" hidden>
+                    <!-- Cajón deslizable de comentarios del estado (Chat en vivo profesional) -->
+                    <section class="status-comments-drawer" id="status-comments-drawer" aria-label="Chat del estado en vivo" hidden>
                         <header class="status-comments-drawer-header">
                             <div class="status-comments-drawer-title">
-                                <span>💬 Comentarios</span>
-                                <span class="status-comments-drawer-sub">Visibles durante 24h</span>
+                                <span>💬 Chat en vivo</span>
+                                <span class="status-presence-pill {{ ($adminPresence['is_online'] ?? false) ? 'is-online' : '' }}" id="status-chat-presence">
+                                    {{ ($adminPresence['is_online'] ?? false) ? '🟢 ' : '🕒 ' }}{{ $adminPresence['label'] ?? 'Últ. vez desconectado' }}
+                                </span>
                             </div>
-                            <button type="button" class="status-viewer-ctrl-btn" id="btn-close-status-comments" aria-label="Cerrar comentarios">✕</button>
+                            <button type="button" class="status-viewer-ctrl-btn" id="btn-close-status-comments" aria-label="Cerrar chat">✕</button>
                         </header>
 
                         <div class="status-comments-list" id="status-comments-list" role="log" aria-live="polite"></div>
 
                         <form class="status-comment-form" id="status-comment-form">
+                            <div class="status-chat-context-banner" id="status-reply-preview" hidden>
+                                <div class="status-chat-context-text">
+                                    <span>↩ Respondiendo a <strong id="status-reply-author"></strong>:</span>
+                                    <small id="status-reply-snippet"></small>
+                                </div>
+                                <button type="button" class="status-chat-context-close" id="btn-cancel-reply" aria-label="Cancelar respuesta">✕</button>
+                            </div>
+
+                            <div class="status-chat-context-banner is-editing" id="status-edit-banner" hidden>
+                                <div class="status-chat-context-text">
+                                    <span>✏️ Editando comentario</span>
+                                    <small>Los cambios se actualizarán en vivo</small>
+                                </div>
+                                <button type="button" class="status-chat-context-close" id="btn-cancel-edit" aria-label="Cancelar edición">✕</button>
+                            </div>
+
                             @guest
-                            <input type="text"
-                                   class="status-comment-author-input"
-                                   id="status-comment-author"
-                                   name="author_name"
-                                   maxlength="80"
-                                   placeholder="Tu nombre o apodo..."
-                                   autocomplete="name"
-                                   required>
+                            <div class="status-guest-identity-bar" id="status-guest-identity-bar">
+                                <div class="status-guest-chip" id="status-guest-chip" hidden>
+                                    <span>👤 <strong id="status-guest-chip-name"></strong></span>
+                                    <button type="button" class="status-guest-chip-edit" id="btn-edit-guest-name">Cambiar</button>
+                                </div>
+                                <input type="text"
+                                       class="status-comment-author-input"
+                                       id="status-comment-author"
+                                       name="author_name"
+                                       maxlength="80"
+                                       placeholder="Tu nombre o apodo para el chat..."
+                                       autocomplete="name"
+                                       required>
+                            </div>
                             @else
                             <input type="hidden"
                                    id="status-comment-author"
                                    name="author_name"
                                    value="{{ auth()->user()->name }}">
                             <div class="status-comment-logged-as">
-                                Comentando como <strong>{{ auth()->user()->name }}</strong>
+                                Conectado como <strong>{{ auth()->user()->name }}</strong>
                             </div>
                             @endguest
-                            <div class="status-comment-input-row">
+                            <div class="status-composer-pill">
+                                <button type="button" class="status-composer-emoji-btn btn-emoji-picker-trigger" id="btn-status-chat-emoji" data-emoji-target="status-comment-body" title="Insertar emoji" aria-label="Insertar emoji">😊</button>
                                 <input type="text"
                                        class="status-comment-body-input"
                                        id="status-comment-body"
                                        name="body"
                                        maxlength="500"
-                                       placeholder="Escribe un comentario..."
+                                       placeholder="Escribe un mensaje..."
                                        autocomplete="off"
                                        required>
-                                <button type="submit" class="status-comment-submit-btn" id="btn-submit-status-comment">Enviar</button>
+                                <button type="submit" class="status-comment-submit-btn" id="btn-submit-status-comment" aria-label="Enviar mensaje">
+                                    <span>Enviar</span>
+                                    <span aria-hidden="true">➤</span>
+                                </button>
                             </div>
-                            <p class="status-comment-feedback" id="status-comment-feedback" hidden></p>
+                            <div class="status-comment-form-footer">
+                                <p class="status-comment-feedback" id="status-comment-feedback" hidden></p>
+                                <span class="status-comment-char-counter" id="status-comment-char-counter">0 / 500</span>
+                            </div>
                         </form>
                     </section>
                 </div>
             </dialog>
+
+            <!-- Selector de Emojis Compartido (Plantilla con Buscador, Más Usados y Categorías) -->
+            <div class="garden-emoji-picker" id="garden-emoji-picker" role="dialog" aria-label="Selector de emojis" hidden>
+                <div class="garden-emoji-search-wrap">
+                    <input type="search" class="garden-emoji-search" id="garden-emoji-search" placeholder="Buscar emoji (risa, triste, amor, flor...)" autocomplete="off">
+                </div>
+                <div class="garden-emoji-tabs" id="garden-emoji-tabs" role="tablist"></div>
+                <div class="garden-emoji-grid" id="garden-emoji-grid"></div>
+            </div>
 
             <!-- Sección Editorial: Rincones que esperan por ti -->
             <section class="home-discover content-width" aria-labelledby="discover-title">

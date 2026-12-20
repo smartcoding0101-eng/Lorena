@@ -17,6 +17,13 @@ class GardenTrafficController extends Controller
      */
     public function ping(Request $request): JsonResponse
     {
+        if ($request->user()) {
+            $user = $request->user();
+            if (! $user->last_seen_at || $user->last_seen_at->lt(now()->subSeconds(20))) {
+                $user->forceFill(['last_seen_at' => now()])->saveQuietly();
+            }
+        }
+
         try {
             $data = $request->validate([
                 'visitor_uuid' => ['nullable', 'string', 'max:64'],

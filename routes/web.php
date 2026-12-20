@@ -235,12 +235,21 @@ Route::post('/family-sanctuary/unlock', [\App\Http\Controllers\FamilySanctuaryCo
 // Ruta pública para cargar los audios reales de cada estación en el reproductor de clima
 Route::get('/season-audios', [\App\Http\Controllers\SeasonAudioController::class, 'index'])->name('season-audios.public');
 
-// Ruta pública para leer los Estados Efímeros activos (< 24h)
+// Ruta pública para leer/publicar Estados Efímeros activos (< 24h) y su chat en vivo
 Route::get('/garden-statuses', [\App\Http\Controllers\GardenStatusController::class, 'index'])->name('garden-statuses.index');
+Route::post('/garden-statuses', [\App\Http\Controllers\GardenStatusController::class, 'store'])
+    ->middleware('throttle:10,1')
+    ->name('garden-statuses.store');
 Route::get('/garden-statuses/{gardenStatus}/comments', [\App\Http\Controllers\GardenStatusCommentController::class, 'index'])->name('garden-statuses.comments.index');
 Route::post('/garden-statuses/{gardenStatus}/comments', [\App\Http\Controllers\GardenStatusCommentController::class, 'store'])
-    ->middleware('throttle:20,1')
+    ->middleware('throttle:30,1')
     ->name('garden-statuses.comments.store');
+Route::patch('/garden-statuses/{gardenStatus}/comments/{gardenStatusComment}', [\App\Http\Controllers\GardenStatusCommentController::class, 'update'])
+    ->middleware('throttle:30,1')
+    ->name('garden-statuses.comments.update');
+Route::post('/garden-statuses/{gardenStatus}/comments/{gardenStatusComment}/react', [\App\Http\Controllers\GardenStatusCommentController::class, 'react'])
+    ->middleware('throttle:60,1')
+    ->name('garden-statuses.comments.react');
 
 // Ruta pública de respaldo para servir archivos de almacenamiento público
 Route::get('/storage/{path}', function (string $path) {

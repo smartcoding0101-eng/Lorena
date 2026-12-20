@@ -22575,6 +22575,563 @@ margin-bottom: 16px;
     color: #fda4af;
 }
 
+.status-card-author-tag {
+    display: inline-block;
+    font-size: 0.72rem;
+    font-weight: 700;
+    color: #ffe4ec;
+    text-shadow: 0 1px 3px rgba(0, 0, 0, 0.85);
+    margin-bottom: 3px;
+    max-width: 100%;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+}
+
+.status-presence-pill {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    font-size: 0.72rem;
+    font-weight: 500;
+    color: rgba(255, 225, 234, 0.85);
+}
+
+.status-presence-pill.is-online {
+    color: #86efac;
+    font-weight: 600;
+}
+
+.status-comment-item.is-own {
+    align-self: flex-end;
+    max-width: 88%;
+    background: linear-gradient(135deg, rgba(190, 18, 60, 0.42), rgba(159, 18, 57, 0.32));
+    border-color: rgba(251, 113, 133, 0.45);
+}
+
+.status-comment-item.is-other {
+    align-self: flex-start;
+    max-width: 88%;
+}
+
+.status-comment-item.is-admin:not(.is-own) {
+    background: linear-gradient(135deg, rgba(244, 63, 94, 0.22), rgba(255, 255, 255, 0.1));
+    border-color: rgba(251, 113, 133, 0.35);
+}
+
+.status-comment-action-btn {
+    background: transparent;
+    border: none;
+    color: rgba(255, 255, 255, 0.78);
+    cursor: pointer;
+    font-size: 0.82rem;
+    padding: 2px 4px;
+    border-radius: 6px;
+    transition: background 0.15s ease, color 0.15s ease;
+}
+
+.status-comment-action-btn:hover {
+    background: rgba(255, 255, 255, 0.14);
+    color: #fff;
+}
+
+.status-comment-quote {
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+    padding: 6px 9px;
+    margin-bottom: 6px;
+    border-left: 3px solid #fb7185;
+    border-radius: 6px;
+    background: rgba(0, 0, 0, 0.28);
+    font-size: 0.76rem;
+    color: rgba(255, 255, 255, 0.78);
+}
+
+.status-comment-quote strong {
+    color: #fecdd3;
+    font-size: 0.73rem;
+}
+
+.status-comment-reactions {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 4px;
+    margin-top: 7px;
+}
+
+.status-react-btn {
+    border: 1px solid rgba(255, 255, 255, 0.14);
+    background: rgba(255, 255, 255, 0.06);
+    color: rgba(255, 255, 255, 0.85);
+    border-radius: 999px;
+    padding: 2px 7px;
+    font-size: 0.74rem;
+    cursor: pointer;
+    transition: transform 0.12s ease, background 0.15s ease, border-color 0.15s ease;
+}
+
+.status-react-btn:hover {
+    background: rgba(255, 255, 255, 0.16);
+    transform: scale(1.06);
+}
+
+.status-react-btn.is-reacted {
+    background: rgba(225, 29, 72, 0.45);
+    border-color: rgba(251, 113, 133, 0.75);
+    color: #fff;
+}
+
+.status-chat-context-banner {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+    padding: 7px 11px;
+    border-radius: 10px;
+    background: rgba(255, 255, 255, 0.1);
+    border-left: 3px solid #fb7185;
+    font-size: 0.78rem;
+}
+
+.status-chat-context-banner.is-editing {
+    border-left-color: #fde047;
+    background: rgba(250, 204, 21, 0.14);
+}
+
+.status-chat-context-text {
+    display: flex;
+    flex-direction: column;
+    overflow: hidden;
+}
+
+.status-chat-context-text small {
+    color: rgba(255, 255, 255, 0.72);
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+}
+
+.status-chat-context-close {
+    background: transparent;
+    border: none;
+    color: #fff;
+    cursor: pointer;
+    font-size: 0.9rem;
+    padding: 2px 6px;
+}
+
+.status-comment-form-footer {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+}
+
+.status-comment-char-counter {
+    margin-left: auto;
+    font-size: 0.72rem;
+    color: rgba(255, 255, 255, 0.55);
+}
+
+.btn-emoji-picker-trigger {
+    border: 1px solid rgba(255, 255, 255, 0.24);
+    background: rgba(255, 255, 255, 0.12);
+    color: #fff;
+    border-radius: 10px;
+    padding: 6px 10px;
+    font-size: 0.9rem;
+    cursor: pointer;
+    transition: background 0.15s ease;
+}
+
+.btn-emoji-picker-trigger:hover {
+    background: rgba(244, 63, 94, 0.35);
+}
+
+.status-upload-card .btn-emoji-picker-trigger {
+    color: #9f1239;
+    border-color: rgba(225, 29, 72, 0.28);
+    background: rgba(255, 241, 242, 0.95);
+    font-size: 0.82rem;
+    font-weight: 700;
+}
+
+.garden-emoji-picker {
+    position: fixed;
+    z-index: 100050;
+    background: rgba(26, 10, 18, 0.97);
+    backdrop-filter: blur(16px);
+    -webkit-backdrop-filter: blur(16px);
+    border: 1px solid rgba(251, 113, 133, 0.4);
+    border-radius: 16px;
+    box-shadow: 0 20px 50px rgba(0, 0, 0, 0.6);
+    padding: 10px;
+    color: #fff;
+}
+
+.garden-emoji-picker[hidden] {
+    display: none;
+}
+
+.garden-emoji-tabs {
+    display: flex;
+    gap: 4px;
+    overflow-x: auto;
+    padding-bottom: 8px;
+    margin-bottom: 8px;
+    border-bottom: 1px solid rgba(255, 255, 255, 0.12);
+}
+
+.garden-emoji-tab {
+    flex-shrink: 0;
+    border: none;
+    background: rgba(255, 255, 255, 0.08);
+    color: rgba(255, 255, 255, 0.8);
+    padding: 4px 9px;
+    border-radius: 999px;
+    font-size: 0.72rem;
+    cursor: pointer;
+}
+
+.garden-emoji-tab.is-active {
+    background: #e11d48;
+    color: #fff;
+    font-weight: 600;
+}
+
+.garden-emoji-grid {
+    display: grid;
+    grid-template-columns: repeat(8, 1fr);
+    gap: 4px;
+    max-height: 175px;
+    overflow-y: auto;
+}
+
+.garden-emoji-btn {
+    border: none;
+    background: transparent;
+    font-size: 1.25rem;
+    padding: 5px 0;
+    border-radius: 8px;
+    cursor: pointer;
+    transition: background 0.12s ease, transform 0.12s ease;
+}
+
+.garden-emoji-btn:hover {
+    background: rgba(255, 255, 255, 0.16);
+    transform: scale(1.15);
+}
+
+/* Mejora visual profesional del Chat en vivo y Emoji Picker */
+.status-comments-drawer {
+    max-height: 78%;
+    background: rgba(15, 7, 12, 0.96);
+    border-top: 1px solid rgba(251, 113, 133, 0.38);
+}
+
+.status-comments-list {
+    padding: 14px 16px;
+    gap: 12px;
+    max-height: 330px;
+    overflow-x: hidden;
+    overflow-y: auto;
+    box-sizing: border-box;
+}
+
+.status-comment-row {
+    display: flex;
+    align-items: flex-end;
+    gap: 8px;
+    width: 100%;
+}
+
+.status-comment-row.is-own {
+    justify-content: flex-end;
+}
+
+.status-comment-row.is-other {
+    justify-content: flex-start;
+}
+
+.status-comment-avatar {
+    flex-shrink: 0;
+    width: 28px;
+    height: 28px;
+    border-radius: 50%;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    font-size: 0.76rem;
+    font-weight: 700;
+    color: #fff;
+    background: linear-gradient(135deg, #64748b, #475569);
+    border: 1px solid rgba(255, 255, 255, 0.22);
+}
+
+.status-comment-avatar.is-admin {
+    background: linear-gradient(135deg, #e11d48, #be123c);
+    border-color: rgba(253, 164, 175, 0.65);
+}
+
+.status-comment-item {
+    position: relative;
+    padding: 9px 12px 7px;
+    border-radius: 16px;
+    max-width: 82%;
+    min-width: 140px;
+    box-shadow: 0 4px 14px rgba(0, 0, 0, 0.22);
+}
+
+.status-comment-item.is-own {
+    border-bottom-right-radius: 4px;
+    background: linear-gradient(145deg, rgba(190, 18, 60, 0.56), rgba(136, 19, 55, 0.52));
+    border: 1px solid rgba(251, 113, 133, 0.42);
+}
+
+.status-comment-item.is-other {
+    border-bottom-left-radius: 4px;
+    background: rgba(255, 255, 255, 0.09);
+    border: 1px solid rgba(255, 255, 255, 0.13);
+}
+
+.status-comment-actions {
+    display: flex;
+    align-items: center;
+    gap: 2px;
+    opacity: 0.78;
+    transition: opacity 0.15s ease;
+}
+
+.status-comment-item:hover .status-comment-actions {
+    opacity: 1;
+}
+
+.status-comment-footer-meta {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+    margin-top: 6px;
+}
+
+.status-comment-reactions {
+    margin-top: 0;
+    align-items: center;
+}
+
+.status-react-picker-wrap {
+    position: relative;
+    display: inline-flex;
+    align-items: center;
+}
+
+.status-react-trigger {
+    border: 1px dashed rgba(255, 255, 255, 0.22);
+    background: transparent;
+    color: rgba(255, 255, 255, 0.68);
+    border-radius: 999px;
+    padding: 1px 6px;
+    font-size: 0.7rem;
+    cursor: pointer;
+    transition: background 0.15s ease, color 0.15s ease;
+}
+
+.status-react-trigger:hover {
+    background: rgba(255, 255, 255, 0.14);
+    color: #fff;
+}
+
+.status-react-palette {
+    position: absolute;
+    bottom: calc(100% + 6px);
+    left: 0;
+    right: auto;
+    z-index: 40;
+    display: flex;
+    flex-wrap: wrap;
+    width: max-content;
+    max-width: min(230px, 68vw);
+    gap: 3px;
+    padding: 5px 7px;
+    border-radius: 14px;
+    background: rgba(24, 10, 17, 0.98);
+    border: 1px solid rgba(251, 113, 133, 0.45);
+    box-shadow: 0 10px 26px rgba(0, 0, 0, 0.6);
+}
+
+.status-comment-row.is-own .status-react-palette {
+    left: auto;
+    right: -6px;
+}
+
+.status-comment-row:first-child .status-react-palette {
+    bottom: auto;
+    top: calc(100% + 6px);
+}
+
+.status-react-palette[hidden] {
+    display: none;
+}
+
+.status-react-palette-btn {
+    border: none;
+    background: transparent;
+    font-size: 0.98rem;
+    padding: 3px 4px;
+    border-radius: 50%;
+    cursor: pointer;
+    transition: transform 0.12s ease, background 0.12s ease;
+}
+
+.status-react-palette-btn:hover {
+    background: rgba(255, 255, 255, 0.16);
+    transform: scale(1.2);
+}
+
+.status-react-palette-btn.is-reacted {
+    background: rgba(225, 29, 72, 0.4);
+}
+
+.status-guest-identity-bar {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+}
+
+.status-guest-chip {
+    display: inline-flex;
+    align-items: center;
+    gap: 8px;
+    padding: 4px 10px;
+    border-radius: 999px;
+    background: rgba(255, 255, 255, 0.09);
+    border: 1px solid rgba(255, 255, 255, 0.16);
+    font-size: 0.76rem;
+    color: #ffe4ec;
+}
+
+.status-guest-chip[hidden] {
+    display: none;
+}
+
+.status-guest-chip-edit {
+    border: none;
+    background: transparent;
+    color: #fda4af;
+    font-size: 0.74rem;
+    font-weight: 600;
+    cursor: pointer;
+    text-decoration: underline;
+    padding: 0;
+}
+
+.status-comment-form .status-comment-author-input {
+    width: 100%;
+    padding: 8px 12px;
+    border-radius: 12px;
+    border: 1px solid rgba(255, 255, 255, 0.22);
+    background: rgba(255, 255, 255, 0.09);
+    color: #fff;
+    font-size: 0.84rem;
+}
+
+.status-comment-form .status-comment-author-input[hidden] {
+    display: none;
+}
+
+.status-composer-pill {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    padding: 4px 5px 4px 8px;
+    border-radius: 999px;
+    border: 1px solid rgba(255, 255, 255, 0.22);
+    background: rgba(255, 255, 255, 0.09);
+    transition: border-color 0.2s ease, background 0.2s ease;
+}
+
+.status-composer-pill:focus-within {
+    border-color: rgba(251, 113, 133, 0.75);
+    background: rgba(255, 255, 255, 0.13);
+}
+
+.status-composer-emoji-btn {
+    flex-shrink: 0;
+    width: 34px;
+    height: 34px;
+    border-radius: 50%;
+    border: none;
+    background: rgba(255, 255, 255, 0.1);
+    color: #fff;
+    font-size: 1.05rem;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    cursor: pointer;
+    padding: 0;
+}
+
+.status-composer-emoji-btn:hover {
+    background: rgba(244, 63, 94, 0.38);
+}
+
+.status-comment-form .status-comment-body-input {
+    flex: 1;
+    min-width: 0;
+    border: none !important;
+    background: transparent !important;
+    box-shadow: none !important;
+    color: #fff !important;
+    padding: 7px 6px;
+    font-size: 0.88rem;
+    outline: none;
+}
+
+.status-comment-form .status-comment-body-input::placeholder {
+    color: rgba(255, 255, 255, 0.55);
+}
+
+.status-comment-form .status-comment-submit-btn {
+    flex-shrink: 0;
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    padding: 8px 15px;
+    border-radius: 999px;
+    border: none;
+    background: linear-gradient(135deg, #e11d48, #be123c);
+    color: #fff;
+    font-size: 0.82rem;
+    font-weight: 700;
+    cursor: pointer;
+    box-shadow: 0 4px 12px rgba(225, 29, 72, 0.35);
+    transition: transform 0.12s ease, opacity 0.15s ease;
+}
+
+.status-comment-form .status-comment-submit-btn:hover:not(:disabled) {
+    transform: translateY(-1px);
+}
+
+.garden-emoji-search-wrap {
+    margin-bottom: 8px;
+}
+
+.garden-emoji-search {
+    width: 100%;
+    padding: 7px 11px;
+    border-radius: 10px;
+    border: 1px solid rgba(255, 255, 255, 0.2);
+    background: rgba(255, 255, 255, 0.1);
+    color: #fff;
+    font-size: 0.8rem;
+    outline: none;
+}
+
+.garden-emoji-search::placeholder {
+    color: rgba(255, 255, 255, 0.55);
+}
+
 /* Modal Subida de Estado */
 /* =========================================================
    MODAL DE SUBIDA ESTILO WHATSAPP PREMIUM (FOTOS Y VIDEOS)

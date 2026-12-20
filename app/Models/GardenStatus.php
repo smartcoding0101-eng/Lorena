@@ -14,6 +14,8 @@ class GardenStatus extends Model
 
     protected $fillable = [
         'user_id',
+        'author_name',
+        'is_guest',
         'caption',
         'media_type',
         'image_path',
@@ -21,6 +23,7 @@ class GardenStatus extends Model
     ];
 
     protected $casts = [
+        'is_guest' => 'boolean',
         'expires_at' => 'datetime',
     ];
 
@@ -29,6 +32,7 @@ class GardenStatus extends Model
         'time_ago',
         'remaining_label',
         'expires_at_iso',
+        'display_author',
     ];
 
     public function user(): BelongsTo
@@ -83,6 +87,15 @@ class GardenStatus extends Model
         }
 
         return $minutes . 'm';
+    }
+
+    public function getDisplayAuthorAttribute(): string
+    {
+        if ($this->is_guest) {
+            return $this->author_name ? trim($this->author_name) : 'Invitado';
+        }
+
+        return $this->author_name ?: ($this->user?->name ?: 'Carla Lorena');
     }
 
     public function getExpiresAtIsoAttribute(): string

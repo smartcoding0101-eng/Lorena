@@ -4694,6 +4694,7 @@ function initGardenStatuses24h() {
     const uploadDialog = document.getElementById('garden-status-upload-dialog');
     const uploadForm = document.getElementById('garden-status-upload-form');
     const fileInput = document.getElementById('status-upload-input');
+    const uploadAuthorInput = document.getElementById('status-upload-author');
     const captionInput = document.getElementById('status-upload-caption');
     const captionCounter = document.getElementById('status-caption-counter');
     const emptyDropzone = document.getElementById('status-dropzone-empty');
@@ -4708,6 +4709,9 @@ function initGardenStatuses24h() {
     // Elementos del Visor estilo WhatsApp
     const viewerDialog = document.getElementById('garden-status-viewer-dialog');
     const progressTrack = document.getElementById('status-viewer-progress-track');
+    const viewerAvatar = document.getElementById('status-viewer-avatar');
+    const viewerAuthorName = document.getElementById('status-viewer-author-name');
+    const viewerPresence = document.getElementById('status-viewer-presence');
     const viewerTime = document.getElementById('status-viewer-time');
     const viewerBackdrop = document.getElementById('status-viewer-backdrop-blur');
     const viewerPhoto = document.getElementById('status-viewer-main-photo');
@@ -4731,9 +4735,28 @@ function initGardenStatuses24h() {
     const commentBodyInput = document.getElementById('status-comment-body');
     const commentSubmitBtn = document.getElementById('btn-submit-status-comment');
     const commentFeedback = document.getElementById('status-comment-feedback');
+    const commentCharCounter = document.getElementById('status-comment-char-counter');
+    const chatPresence = document.getElementById('status-chat-presence');
+    const replyPreview = document.getElementById('status-reply-preview');
+    const replyAuthorEl = document.getElementById('status-reply-author');
+    const replySnippetEl = document.getElementById('status-reply-snippet');
+    const btnCancelReply = document.getElementById('btn-cancel-reply');
+    const editBanner = document.getElementById('status-edit-banner');
+    const btnCancelEdit = document.getElementById('btn-cancel-edit');
+    const emojiPickerEl = document.getElementById('garden-emoji-picker');
+    const emojiSearchEl = document.getElementById('garden-emoji-search');
+    const emojiTabsEl = document.getElementById('garden-emoji-tabs');
+    const emojiGridEl = document.getElementById('garden-emoji-grid');
+    const guestChip = document.getElementById('status-guest-chip');
+    const guestChipName = document.getElementById('status-guest-chip-name');
+    const btnEditGuestName = document.getElementById('btn-edit-guest-name');
 
     const STORY_DURATION_MS = 6000; // 6 segundos por estado
     let isCommentsOpen = false;
+    let chatPollTimer = null;
+    let replyingToCommentId = null;
+    let editingCommentId = null;
+    let activeEmojiTargetInput = null;
     let currentIndex = 0;
     let isPaused = false;
     let progressPct = 0;
@@ -4781,6 +4804,8 @@ function initGardenStatuses24h() {
         article.dataset.remaining = st.remaining_label || '24h';
         article.dataset.expiresAt = st.expires_at_iso || '';
         article.dataset.commentsCount = String(st.comments_count ?? 0);
+        article.dataset.authorName = st.display_author || st.author_name || 'Carla Lorena';
+        article.dataset.isGuest = st.is_guest ? '1' : '0';
         article.setAttribute('aria-label', `Ver estado de Carla: ${st.caption || 'Instante del jardín'}`);
 
         const safeCaption = (st.caption || '')
@@ -4810,6 +4835,7 @@ function initGardenStatuses24h() {
                 ${isAdmin ? `<button type="button" class="status-card-delete-btn" data-delete-status="${st.id}" title="Eliminar este estado" aria-label="Eliminar estado">✕</button>` : ''}
             </div>
             <div class="status-card-bottom">
+                <span class="status-card-author-tag">${st.is_guest ? '🌸 ' : '🌹 '}${st.display_author || st.author_name || 'Carla Lorena'}</span>
                 ${safeCaption ? `<p class="status-card-caption">${safeCaption}</p>` : ''}
                 <div class="status-card-meta-row">
                     <span class="status-card-time">${st.time_ago || 'Justo ahora'}</span>
@@ -4828,6 +4854,10 @@ function initGardenStatuses24h() {
         uploadForm?.reset();
         if (emptyDropzone) emptyDropzone.hidden = false;
         if (previewStage) previewStage.hidden = true;
+        if (uploadAuthorInput && !uploadAuthorInput.value.trim()) {
+            const savedGuestName = localStorage.getItem('garden_status_guest_author') || '';
+            if (savedGuestName) uploadAuthorInput.value = savedGuestName;
+        }
         if (typeof uploadDialog.showModal === 'function') {
             uploadDialog.showModal();
         } else {
@@ -4934,6 +4964,12 @@ function initGardenStatuses24h() {
 
         const formData = new FormData();
         Array.from(fileInput.files).forEach((f) => formData.append('images[]', f));
+        if (uploadAuthorInput) {
+            const guestName = uploadAuthorInput.value.trim();
+            if (!guestName) return;
+            localStorage.setItem('garden_status_guest_author', guestName);
+            formData.append('author_name', guestName);
+        }
         if (captionInput?.value?.trim()) {
             formData.append('caption', captionInput.value.trim());
         }
@@ -4944,7 +4980,8 @@ function initGardenStatuses24h() {
         }
 
         try {
-            const res = await fetch('/admin/garden-statuses', {
+            const uploadEndpoint = isAdmin ? '/admin/garden-statuses' : '/garden-statuses';
+            const res = await fetch(uploadEndpoint, {
                 method: 'POST',
                 headers: {
                     'X-CSRF-TOKEN': csrfToken,
@@ -4960,6 +4997,8 @@ function initGardenStatuses24h() {
                 });
                 syncSectionVisibility();
                 closeUploadModal();
+            } else if (data?.message) {
+                alert(data.message);
             }
         } catch (err) {
             console.error('Error al publicar estado:', err);
@@ -5059,6 +5098,10 @@ function initGardenStatuses24h() {
         const caption = activeCard.dataset.caption || '';
         const timeAgo = activeCard.dataset.timeAgo || 'Justo ahora';
         const remaining = activeCard.dataset.remaining || '24h';
+        const authorName = activeCard.dataset.authorName || 'Carla Lorena';
+        const isGuestStatus = activeCard.dataset.isGuest === '1';
+        if (viewerAuthorName) viewerAuthorName.textContent = isGuestStatus ? `${authorName} (Invitado)` : authorName;
+        if (viewerAvatar) viewerAvatar.textContent = isGuestStatus ? '🌸' : '🌹';
 
         // Construir segmentos de progreso estilo WhatsApp
         if (progressTrack) {
@@ -5197,13 +5240,305 @@ function initGardenStatuses24h() {
         }
     });
 
-    // ── Comentarios en Estados 24h ──
+    // ── Selector de Emojis Compartido (Top-Layer compatible + Buscador + Más usados) ──
+    const EMOJI_KEYWORDS = {
+        '😂': 'risa jajaja carcajada feliz',
+        '🤣': 'risa jajaja carcajada suelo',
+        '😄': 'feliz sonrisa alegria',
+        '😁': 'feliz dientes sonrisa',
+        '😊': 'feliz tierno sonrisa',
+        '🥰': 'amor enamorado corazones feliz',
+        '😍': 'amor ojos corazon encanta',
+        '🤩': 'estrella emocion guau',
+        '🥳': 'fiesta celebracion cumpleanos',
+        '😎': 'genial lentes cool',
+        '😭': 'llorando llanto triste pena',
+        '😢': 'triste lagrima llorando',
+        '😔': 'triste pensativo bajon',
+        '😞': 'triste decepcion',
+        '🥺': 'tierno por favor triste ojitos',
+        '💔': 'corazon roto triste dolor',
+        '🥹': 'emocion lagrimas feliz',
+        '🤔': 'pensando duda pregunta',
+        '🧐': 'pensando analizando lupa',
+        '🤨': 'duda sospecha',
+        '😮': 'sorpresa asombro',
+        '🤯': 'mente explotada sorpresa',
+        '👍': 'bien like ok pulgar',
+        '👏': 'aplauso bravo felicidades',
+        '🙏': 'gracias por favor oracion',
+        '🙌': 'celebracion manos arriba',
+        '❤️': 'amor corazon rojo',
+        '💖': 'amor corazon brillo',
+        '🌹': 'rosa flor amor jardin',
+        '🌸': 'flor cerezo primavera',
+        '🌺': 'flor hibisco',
+        '🌷': 'flor tulipan',
+        '🌻': 'girasol flor sol',
+        '✨': 'brillos magia estrellas',
+        '🔥': 'fuego increible top',
+        '🎉': 'fiesta confeti celebracion'
+    };
+
+    const EMOJI_CATEGORIES = [
+        { id: 'frequent', label: '⭐ Más usados', emojis: [] },
+        { id: 'happy', label: '😂 Risas', emojis: ['😂', '🤣', '😄', '😁', '😊', '🥰', '😍', '🤩', '🥳', '😎', '😇', '🤗', '😋', '😜', '🤪', '🤭', '😌', '😏', '🙃', '😉'] },
+        { id: 'sad', label: '😭 Triste / Llorando', emojis: ['😭', '😢', '😥', '😓', '😔', '😞', '😟', '🥺', '😩', '😫', '💔', '🥹', '🤧', '😷', '🤒', '😪', '😿', '🫠', '😣', '😖'] },
+        { id: 'thinking', label: '🤔 Pensando', emojis: ['🤔', '🧐', '🤨', '😮', '😲', '🤯', '😳', '😬', '🙄', '🤫', '🫡', '🫤', '😐', '😑', '👍', '👎', '👏', '🙏', '🙌', '🤝', '💪', '✌️', '🫶', '🫰'] },
+        { id: 'love', label: '🌹 Amor / Flores', emojis: ['❤️', '🧡', '💛', '💚', '💙', '💜', '💖', '💕', '💞', '💓', '💗', '💘', '🌹', '🌸', '🌺', '🌷', '🌻', '🌼', '💐', '🦋', '✨', '💫', '🌟', '⭐'] },
+        { id: 'other', label: '🎉 Otros', emojis: ['🔥', '🎉', '🎊', '🥂', '🍾', '☕', '🍵', '🍰', '🎶', '🎵', '📸', '🎬', '💬', '🌈', '☀️', '🌙', '💯', '✅', '🎁', '🎈'] }
+    ];
+    const DEFAULT_FREQUENT_EMOJIS = ['😂', '😭', '🤔', '😢', '😊', '😍', '❤️', '🤣', '🥰', '🔥', '👏', '✨', '🌹', '🥺', '👍', '🎉'];
+    const QUICK_CHAT_REACTIONS = ['❤️', '😂', '😭', '🤔', '👏', '🔥', '😍', '😢'];
+    let activeEmojiCategory = 'frequent';
+
+    function getFrequentEmojis() {
+        try {
+            const raw = JSON.parse(localStorage.getItem('garden_frequent_emojis') || '[]');
+            if (Array.isArray(raw) && raw.length > 0) {
+                return [...raw, ...DEFAULT_FREQUENT_EMOJIS.filter((e) => !raw.includes(e))].slice(0, 16);
+            }
+        } catch (_) {}
+        return DEFAULT_FREQUENT_EMOJIS;
+    }
+
+    function recordEmojiUsage(emoji) {
+        if (!emoji) return;
+        const current = getFrequentEmojis().filter((e) => e !== emoji);
+        current.unshift(emoji);
+        localStorage.setItem('garden_frequent_emojis', JSON.stringify(current.slice(0, 16)));
+    }
+
+    function insertTextAtCursor(input, text) {
+        if (!input) return;
+        const start = typeof input.selectionStart === 'number' ? input.selectionStart : input.value.length;
+        const end = typeof input.selectionEnd === 'number' ? input.selectionEnd : input.value.length;
+        const nextVal = input.value.slice(0, start) + text + input.value.slice(end);
+        const maxLen = Number(input.getAttribute('maxlength')) || 500;
+        input.value = nextVal.slice(0, maxLen);
+        const newPos = Math.min(input.value.length, start + text.length);
+        input.focus();
+        if (typeof input.setSelectionRange === 'function') {
+            input.setSelectionRange(newPos, newPos);
+        }
+        input.dispatchEvent(new Event('input', { bubbles: true }));
+    }
+
+    function renderEmojiPickerGrid() {
+        if (!emojiTabsEl || !emojiGridEl) return;
+        const query = (emojiSearchEl?.value || '').trim().toLowerCase();
+
+        emojiTabsEl.innerHTML = '';
+        EMOJI_CATEGORIES.forEach((cat) => {
+            const tab = document.createElement('button');
+            tab.type = 'button';
+            tab.className = `garden-emoji-tab ${cat.id === activeEmojiCategory && !query ? 'is-active' : ''}`;
+            tab.textContent = cat.label;
+            tab.addEventListener('click', (e) => {
+                e.stopPropagation();
+                if (emojiSearchEl) emojiSearchEl.value = '';
+                activeEmojiCategory = cat.id;
+                renderEmojiPickerGrid();
+            });
+            emojiTabsEl.appendChild(tab);
+        });
+
+        let list = [];
+        if (query) {
+            const all = Array.from(new Set(EMOJI_CATEGORIES.flatMap((c) => c.emojis)));
+            list = all.filter((em) => (EMOJI_KEYWORDS[em] || '').includes(query) || em.includes(query));
+            if (list.length === 0) list = getFrequentEmojis();
+        } else {
+            const selected = EMOJI_CATEGORIES.find((c) => c.id === activeEmojiCategory) || EMOJI_CATEGORIES[0];
+            list = selected.id === 'frequent' ? getFrequentEmojis() : selected.emojis;
+        }
+
+        emojiGridEl.innerHTML = '';
+        list.forEach((em) => {
+            const btn = document.createElement('button');
+            btn.type = 'button';
+            btn.className = 'garden-emoji-btn';
+            btn.textContent = em;
+            btn.addEventListener('click', (e) => {
+                e.stopPropagation();
+                recordEmojiUsage(em);
+                insertTextAtCursor(activeEmojiTargetInput, em);
+                if (activeEmojiCategory === 'frequent' && !query) {
+                    renderEmojiPickerGrid();
+                }
+            });
+            emojiGridEl.appendChild(btn);
+        });
+    }
+
+    emojiSearchEl?.addEventListener('input', renderEmojiPickerGrid);
+
+    function openEmojiPickerFor(triggerBtn, targetInput) {
+        if (!emojiPickerEl || !triggerBtn || !targetInput) return;
+        if (!emojiPickerEl.hidden && activeEmojiTargetInput === targetInput) {
+            emojiPickerEl.hidden = true;
+            return;
+        }
+
+        // Mover dentro del <dialog> abierto para estar en la Top Layer del navegador
+        const hostDialog = triggerBtn.closest('dialog[open]') || targetInput.closest('dialog[open]') || document.body;
+        if (emojiPickerEl.parentElement !== hostDialog) {
+            hostDialog.appendChild(emojiPickerEl);
+        }
+
+        activeEmojiTargetInput = targetInput;
+        if (emojiSearchEl) emojiSearchEl.value = '';
+        renderEmojiPickerGrid();
+        emojiPickerEl.hidden = false;
+
+        const rect = triggerBtn.getBoundingClientRect();
+        const pickerW = Math.min(330, window.innerWidth - 20);
+        const pickerH = emojiPickerEl.offsetHeight || 280;
+        const left = Math.max(10, Math.min(window.innerWidth - pickerW - 10, rect.left));
+        const preferTop = rect.top - pickerH - 10;
+        const top = preferTop >= 10 ? preferTop : Math.min(window.innerHeight - pickerH - 10, rect.bottom + 8);
+        emojiPickerEl.style.width = `${pickerW}px`;
+        emojiPickerEl.style.left = `${left}px`;
+        emojiPickerEl.style.top = `${top}px`;
+    }
+
+    document.querySelectorAll('.btn-emoji-picker-trigger').forEach((btn) => {
+        btn.addEventListener('click', (e) => {
+            e.preventDefault();
+            e.stopPropagation();
+            const targetId = btn.dataset.emojiTarget;
+            const targetEl = targetId ? document.getElementById(targetId) : null;
+            openEmojiPickerFor(btn, targetEl);
+        });
+    });
+
+    document.addEventListener('click', (e) => {
+        if (emojiPickerEl && !emojiPickerEl.hidden) {
+            if (!emojiPickerEl.contains(e.target) && !e.target.closest('.btn-emoji-picker-trigger')) {
+                emojiPickerEl.hidden = true;
+            }
+        }
+        if (!e.target.closest('.status-react-picker-wrap')) {
+            commentsList?.querySelectorAll('.status-react-palette:not([hidden])').forEach((el) => {
+                el.hidden = true;
+            });
+        }
+    });
+
+    // ── Comentarios / Chat en Vivo en Estados 24h ──
+    function syncGuestIdentityUI() {
+        if (!commentAuthorInput || commentAuthorInput.type === 'hidden') return;
+        const saved = (commentAuthorInput.value || localStorage.getItem('garden_status_comment_author') || '').trim();
+        if (saved && guestChip && guestChipName) {
+            commentAuthorInput.value = saved;
+            guestChipName.textContent = saved;
+            guestChip.hidden = false;
+            commentAuthorInput.hidden = true;
+        } else if (guestChip) {
+            guestChip.hidden = true;
+            commentAuthorInput.hidden = false;
+        }
+    }
+
+    btnEditGuestName?.addEventListener('click', () => {
+        if (!commentAuthorInput || !guestChip) return;
+        guestChip.hidden = true;
+        commentAuthorInput.hidden = false;
+        commentAuthorInput.focus();
+        commentAuthorInput.select();
+    });
+
+    function getStoredEditTokens() {
+        try {
+            return JSON.parse(localStorage.getItem('garden_status_comment_tokens') || '{}') || {};
+        } catch (_) {
+            return {};
+        }
+    }
+
+    function saveStoredEditToken(commentId, token) {
+        if (!commentId || !token) return;
+        const map = getStoredEditTokens();
+        map[String(commentId)] = token;
+        localStorage.setItem('garden_status_comment_tokens', JSON.stringify(map));
+    }
+
+    function getEditTokenForComment(commentId) {
+        const map = getStoredEditTokens();
+        return map[String(commentId)] || '';
+    }
+
+    function updatePresenceUI(presence) {
+        if (!presence) return;
+        const prefix = presence.is_online ? '🟢 ' : '🕒 ';
+        const text = `${prefix}${presence.label || 'Últ. vez desconectado'}`;
+        [viewerPresence, chatPresence].forEach((el) => {
+            if (!el) return;
+            el.textContent = text;
+            el.classList.toggle('is-online', Boolean(presence.is_online));
+        });
+    }
+
     function setCommentFeedback(msg = '', isError = false) {
         if (!commentFeedback) return;
         commentFeedback.textContent = msg;
         commentFeedback.hidden = !msg;
         commentFeedback.classList.toggle('is-error', isError);
     }
+
+    function updateCharCounter() {
+        if (!commentCharCounter || !commentBodyInput) return;
+        commentCharCounter.textContent = `${commentBodyInput.value.length} / 500`;
+    }
+
+    commentBodyInput?.addEventListener('input', updateCharCounter);
+
+    function setReplyMode(comment = null) {
+        if (!comment) {
+            replyingToCommentId = null;
+            if (replyPreview) replyPreview.hidden = true;
+            return;
+        }
+        setEditMode(null);
+        replyingToCommentId = comment.id;
+        if (replyAuthorEl) replyAuthorEl.textContent = comment.author_name || 'Visitante';
+        if (replySnippetEl) replySnippetEl.textContent = (comment.body || '').slice(0, 80);
+        if (replyPreview) replyPreview.hidden = false;
+        commentBodyInput?.focus();
+    }
+
+    function setEditMode(comment = null) {
+        if (!comment) {
+            editingCommentId = null;
+            if (editBanner) editBanner.hidden = true;
+            if (commentSubmitBtn) {
+                const span = commentSubmitBtn.querySelector('span');
+                if (span) span.textContent = 'Enviar';
+            }
+            return;
+        }
+        setReplyMode(null);
+        editingCommentId = comment.id;
+        if (editBanner) editBanner.hidden = false;
+        if (commentBodyInput) {
+            commentBodyInput.value = comment.body || '';
+            updateCharCounter();
+            commentBodyInput.focus();
+        }
+        if (commentSubmitBtn) {
+            const span = commentSubmitBtn.querySelector('span');
+            if (span) span.textContent = 'Guardar';
+        }
+    }
+
+    btnCancelReply?.addEventListener('click', () => setReplyMode(null));
+    btnCancelEdit?.addEventListener('click', () => {
+        setEditMode(null);
+        if (commentBodyInput) {
+            commentBodyInput.value = '';
+            updateCharCounter();
+        }
+    });
 
     function updateStatusCommentsCount(statusId, count) {
         const safeCount = Math.max(0, Number(count) || 0);
@@ -5222,9 +5557,21 @@ function initGardenStatuses24h() {
     }
 
     function buildCommentElement(comment) {
-        const item = document.createElement('article');
-        item.className = 'status-comment-item';
-        item.dataset.commentId = String(comment.id);
+        const hasLocalToken = Boolean(getEditTokenForComment(comment.id));
+        const isOwn = Boolean(comment.is_own || hasLocalToken);
+        const row = document.createElement('article');
+        row.className = `status-comment-row ${isOwn ? 'is-own' : 'is-other'}`;
+        row.dataset.commentId = String(comment.id);
+
+        if (!isOwn) {
+            const avatar = document.createElement('span');
+            avatar.className = `status-comment-avatar ${comment.is_admin_reply ? 'is-admin' : ''}`;
+            avatar.textContent = (comment.author_name || 'V').trim().charAt(0).toUpperCase();
+            row.appendChild(avatar);
+        }
+
+        const bubble = document.createElement('div');
+        bubble.className = `status-comment-item ${isOwn ? 'is-own' : 'is-other'} ${comment.is_admin_reply ? 'is-admin' : ''}`;
 
         const head = document.createElement('div');
         head.className = 'status-comment-head';
@@ -5244,13 +5591,26 @@ function initGardenStatuses24h() {
             authorWrap.appendChild(badge);
         }
 
-        const rightMeta = document.createElement('div');
-        rightMeta.className = 'status-comment-meta';
+        const actions = document.createElement('div');
+        actions.className = 'status-comment-actions';
 
-        const time = document.createElement('span');
-        time.className = 'status-comment-time';
-        time.textContent = comment.time_ago || 'Justo ahora';
-        rightMeta.appendChild(time);
+        const replyBtn = document.createElement('button');
+        replyBtn.type = 'button';
+        replyBtn.className = 'status-comment-action-btn';
+        replyBtn.dataset.replyComment = String(comment.id);
+        replyBtn.title = 'Responder';
+        replyBtn.textContent = '↩';
+        actions.appendChild(replyBtn);
+
+        if (comment.can_edit || (hasLocalToken && isOwn)) {
+            const editBtn = document.createElement('button');
+            editBtn.type = 'button';
+            editBtn.className = 'status-comment-action-btn';
+            editBtn.dataset.editComment = String(comment.id);
+            editBtn.title = 'Editar comentario';
+            editBtn.textContent = '✏️';
+            actions.appendChild(editBtn);
+        }
 
         if (isAdmin) {
             const delBtn = document.createElement('button');
@@ -5260,22 +5620,99 @@ function initGardenStatuses24h() {
             delBtn.title = 'Eliminar comentario';
             delBtn.setAttribute('aria-label', 'Eliminar comentario');
             delBtn.textContent = '🗑️';
-            rightMeta.appendChild(delBtn);
+            actions.appendChild(delBtn);
         }
 
         head.appendChild(authorWrap);
-        head.appendChild(rightMeta);
+        head.appendChild(actions);
+        bubble.appendChild(head);
+
+        if (comment.reply_to) {
+            const quote = document.createElement('div');
+            quote.className = 'status-comment-quote';
+            const qAuthor = document.createElement('strong');
+            qAuthor.textContent = comment.reply_to.author_name || 'Visitante';
+            const qText = document.createElement('span');
+            qText.textContent = comment.reply_to.body || '';
+            quote.appendChild(qAuthor);
+            quote.appendChild(qText);
+            bubble.appendChild(quote);
+        }
 
         const body = document.createElement('p');
         body.className = 'status-comment-body';
         body.textContent = comment.body || '';
+        bubble.appendChild(body);
 
-        item.appendChild(head);
-        item.appendChild(body);
-        return item;
+        const footerMeta = document.createElement('div');
+        footerMeta.className = 'status-comment-footer-meta';
+
+        const reactionsWrap = document.createElement('div');
+        reactionsWrap.className = 'status-comment-reactions';
+        const counts = comment.reactions || {};
+        const userReacted = Array.isArray(comment.user_reactions) ? comment.user_reactions : [];
+
+        Object.entries(counts).forEach(([em, rawCnt]) => {
+            const cnt = Number(rawCnt || 0);
+            if (cnt <= 0) return;
+            const rBtn = document.createElement('button');
+            rBtn.type = 'button';
+            rBtn.className = `status-react-btn ${userReacted.includes(em) ? 'is-reacted' : ''}`;
+            rBtn.dataset.reactComment = String(comment.id);
+            rBtn.dataset.reactEmoji = em;
+            rBtn.textContent = `${em} ${cnt}`;
+            reactionsWrap.appendChild(rBtn);
+        });
+
+        const reactPickerWrap = document.createElement('div');
+        reactPickerWrap.className = 'status-react-picker-wrap';
+
+        const addReactBtn = document.createElement('button');
+        addReactBtn.type = 'button';
+        addReactBtn.className = 'status-react-trigger';
+        addReactBtn.title = 'Reaccionar';
+        addReactBtn.textContent = '☺+';
+        addReactBtn.addEventListener('click', (e) => {
+            e.stopPropagation();
+            const palette = reactPickerWrap.querySelector('.status-react-palette');
+            const wasHidden = palette.hidden;
+            commentsList?.querySelectorAll('.status-react-palette:not([hidden])').forEach((p) => {
+                p.hidden = true;
+            });
+            palette.hidden = !wasHidden;
+        });
+
+        const palette = document.createElement('div');
+        palette.className = 'status-react-palette';
+        palette.hidden = true;
+        QUICK_CHAT_REACTIONS.forEach((em) => {
+            const pBtn = document.createElement('button');
+            pBtn.type = 'button';
+            pBtn.className = `status-react-palette-btn ${userReacted.includes(em) ? 'is-reacted' : ''}`;
+            pBtn.dataset.reactComment = String(comment.id);
+            pBtn.dataset.reactEmoji = em;
+            pBtn.textContent = em;
+            palette.appendChild(pBtn);
+        });
+
+        reactPickerWrap.appendChild(addReactBtn);
+        reactPickerWrap.appendChild(palette);
+        reactionsWrap.appendChild(reactPickerWrap);
+
+        const time = document.createElement('span');
+        time.className = 'status-comment-time';
+        time.textContent = comment.is_edited ? `${comment.time_ago || 'Justo ahora'} · editado` : (comment.time_ago || 'Justo ahora');
+
+        footerMeta.appendChild(reactionsWrap);
+        footerMeta.appendChild(time);
+        bubble.appendChild(footerMeta);
+
+        row.appendChild(bubble);
+        row._commentData = comment;
+        return row;
     }
 
-    function renderCommentsEmpty(text = 'Sé la primera persona en comentar este instante.') {
+    function renderCommentsEmpty(text = 'Sé la primera persona en iniciar el chat de este instante.') {
         if (!commentsList) return;
         commentsList.innerHTML = '';
         const empty = document.createElement('p');
@@ -5284,10 +5721,14 @@ function initGardenStatuses24h() {
         commentsList.appendChild(empty);
     }
 
-    async function loadCommentsForStatus(statusId) {
+    let lastCommentsSignature = '';
+
+    async function loadCommentsForStatus(statusId, { silent = false } = {}) {
         if (!commentsList || !statusId) return;
-        commentsList.innerHTML = '<p class="status-comments-loading">Cargando comentarios...</p>';
-        setCommentFeedback('');
+        if (!silent) {
+            commentsList.innerHTML = '<p class="status-comments-loading">Cargando chat en vivo...</p>';
+            setCommentFeedback('');
+        }
 
         try {
             const res = await fetch(`/garden-statuses/${statusId}/comments`, {
@@ -5295,22 +5736,58 @@ function initGardenStatuses24h() {
             });
             const data = await res.json();
             if (!res.ok || !data.success) {
-                renderCommentsEmpty(data.message || 'No se pudieron cargar los comentarios.');
+                if (!silent) renderCommentsEmpty(data.message || 'No se pudieron cargar los comentarios.');
                 return;
             }
+
+            if (data.admin_presence) {
+                updatePresenceUI(data.admin_presence);
+            }
+
             const items = Array.isArray(data.comments) ? data.comments : [];
+            const signature = JSON.stringify(items.map((c) => [c.id, c.body, c.is_edited, c.reactions, c.can_edit]));
             updateStatusCommentsCount(statusId, items.length);
+
+            if (silent && signature === lastCommentsSignature) {
+                return;
+            }
+            lastCommentsSignature = signature;
+
+            const wasNearBottom = (commentsList.scrollHeight - commentsList.scrollTop - commentsList.clientHeight) < 60;
+
             if (items.length === 0) {
                 renderCommentsEmpty();
                 return;
             }
             commentsList.innerHTML = '';
             items.forEach((c) => commentsList.appendChild(buildCommentElement(c)));
-            commentsList.scrollTop = commentsList.scrollHeight;
+            if (!silent || wasNearBottom) {
+                commentsList.scrollTop = commentsList.scrollHeight;
+            }
         } catch (err) {
-            console.error('Error al cargar comentarios:', err);
-            renderCommentsEmpty('Ocurrió un error al cargar los comentarios.');
+            if (!silent) {
+                console.error('Error al cargar comentarios:', err);
+                renderCommentsEmpty('Ocurrió un error al cargar el chat.');
+            }
         }
+    }
+
+    function stopChatPolling() {
+        if (chatPollTimer) {
+            clearInterval(chatPollTimer);
+            chatPollTimer = null;
+        }
+    }
+
+    function startChatPolling(statusId) {
+        stopChatPolling();
+        chatPollTimer = setInterval(() => {
+            if (!isCommentsOpen || !viewerDialog?.open) {
+                stopChatPolling();
+                return;
+            }
+            loadCommentsForStatus(statusId, { silent: true });
+        }, 2500);
     }
 
     function openCommentsDrawer() {
@@ -5321,6 +5798,7 @@ function initGardenStatuses24h() {
 
         isCommentsOpen = true;
         isPaused = true;
+        lastCommentsSignature = '';
         if (btnPause) btnPause.textContent = '▶';
         if (viewerVideo && viewerVideo.style.display !== 'none') {
             viewerVideo.pause();
@@ -5333,13 +5811,20 @@ function initGardenStatuses24h() {
             const savedAuthor = localStorage.getItem('garden_status_comment_author') || '';
             if (savedAuthor) commentAuthorInput.value = savedAuthor;
         }
+        syncGuestIdentityUI();
 
-        loadCommentsForStatus(statusId);
+        updateCharCounter();
+        loadCommentsForStatus(statusId, { silent: false });
+        startChatPolling(statusId);
     }
 
     function closeCommentsDrawer({ resume = true } = {}) {
         if (!commentsDrawer) return;
         isCommentsOpen = false;
+        stopChatPolling();
+        setReplyMode(null);
+        setEditMode(null);
+        if (emojiPickerEl) emojiPickerEl.hidden = true;
         commentsDrawer.hidden = true;
         btnToggleComments?.setAttribute('aria-expanded', 'false');
         setCommentFeedback('');
@@ -5375,22 +5860,53 @@ function initGardenStatuses24h() {
 
         const authorName = commentAuthorInput?.value?.trim() || '';
         const bodyText = commentBodyInput?.value?.trim() || '';
-        if (!authorName || !bodyText) {
-            setCommentFeedback('Completa tu nombre y tu comentario.', true);
+        if ((!editingCommentId && !authorName) || !bodyText) {
+            setCommentFeedback('Completa tu nombre y tu mensaje.', true);
             return;
         }
 
-        if (commentAuthorInput && commentAuthorInput.type !== 'hidden') {
+        if (commentAuthorInput && commentAuthorInput.type !== 'hidden' && authorName) {
             localStorage.setItem('garden_status_comment_author', authorName);
+            syncGuestIdentityUI();
         }
 
+        const submitLabel = commentSubmitBtn?.querySelector('span');
         if (commentSubmitBtn) {
             commentSubmitBtn.disabled = true;
-            commentSubmitBtn.textContent = 'Enviando...';
+            if (submitLabel) submitLabel.textContent = editingCommentId ? 'Guardando...' : 'Enviando...';
         }
         setCommentFeedback('');
 
         try {
+            if (editingCommentId) {
+                const editToken = getEditTokenForComment(editingCommentId);
+                const res = await fetch(`/garden-statuses/${statusId}/comments/${editingCommentId}`, {
+                    method: 'PATCH',
+                    headers: {
+                        'Content-Type': 'application/json',
+                        'X-CSRF-TOKEN': csrfToken,
+                        'Accept': 'application/json'
+                    },
+                    body: JSON.stringify({
+                        body: bodyText,
+                        edit_token: editToken || undefined
+                    })
+                });
+                const data = await res.json();
+                if (!res.ok || !data.success) {
+                    const firstErr = data?.errors ? Object.values(data.errors).flat()[0] : null;
+                    setCommentFeedback(firstErr || data.message || 'No se pudo editar el comentario.', true);
+                    return;
+                }
+                setEditMode(null);
+                if (commentBodyInput) {
+                    commentBodyInput.value = '';
+                    updateCharCounter();
+                }
+                await loadCommentsForStatus(statusId, { silent: true });
+                return;
+            }
+
             const res = await fetch(`/garden-statuses/${statusId}/comments`, {
                 method: 'POST',
                 headers: {
@@ -5400,7 +5916,8 @@ function initGardenStatuses24h() {
                 },
                 body: JSON.stringify({
                     author_name: authorName,
-                    body: bodyText
+                    body: bodyText,
+                    reply_to_id: replyingToCommentId
                 })
             });
             const data = await res.json();
@@ -5410,33 +5927,76 @@ function initGardenStatuses24h() {
                 return;
             }
 
-            if (commentsList?.querySelector('.status-comments-empty')) {
-                commentsList.innerHTML = '';
+            if (data.comment?.id && data.edit_token) {
+                saveStoredEditToken(data.comment.id, data.edit_token);
             }
-            if (data.comment && commentsList) {
-                commentsList.appendChild(buildCommentElement(data.comment));
-                commentsList.scrollTop = commentsList.scrollHeight;
+            if (data.admin_presence) {
+                updatePresenceUI(data.admin_presence);
             }
-            if (commentBodyInput) commentBodyInput.value = '';
+            setReplyMode(null);
+            if (commentBodyInput) {
+                commentBodyInput.value = '';
+                updateCharCounter();
+            }
             updateStatusCommentsCount(statusId, data.comments_count ?? (Number(activeCard.dataset.commentsCount || 0) + 1));
+            await loadCommentsForStatus(statusId, { silent: true });
+            commentsList.scrollTop = commentsList.scrollHeight;
         } catch (err) {
-            console.error('Error al publicar comentario:', err);
-            setCommentFeedback('Error de conexión al publicar comentario.', true);
+            console.error('Error en chat de estado:', err);
+            setCommentFeedback('Error de conexión.', true);
         } finally {
             if (commentSubmitBtn) {
                 commentSubmitBtn.disabled = false;
-                commentSubmitBtn.textContent = 'Enviar';
+                const lbl = commentSubmitBtn.querySelector('span');
+                if (lbl) lbl.textContent = editingCommentId ? 'Guardar' : 'Enviar';
             }
         }
     });
 
     commentsList?.addEventListener('click', async (e) => {
+        const activeCard = getActiveCards()[currentIndex];
+        const statusId = activeCard?.dataset.statusId;
+
+        const replyBtn = e.target.closest('[data-reply-comment]');
+        if (replyBtn) {
+            const cardEl = replyBtn.closest('.status-comment-row');
+            if (cardEl?._commentData) setReplyMode(cardEl._commentData);
+            return;
+        }
+
+        const editBtn = e.target.closest('[data-edit-comment]');
+        if (editBtn) {
+            const cardEl = editBtn.closest('.status-comment-row');
+            if (cardEl?._commentData) setEditMode(cardEl._commentData);
+            return;
+        }
+
+        const reactBtn = e.target.closest('[data-react-comment]');
+        if (reactBtn && statusId) {
+            const commentId = reactBtn.dataset.reactComment;
+            const emoji = reactBtn.dataset.reactEmoji;
+            if (!commentId || !emoji) return;
+            try {
+                const res = await fetch(`/garden-statuses/${statusId}/comments/${commentId}/react`, {
+                    method: 'POST',
+                    headers: {
+                        'Content-Type': 'application/json',
+                        'X-CSRF-TOKEN': csrfToken,
+                        'Accept': 'application/json'
+                    },
+                    body: JSON.stringify({ emoji })
+                });
+                if (res.ok) {
+                    await loadCommentsForStatus(statusId, { silent: true });
+                }
+            } catch (_) {}
+            return;
+        }
+
         const delBtn = e.target.closest('[data-delete-comment]');
         if (!delBtn || !isAdmin) return;
 
         const commentId = delBtn.dataset.deleteComment;
-        const activeCard = getActiveCards()[currentIndex];
-        const statusId = activeCard?.dataset.statusId;
         if (!commentId) return;
 
         delBtn.disabled = true;
@@ -5450,12 +6010,9 @@ function initGardenStatuses24h() {
             });
             const data = await res.json();
             if (res.ok && data.success) {
-                delBtn.closest('.status-comment-item')?.remove();
-                if (commentsList.children.length === 0) {
-                    renderCommentsEmpty();
-                }
                 if (statusId) {
                     updateStatusCommentsCount(statusId, data.comments_count ?? 0);
+                    await loadCommentsForStatus(statusId, { silent: true });
                 }
             }
         } catch (err) {
@@ -5463,7 +6020,6 @@ function initGardenStatuses24h() {
             delBtn.disabled = false;
         }
     });
-
     // Mantener presionado sobre la imagen pausa el estado (como en WhatsApp)
     const viewerStage = document.getElementById('status-viewer-stage');
     viewerStage?.addEventListener('pointerdown', (e) => {

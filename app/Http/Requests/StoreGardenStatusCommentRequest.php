@@ -16,6 +16,7 @@ class StoreGardenStatusCommentRequest extends FormRequest
         return [
             'author_name' => ['required', 'string', 'min:2', 'max:80'],
             'body' => ['required', 'string', 'min:1', 'max:500'],
+            'reply_to_id' => ['nullable', 'integer', 'exists:garden_status_comments,id'],
         ];
     }
 
@@ -40,6 +41,7 @@ class StoreGardenStatusCommentRequest extends FormRequest
         $this->merge([
             'author_name' => $rawAuthor,
             'body' => trim(strip_tags((string) $this->input('body', ''))),
+            'reply_to_id' => $this->input('reply_to_id') ?: null,
         ]);
     }
 }

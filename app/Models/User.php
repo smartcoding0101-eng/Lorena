@@ -26,6 +26,7 @@ class User extends Authenticatable
         'password',
         'preferences',
         'is_admin',
+        'last_seen_at',
     ];
 
     /**
@@ -50,6 +51,7 @@ class User extends Authenticatable
             'password' => 'hashed',
             'preferences' => 'array',
             'is_admin' => 'boolean',
+            'last_seen_at' => 'datetime',
         ];
     }
 

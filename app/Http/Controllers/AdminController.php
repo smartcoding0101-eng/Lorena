@@ -10,6 +10,7 @@ use App\Models\GardenPost;
 use App\Models\GardenProfile;
 use App\Models\GardenQuizQuestion;
 use App\Models\GardenQuizSettings;
+use App\Models\GardenSetting;
 use App\Models\User;
 use Illuminate\Http\Request;
 use Illuminate\Http\UploadedFile;
@@ -615,6 +616,7 @@ class AdminController extends Controller
             'allowed_image_types' => config('garden.upload.allowed_image_types', ['jpg', 'jpeg', 'png', 'webp']),
             'allowed_video_types' => config('garden.upload.allowed_video_types', ['mp4', 'webm', 'mov']),
             'allowed_audio_types' => config('garden.upload.allowed_audio_types', ['mp3', 'm4a', 'wav', 'ogg']),
+            'allow_guest_statuses' => GardenSetting::getBool('allow_guest_statuses', true),
         ]);
     }
 
@@ -625,7 +627,12 @@ class AdminController extends Controller
             'quiz_rate_limit_window' => 'sometimes|integer|min:1|max:24',
             'quiz_questions_required' => 'sometimes|integer|min:1|max:50',
             'max_upload_size_mb' => 'sometimes|integer|min:1|max:500',
+            'allow_guest_statuses' => 'sometimes|boolean',
         ]);
+
+        if (array_key_exists('allow_guest_statuses', $validated)) {
+            GardenSetting::setBool('allow_guest_statuses', (bool) $validated['allow_guest_statuses']);
+        }
 
         $configPath = config_path('garden.php');
 

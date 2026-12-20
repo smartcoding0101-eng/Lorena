@@ -13,6 +13,7 @@ use App\Models\GardenPoem;
 
 use App\Models\FriendDedication;
 use App\Models\GardenHomeCard;
+use App\Models\GardenSetting;
 use App\Models\GardenStatus;
 use Illuminate\Support\Facades\Schema;
 use App\Models\GardenQuizQuestion;
@@ -39,7 +40,7 @@ class HomeController extends Controller
             }
         }
 
-
+        
         if (Schema::hasTable('garden_gallery_items') && ! app()->runningUnitTests() && GardenGalleryItem::count() === 0) {
             \Database\Seeders\DynamicGardenContentSeeder::seedGallery();
         }
@@ -120,12 +121,24 @@ class HomeController extends Controller
 
         $friendDedications = FriendDedication::query()->latest()->take(60)->get();
         $homeCards = GardenHomeCard::active()->orderBy('sort_order', 'asc')->get();
+        $allowGuestStatuses = GardenSetting::getBool('allow_guest_statuses', true);
+
+        if (auth()->check()) {
+            $u = auth()->user();
+            if (! $u->last_seen_at || $u->last_seen_at->lt(now()->subSeconds(20))) {
+                $u->forceFill(['last_seen_at' => now()])->saveQuietly();
+            }
+        }
+
+        $adminPresence = GardenStatusCommentController::adminPresencePayload();
+
         $activeStatuses = collect();
         if (Schema::hasTable('garden_statuses')) {
             if (!app()->runningUnitTests() && GardenStatus::active()->count() === 0) {
                 $this->ensureDefaultGardenStatuses();
             }
             $activeStatuses = GardenStatus::active()
+                ->with('user:id,name')
                 ->withCount('comments')
                 ->orderBy('created_at', 'asc')
                 ->get();
@@ -152,6 +165,8 @@ class HomeController extends Controller
             'friendDedications',
             'homeCards',
             'activeStatuses',
+            'allowGuestStatuses',
+            'adminPresence',
             'isFamilyAdmin',
             'familyMembers',
             'familyMemories',

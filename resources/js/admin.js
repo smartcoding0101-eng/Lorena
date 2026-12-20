@@ -1022,6 +1022,10 @@ export function initializeAdminSystem() {
             form.quiz_rate_limit_window.value = data.quiz_rate_limit_window || 1;
             form.quiz_questions_required.value = data.quiz_questions_required || 10;
             form.max_upload_size_mb.value = data.max_upload_size_mb || 100;
+            const guestToggle = form.querySelector('#setting-allow-guest-statuses');
+            if (guestToggle) {
+                guestToggle.checked = data.allow_guest_statuses !== false;
+            }
         } catch (_) {}
     }
 
@@ -1034,7 +1038,8 @@ export function initializeAdminSystem() {
                 quiz_rate_limit_attempts: Number(formData.get('quiz_rate_limit_attempts')),
                 quiz_rate_limit_window: Number(formData.get('quiz_rate_limit_window')),
                 quiz_questions_required: Number(formData.get('quiz_questions_required')),
-                max_upload_size_mb: Number(formData.get('max_upload_size_mb'))
+                max_upload_size_mb: Number(formData.get('max_upload_size_mb')),
+                allow_guest_statuses: Boolean(settingsForm.querySelector('#setting-allow-guest-statuses')?.checked)
             };
 
             try {

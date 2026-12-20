@@ -1254,6 +1254,24 @@
                                 </div>
                             </div>
 
+                            <div class="ap-divider"><span>✿</span></div>
+
+                            <div class="ap-form-section">
+                                <div class="ap-section-label">
+                                    <span class="ap-section-icon">💬</span>
+                                    <span>Estados 24h & Participación de Invitados</span>
+                                </div>
+                                <div class="ap-field-group">
+                                    <label class="ap-label" style="display: flex; align-items: center; gap: 10px; cursor: pointer;">
+                                        <input type="checkbox" name="allow_guest_statuses" id="setting-allow-guest-statuses" value="1" checked style="width: 18px; height: 18px; accent-color: #e11d48;">
+                                        <span>Permitir que los visitantes (invitados) suban estados de 24 horas</span>
+                                    </label>
+                                    <small style="color: rgba(120, 70, 90, 0.85); display: block; margin-top: 4px;">
+                                        Si lo desactivas, solo el administrador podrá publicar nuevos estados en la página de inicio.
+                                    </small>
+                                </div>
+                            </div>
+
                             <div class="ap-actions">
                                 <button class="ap-btn-primary" type="submit">🌸 Guardar configuración</button>
                             </div>
