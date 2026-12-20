@@ -16,6 +16,7 @@ use Illuminate\Http\Request;
 use Illuminate\Http\UploadedFile;
 use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\Gate;
+use Illuminate\Support\Facades\Hash;
 use Illuminate\Support\Facades\Storage;
 use Illuminate\Validation\Rule;
 
@@ -617,6 +618,8 @@ class AdminController extends Controller
             'allowed_video_types' => config('garden.upload.allowed_video_types', ['mp4', 'webm', 'mov']),
             'allowed_audio_types' => config('garden.upload.allowed_audio_types', ['mp3', 'm4a', 'wav', 'ogg']),
             'allow_guest_statuses' => GardenSetting::getBool('allow_guest_statuses', true),
+            'private_chat_pairing_configured' => (bool) GardenSetting::getValue('private_chat_pairing_password_hash'),
+            'private_chat_password_version' => GardenSetting::getValue('private_chat_password_version', '1'),
         ]);
     }
 
@@ -628,10 +631,17 @@ class AdminController extends Controller
             'quiz_questions_required' => 'sometimes|integer|min:1|max:50',
             'max_upload_size_mb' => 'sometimes|integer|min:1|max:500',
             'allow_guest_statuses' => 'sometimes|boolean',
+            'private_chat_pairing_password' => 'nullable|string|min:4|max:100',
         ]);
 
         if (array_key_exists('allow_guest_statuses', $validated)) {
             GardenSetting::setBool('allow_guest_statuses', (bool) $validated['allow_guest_statuses']);
+        }
+
+        if (! empty($validated['private_chat_pairing_password'])) {
+            GardenSetting::setValue('private_chat_pairing_password_hash', Hash::make($validated['private_chat_pairing_password']));
+            $nextVer = ((int) (GardenSetting::getValue('private_chat_password_version', '1') ?? '1')) + 1;
+            GardenSetting::setValue('private_chat_password_version', (string) $nextVer);
         }
 
         $configPath = config_path('garden.php');

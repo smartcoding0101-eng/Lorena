@@ -14,7 +14,11 @@ class GardenStatusComment extends Model
         'user_id',
         'reply_to_id',
         'author_name',
+        'comment_type',
         'body',
+        'audio_path',
+        'audio_duration',
+        'sticker_url',
         'reactions',
         'is_admin_reply',
         'edit_token_hash',
@@ -27,12 +31,14 @@ class GardenStatusComment extends Model
 
     protected $casts = [
         'is_admin_reply' => 'boolean',
+        'audio_duration' => 'integer',
         'reactions' => 'array',
         'edited_at' => 'datetime',
     ];
 
     protected $appends = [
         'time_ago',
+        'audio_url',
     ];
 
     public function status(): BelongsTo
@@ -62,6 +68,15 @@ class GardenStatusComment extends Model
         }
 
         return hash_equals($this->edit_token_hash, hash('sha256', $rawToken));
+    }
+
+    public function getAudioUrlAttribute(): ?string
+    {
+        if (! $this->audio_path) {
+            return null;
+        }
+
+        return asset('storage/' . ltrim((string) $this->audio_path, '/'));
     }
 
     public function getTimeAgoAttribute(): string

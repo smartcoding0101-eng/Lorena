@@ -40,13 +40,33 @@ class GardenSetting extends Model
 
     public static function setBool(string $key, bool $value): void
     {
+        static::setValue($key, $value ? '1' : '0');
+    }
+
+    public static function getValue(string $key, ?string $default = null): ?string
+    {
+        try {
+            if (! Schema::hasTable('garden_settings')) {
+                return $default;
+            }
+
+            $val = static::query()->where('key', $key)->value('value');
+
+            return $val !== null ? (string) $val : $default;
+        } catch (\Throwable) {
+            return $default;
+        }
+    }
+
+    public static function setValue(string $key, ?string $value): void
+    {
         if (! Schema::hasTable('garden_settings')) {
             return;
         }
 
         static::query()->updateOrCreate(
             ['key' => $key],
-            ['value' => $value ? '1' : '0']
+            ['value' => $value]
         );
     }
 }

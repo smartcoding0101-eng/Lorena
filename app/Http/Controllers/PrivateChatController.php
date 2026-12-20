@@ -1,0 +1,805 @@
+<?php
+
+namespace App\Http\Controllers;
+
+use App\Models\GardenSetting;
+use App\Models\PrivateChatMessage;
+use App\Models\PrivateChatPresence;
+use App\Support\MediaStickerSecurity;
+use Illuminate\Http\JsonResponse;
+use Illuminate\Http\Request;
+use Illuminate\Support\Facades\Hash;
+use Illuminate\Support\Facades\RateLimiter;
+use Illuminate\Support\Facades\Schema;
+use Illuminate\Support\Facades\Storage;
+use Illuminate\Support\Str;
+
+class PrivateChatController extends Controller
+{
+    public const ALLOWED_REACTIONS = ['❤️', '😂', '😭', '🤔', '😢', '👏', '🔥', '😍'];
+    private const MAX_MEDIA_KB = 51200; // 50 MB (solo imágenes, videos y audios)
+    private const MAX_AUDIO_KB = 20480; // 20 MB
+
+    /**
+     * Resumen del estado de emparejamiento actual para UI / inicio.
+     */
+    public static function sessionSummary(Request $request): array
+    {
+        if (! Schema::hasTable('private_chat_messages') || ! Schema::hasTable('private_chat_presences')) {
+            return [
+                'paired' => false,
+                'role' => null,
+                'display_name' => null,
+                'unread_count' => 0,
+                'auto_admin_hint' => false,
+                'peer_presence' => [
+                    'is_online' => false,
+                    'is_typing' => false,
+                    'typing_mode' => 'text',
+                    'label' => 'Desconectado',
+                ],
+            ];
+        }
+
+        $paired = self::resolvePairedSession($request);
+        $isSiteAdmin = $request->user() !== null
+            && ((bool) ($request->user()->is_admin ?? false) || in_array($request->user()->id, [1, 2], true));
+
+        if (! $paired) {
+            return [
+                'paired' => false,
+                'role' => null,
+                'display_name' => null,
+                'unread_count' => 0,
+                'auto_admin_hint' => $isSiteAdmin,
+                'peer_presence' => [
+                    'is_online' => false,
+                    'is_typing' => false,
+                    'typing_mode' => 'text',
+                    'label' => 'Empareja con contraseña para conectar',
+                ],
+            ];
+        }
+
+        $myRole = $paired['role'];
+        $peerRole = $myRole === 'admin' ? 'guest' : 'admin';
+
+        $unread = PrivateChatMessage::query()
+            ->where('sender_role', $peerRole)
+            ->whereNull('read_at')
+            ->whereNull('deleted_for_everyone_at')
+            ->count();
+
+        return [
+            'paired' => true,
+            'role' => $myRole,
+            'display_name' => $paired['name'],
+            'unread_count' => $unread,
+            'auto_admin_hint' => $isSiteAdmin,
+            'peer_presence' => self::presencePayload($peerRole),
+        ];
+    }
+
+    public function status(Request $request): JsonResponse
+    {
+        $paired = self::resolvePairedSession($request);
+        if ($paired) {
+            $this->touchPresence($paired['role'], $paired['name']);
+        }
+
+        return response()->json([
+            'success' => true,
+            ...self::sessionSummary($request),
+        ]);
+    }
+
+    /**
+     * Emparejamiento al Chat Privado 1-a-1 mediante contraseña única (Admin12345 por defecto).
+     */
+    public function pair(Request $request): JsonResponse
+    {
+        $throttleKey = 'private-chat-pair|' . $request->ip();
+        if (RateLimiter::tooManyAttempts($throttleKey, 8)) {
+            return response()->json([
+                'success' => false,
+                'message' => 'Demasiados intentos de emparejamiento. Espera un minuto antes de volver a intentar.',
+            ], 429);
+        }
+
+        $data = $request->validate([
+            'password' => ['required', 'string', 'max:255'],
+            'role' => ['nullable', 'string', 'in:admin,guest'],
+            'display_name' => ['nullable', 'string', 'min:2', 'max:80'],
+        ], [
+            'password.required' => 'Ingresa la contraseña de emparejamiento para acceder al chat privado.',
+        ]);
+
+        $hash = GardenSetting::getValue('private_chat_pairing_password_hash');
+        if (! $hash) {
+            $hash = Hash::make('Admin12345');
+            GardenSetting::setValue('private_chat_pairing_password_hash', $hash);
+            GardenSetting::setValue('private_chat_password_version', '1');
+        }
+
+        if (! Hash::check($data['password'], $hash)) {
+            RateLimiter::hit($throttleKey, 60);
+
+            return response()->json([
+                'success' => false,
+                'message' => 'Contraseña de emparejamiento incorrecta.',
+            ], 422);
+        }
+
+        RateLimiter::clear($throttleKey);
+
+        $user = $request->user();
+        $isSiteAdmin = $user !== null && ((bool) ($user->is_admin ?? false) || in_array($user->id, [1, 2], true));
+        $role = $data['role'] ?? ($isSiteAdmin ? 'admin' : 'guest');
+
+        $defaultName = $role === 'admin'
+            ? ($user?->name ?: 'Administrador')
+            : 'Carla Lorena';
+        $displayName = trim(strip_tags((string) ($data['display_name'] ?? ''))) ?: $defaultName;
+
+        $pwdVersion = GardenSetting::getValue('private_chat_password_version', '1') ?: '1';
+
+        if ($request->hasSession()) {
+            $request->session()->put('private_chat', [
+                'paired' => true,
+                'role' => $role,
+                'name' => $displayName,
+                'pwd_version' => $pwdVersion,
+            ]);
+            $request->session()->regenerate();
+        }
+
+        $this->touchPresence($role, $displayName);
+
+        return response()->json([
+            'success' => true,
+            'message' => 'Emparejamiento completado. Bienvenido(a) al chat privado.',
+            'csrf_token' => csrf_token(),
+            ...self::sessionSummary($request),
+        ]);
+    }
+
+    public function unpair(Request $request): JsonResponse
+    {
+        $paired = self::resolvePairedSession($request);
+        if ($paired) {
+            PrivateChatPresence::query()
+                ->where('role', $paired['role'])
+                ->update(['typing_until' => null, 'last_seen_at' => now()->subMinutes(5)]);
+        }
+
+        if ($request->hasSession()) {
+            $request->session()->forget('private_chat');
+        }
+
+        return response()->json([
+            'success' => true,
+            'message' => 'Has cerrado tu sesión del chat privado.',
+        ]);
+    }
+
+    /**
+     * Historial persistente + sincronización incremental estilo WhatsApp.
+     */
+    public function index(Request $request): JsonResponse
+    {
+        $paired = self::resolvePairedSession($request);
+        if (! $paired) {
+            return $this->unpairedResponse();
+        }
+
+        $myRole = $paired['role'];
+        $peerRole = $myRole === 'admin' ? 'guest' : 'admin';
+
+        $this->touchPresence($myRole, $paired['name']);
+
+        if ($request->boolean('mark_read', true)) {
+            PrivateChatMessage::query()
+                ->where('sender_role', $peerRole)
+                ->whereNull('read_at')
+                ->whereNull('deleted_for_everyone_at')
+                ->update(['read_at' => now()]);
+        }
+
+        $afterId = $request->integer('after_id', 0);
+        $beforeId = $request->integer('before_id', 0);
+
+        if ($afterId > 0) {
+            $newMessages = PrivateChatMessage::query()
+                ->with('replyTo:id,sender_role,sender_name,message_type,body,deleted_for_everyone_at')
+                ->where('id', '>', $afterId)
+                ->orderBy('id', 'asc')
+                ->limit(120)
+                ->get()
+                ->map(fn (PrivateChatMessage $msg) => $this->serializeMessage($msg, $myRole))
+                ->values();
+
+            $updatedMessages = PrivateChatMessage::query()
+                ->with('replyTo:id,sender_role,sender_name,message_type,body,deleted_for_everyone_at')
+                ->where('id', '<=', $afterId)
+                ->where('updated_at', '>=', now()->subSeconds(15))
+                ->orderBy('id', 'asc')
+                ->limit(120)
+                ->get()
+                ->map(fn (PrivateChatMessage $msg) => $this->serializeMessage($msg, $myRole))
+                ->values();
+
+            return response()->json([
+                'success' => true,
+                'role' => $myRole,
+                'display_name' => $paired['name'],
+                'messages' => $newMessages,
+                'updates' => $updatedMessages,
+                'has_more' => false,
+                'peer_presence' => self::presencePayload($peerRole),
+            ]);
+        }
+
+        $query = PrivateChatMessage::query()
+            ->with('replyTo:id,sender_role,sender_name,message_type,body,deleted_for_everyone_at')
+            ->orderByDesc('id');
+
+        if ($beforeId > 0) {
+            $query->where('id', '<', $beforeId);
+        }
+
+        $batch = $query->limit(101)->get();
+        $hasMore = $batch->count() > 100;
+        $messages = $batch->take(100)->reverse()->values()
+            ->map(fn (PrivateChatMessage $msg) => $this->serializeMessage($msg, $myRole))
+            ->values();
+
+        return response()->json([
+            'success' => true,
+            'role' => $myRole,
+            'display_name' => $paired['name'],
+            'messages' => $messages,
+            'updates' => [],
+            'has_more' => $hasMore,
+            'peer_presence' => self::presencePayload($peerRole),
+        ]);
+    }
+
+    /**
+     * Enviar mensaje: solo texto, audio/nota de voz, imagen, video o sticker open-source.
+     */
+    public function store(Request $request): JsonResponse
+    {
+        $paired = self::resolvePairedSession($request);
+        if (! $paired) {
+            return $this->unpairedResponse();
+        }
+
+        $myRole = $paired['role'];
+        $this->touchPresence($myRole, $paired['name'], false);
+
+        $messageType = strtolower(trim((string) $request->input('message_type', '')));
+        if (! in_array($messageType, ['text', 'audio', 'image', 'video', 'sticker'], true)) {
+            if ($request->hasFile('media')) {
+                $mime = strtolower((string) $request->file('media')->getMimeType());
+                if (str_starts_with($mime, 'image/')) {
+                    $messageType = 'image';
+                } elseif (str_starts_with($mime, 'video/')) {
+                    $messageType = 'video';
+                } elseif (str_starts_with($mime, 'audio/')) {
+                    $messageType = 'audio';
+                } else {
+                    return response()->json([
+                        'success' => false,
+                        'message' => 'Tipo de archivo no permitido. Solo se aceptan imágenes, videos o notas de voz/audio (sin documentos).',
+                    ], 422);
+                }
+            } elseif (trim((string) $request->input('sticker_url', '')) !== '') {
+                $messageType = 'sticker';
+            } else {
+                $messageType = 'text';
+            }
+        }
+
+        $validated = $request->validate([
+            'body' => ['nullable', 'string', 'max:2000'],
+            'media' => ['nullable', 'file', 'max:' . self::MAX_MEDIA_KB],
+            'media_duration' => ['nullable', 'integer', 'min:1', 'max:900'],
+            'sticker_url' => ['nullable', 'string', 'max:500'],
+            'reply_to_id' => ['nullable', 'integer', 'exists:private_chat_messages,id'],
+            'is_forwarded' => ['nullable', 'boolean'],
+        ]);
+
+        $cleanBody = trim(strip_tags((string) ($validated['body'] ?? '')));
+        $mediaPath = null;
+        $mediaMime = null;
+        $mediaDuration = null;
+        $stickerUrl = null;
+
+        if ($messageType === 'text') {
+            if ($cleanBody === '') {
+                return response()->json([
+                    'success' => false,
+                    'message' => 'Escribe un mensaje antes de enviar.',
+                ], 422);
+            }
+        } elseif ($messageType === 'sticker') {
+            $candidateSticker = trim((string) ($validated['sticker_url'] ?? ''));
+            if (! MediaStickerSecurity::isAllowedStickerUrl($candidateSticker)) {
+                return response()->json([
+                    'success' => false,
+                    'message' => 'Solo se permiten stickers open-source autorizados.',
+                ], 422);
+            }
+            $stickerUrl = $candidateSticker;
+            $cleanBody = '';
+        } else {
+            $file = $request->file('media');
+            if (! $file) {
+                return response()->json([
+                    'success' => false,
+                    'message' => 'Adjunta una imagen, video o nota de voz válida.',
+                ], 422);
+            }
+
+            if ($messageType === 'audio' && $file->getSize() > self::MAX_AUDIO_KB * 1024) {
+                return response()->json([
+                    'success' => false,
+                    'message' => 'El audio supera el límite de 20 MB.',
+                ], 422);
+            }
+
+            $verifiedCategory = MediaStickerSecurity::resolveStrictMediaCategory($file, $messageType);
+            if (! $verifiedCategory) {
+                return response()->json([
+                    'success' => false,
+                    'message' => 'Archivo rechazado: solo se permiten imágenes, videos o audios (prohibidos documentos y otros formatos).',
+                ], 422);
+            }
+
+            $ext = strtolower($file->getClientOriginalExtension() ?: match ($verifiedCategory) {
+                'audio' => 'webm',
+                'video' => 'mp4',
+                default => 'jpg',
+            });
+            $mediaPath = $file->storeAs('private-chat/' . $verifiedCategory, Str::uuid()->toString() . '.' . $ext, 'public');
+            $mediaMime = $file->getMimeType();
+            $mediaDuration = $verifiedCategory === 'audio' && isset($validated['media_duration'])
+                ? (int) $validated['media_duration']
+                : null;
+        }
+
+        $message = PrivateChatMessage::create([
+            'sender_role' => $myRole,
+            'sender_name' => $paired['name'],
+            'message_type' => $messageType,
+            'body' => $cleanBody !== '' ? $cleanBody : null,
+            'media_path' => $mediaPath,
+            'media_mime' => $mediaMime,
+            'media_duration' => $mediaDuration,
+            'sticker_url' => $stickerUrl,
+            'reply_to_id' => $validated['reply_to_id'] ?? null,
+            'is_forwarded' => (bool) ($validated['is_forwarded'] ?? false),
+            'reactions' => [],
+        ]);
+
+        $message->load('replyTo:id,sender_role,sender_name,message_type,body,deleted_for_everyone_at');
+
+        return response()->json([
+            'success' => true,
+            'message' => $this->serializeMessage($message, $myRole),
+        ], 201);
+    }
+
+    /**
+     * Editar mensaje existente (texto, pie multimedia, o reemplazar/re-grabar audio).
+     */
+    public function update(Request $request, PrivateChatMessage $privateChatMessage): JsonResponse
+    {
+        $paired = self::resolvePairedSession($request);
+        if (! $paired) {
+            return $this->unpairedResponse();
+        }
+
+        $myRole = $paired['role'];
+        if ($privateChatMessage->deleted_for_everyone_at !== null) {
+            return response()->json([
+                'success' => false,
+                'message' => 'No se puede editar un mensaje eliminado.',
+            ], 422);
+        }
+
+        if ($privateChatMessage->sender_role !== $myRole && $myRole !== 'admin') {
+            return response()->json([
+                'success' => false,
+                'message' => 'Solo puedes editar tus propios mensajes.',
+            ], 403);
+        }
+
+        if ($privateChatMessage->message_type === 'sticker') {
+            return response()->json([
+                'success' => false,
+                'message' => 'Los stickers no admiten edición de texto.',
+            ], 422);
+        }
+
+        $validated = $request->validate([
+            'body' => ['nullable', 'string', 'max:2000'],
+            'media' => ['nullable', 'file', 'max:' . self::MAX_AUDIO_KB],
+            'media_duration' => ['nullable', 'integer', 'min:1', 'max:900'],
+        ]);
+
+        $cleanBody = trim(strip_tags((string) ($validated['body'] ?? '')));
+
+        if ($privateChatMessage->message_type === 'text') {
+            if ($cleanBody === '') {
+                return response()->json([
+                    'success' => false,
+                    'message' => 'El mensaje no puede quedar vacío.',
+                ], 422);
+            }
+            $privateChatMessage->body = $cleanBody;
+        } elseif ($privateChatMessage->message_type === 'audio') {
+            if ($request->hasFile('media')) {
+                $newAudio = $request->file('media');
+                if (! MediaStickerSecurity::resolveStrictMediaCategory($newAudio, 'audio')) {
+                    return response()->json([
+                        'success' => false,
+                        'message' => 'Solo se permite reemplazar con un archivo de audio o nota de voz válida.',
+                    ], 422);
+                }
+
+                $oldPath = $privateChatMessage->media_path;
+                $ext = strtolower($newAudio->getClientOriginalExtension() ?: 'webm');
+                $newPath = $newAudio->storeAs('private-chat/audio', Str::uuid()->toString() . '.' . $ext, 'public');
+
+                if ($oldPath && Storage::disk('public')->exists($oldPath)) {
+                    $sharedElsewhere = PrivateChatMessage::query()
+                        ->where('id', '!=', $privateChatMessage->id)
+                        ->where('media_path', $oldPath)
+                        ->exists();
+                    if (! $sharedElsewhere) {
+                        Storage::disk('public')->delete($oldPath);
+                    }
+                }
+
+                $privateChatMessage->media_path = $newPath;
+                $privateChatMessage->media_mime = $newAudio->getMimeType();
+                if (isset($validated['media_duration'])) {
+                    $privateChatMessage->media_duration = (int) $validated['media_duration'];
+                }
+            }
+
+            if (array_key_exists('body', $validated)) {
+                $privateChatMessage->body = $cleanBody !== '' ? $cleanBody : null;
+            }
+        } else {
+            // Imagen o video: editar pie de foto/video
+            $privateChatMessage->body = $cleanBody !== '' ? $cleanBody : null;
+        }
+
+        $privateChatMessage->edited_at = now();
+        $privateChatMessage->save();
+        $privateChatMessage->load('replyTo:id,sender_role,sender_name,message_type,body,deleted_for_everyone_at');
+
+        return response()->json([
+            'success' => true,
+            'message' => $this->serializeMessage($privateChatMessage, $myRole),
+        ]);
+    }
+
+    /**
+     * Reenviar un mensaje existente estilo WhatsApp (con etiqueta "↪ Reenviado").
+     */
+    public function forward(Request $request, PrivateChatMessage $privateChatMessage): JsonResponse
+    {
+        $paired = self::resolvePairedSession($request);
+        if (! $paired) {
+            return $this->unpairedResponse();
+        }
+
+        $myRole = $paired['role'];
+        if ($privateChatMessage->deleted_for_everyone_at !== null) {
+            return response()->json([
+                'success' => false,
+                'message' => 'No puedes reenviar un mensaje eliminado.',
+            ], 422);
+        }
+
+        $copiedPath = null;
+        if ($privateChatMessage->media_path && Storage::disk('public')->exists($privateChatMessage->media_path)) {
+            $ext = pathinfo($privateChatMessage->media_path, PATHINFO_EXTENSION) ?: 'bin';
+            $folder = dirname($privateChatMessage->media_path);
+            $target = $folder . '/' . Str::uuid()->toString() . '.' . $ext;
+            Storage::disk('public')->copy($privateChatMessage->media_path, $target);
+            $copiedPath = $target;
+        }
+
+        $forwarded = PrivateChatMessage::create([
+            'sender_role' => $myRole,
+            'sender_name' => $paired['name'],
+            'message_type' => $privateChatMessage->message_type,
+            'body' => $privateChatMessage->body,
+            'media_path' => $copiedPath,
+            'media_mime' => $privateChatMessage->media_mime,
+            'media_duration' => $privateChatMessage->media_duration,
+            'sticker_url' => $privateChatMessage->sticker_url,
+            'reply_to_id' => null,
+            'is_forwarded' => true,
+            'reactions' => [],
+        ]);
+
+        return response()->json([
+            'success' => true,
+            'message' => $this->serializeMessage($forwarded, $myRole),
+        ], 201);
+    }
+
+    /**
+     * Reaccionar con emoji en un mensaje del chat privado.
+     */
+    public function react(Request $request, PrivateChatMessage $privateChatMessage): JsonResponse
+    {
+        $paired = self::resolvePairedSession($request);
+        if (! $paired) {
+            return $this->unpairedResponse();
+        }
+
+        if ($privateChatMessage->deleted_for_everyone_at !== null) {
+            return response()->json(['success' => false, 'message' => 'Mensaje eliminado.'], 422);
+        }
+
+        $validated = $request->validate([
+            'emoji' => ['required', 'string', 'in:' . implode(',', self::ALLOWED_REACTIONS)],
+        ]);
+
+        $myRole = $paired['role'];
+        $emoji = $validated['emoji'];
+        $reactions = is_array($privateChatMessage->reactions) ? $privateChatMessage->reactions : [];
+        $reactors = isset($reactions[$emoji]) && is_array($reactions[$emoji]) ? $reactions[$emoji] : [];
+
+        if (in_array($myRole, $reactors, true)) {
+            $reactors = array_values(array_diff($reactors, [$myRole]));
+        } else {
+            $reactors[] = $myRole;
+        }
+
+        if (empty($reactors)) {
+            unset($reactions[$emoji]);
+        } else {
+            $reactions[$emoji] = $reactors;
+        }
+
+        $privateChatMessage->forceFill(['reactions' => $reactions])->save();
+        $privateChatMessage->load('replyTo:id,sender_role,sender_name,message_type,body,deleted_for_everyone_at');
+
+        return response()->json([
+            'success' => true,
+            'message' => $this->serializeMessage($privateChatMessage, $myRole),
+        ]);
+    }
+
+    /**
+     * Eliminar mensaje estilo WhatsApp ("🚫 Este mensaje fue eliminado"), borrando multimedia física del disco.
+     */
+    public function destroy(Request $request, PrivateChatMessage $privateChatMessage): JsonResponse
+    {
+        $paired = self::resolvePairedSession($request);
+        if (! $paired) {
+            return $this->unpairedResponse();
+        }
+
+        $myRole = $paired['role'];
+        if ($privateChatMessage->sender_role !== $myRole && $myRole !== 'admin') {
+            return response()->json([
+                'success' => false,
+                'message' => 'Solo puedes eliminar tus propios mensajes.',
+            ], 403);
+        }
+
+        if ($privateChatMessage->media_path && Storage::disk('public')->exists($privateChatMessage->media_path)) {
+            $sharedElsewhere = PrivateChatMessage::query()
+                ->where('id', '!=', $privateChatMessage->id)
+                ->where('media_path', $privateChatMessage->media_path)
+                ->exists();
+            if (! $sharedElsewhere) {
+                Storage::disk('public')->delete($privateChatMessage->media_path);
+            }
+        }
+
+        $privateChatMessage->forceFill([
+            'body' => null,
+            'media_path' => null,
+            'media_mime' => null,
+            'media_duration' => null,
+            'sticker_url' => null,
+            'reactions' => [],
+            'deleted_for_everyone_at' => now(),
+        ])->save();
+
+        return response()->json([
+            'success' => true,
+            'message' => $this->serializeMessage($privateChatMessage->fresh(), $myRole),
+        ]);
+    }
+
+    /**
+     * Heartbeat de presencia y estado "escribiendo..." / "grabando audio...".
+     */
+    public function typing(Request $request): JsonResponse
+    {
+        $paired = self::resolvePairedSession($request);
+        if (! $paired) {
+            return $this->unpairedResponse();
+        }
+
+        $validated = $request->validate([
+            'is_typing' => ['required', 'boolean'],
+            'mode' => ['nullable', 'string', 'in:text,audio'],
+        ]);
+
+        $myRole = $paired['role'];
+        $peerRole = $myRole === 'admin' ? 'guest' : 'admin';
+
+        $this->touchPresence(
+            $myRole,
+            $paired['name'],
+            (bool) $validated['is_typing'],
+            $validated['mode'] ?? 'text'
+        );
+
+        return response()->json([
+            'success' => true,
+            'peer_presence' => self::presencePayload($peerRole),
+        ]);
+    }
+
+    private static function resolvePairedSession(Request $request): ?array
+    {
+        if (! $request->hasSession()) {
+            return null;
+        }
+
+        $chat = $request->session()->get('private_chat');
+        if (! is_array($chat) || empty($chat['paired'])) {
+            return null;
+        }
+
+        $currentVersion = GardenSetting::getValue('private_chat_password_version', '1') ?: '1';
+        if ((string) ($chat['pwd_version'] ?? '') !== (string) $currentVersion) {
+            $request->session()->forget('private_chat');
+
+            return null;
+        }
+
+        $role = in_array($chat['role'] ?? '', ['admin', 'guest'], true) ? $chat['role'] : 'guest';
+        $name = trim((string) ($chat['name'] ?? '')) ?: ($role === 'admin' ? 'Administrador' : 'Carla Lorena');
+
+        return [
+            'role' => $role,
+            'name' => $name,
+        ];
+    }
+
+    private static function presencePayload(string $role): array
+    {
+        $presence = PrivateChatPresence::query()->find($role);
+        if (! $presence || ! $presence->last_seen_at) {
+            return [
+                'role' => $role,
+                'display_name' => $role === 'admin' ? 'Administrador' : 'Carla Lorena',
+                'is_online' => false,
+                'is_typing' => false,
+                'typing_mode' => 'text',
+                'label' => 'Desconectado',
+            ];
+        }
+
+        $isOnline = $presence->last_seen_at->gt(now()->subSeconds(25));
+        $isTyping = $presence->typing_until !== null && $presence->typing_until->gt(now());
+        $typingMode = $presence->typing_mode === 'audio' ? 'audio' : 'text';
+
+        $label = $isTyping
+            ? ($typingMode === 'audio' ? 'grabando audio...' : 'escribiendo...')
+            : ($isOnline ? 'en línea' : 'últ. vez ' . $presence->last_seen_at->locale('es')->diffForHumans());
+
+        return [
+            'role' => $role,
+            'display_name' => $presence->display_name,
+            'is_online' => $isOnline,
+            'is_typing' => $isTyping,
+            'typing_mode' => $typingMode,
+            'label' => $label,
+        ];
+    }
+
+    private function touchPresence(string $role, string $displayName, ?bool $isTyping = null, string $mode = 'text'): void
+    {
+        $attrs = [
+            'display_name' => $displayName,
+            'last_seen_at' => now(),
+        ];
+
+        if ($isTyping !== null) {
+            $attrs['typing_until'] = $isTyping ? now()->addSeconds(5) : null;
+            $attrs['typing_mode'] = $mode === 'audio' ? 'audio' : 'text';
+        }
+
+        PrivateChatPresence::query()->updateOrCreate(['role' => $role], $attrs);
+    }
+
+    private function serializeMessage(PrivateChatMessage $msg, string $viewerRole): array
+    {
+        $isOwn = $msg->sender_role === $viewerRole;
+        $isDeleted = $msg->deleted_for_everyone_at !== null;
+        $type = $msg->message_type ?: 'text';
+
+        $rawReactions = is_array($msg->reactions) ? $msg->reactions : [];
+        $reactionCounts = [];
+        $userReactions = [];
+        foreach ($rawReactions as $emoji => $reactors) {
+            if (! is_array($reactors) || count($reactors) === 0) {
+                continue;
+            }
+            $reactionCounts[$emoji] = count($reactors);
+            if (in_array($viewerRole, $reactors, true)) {
+                $userReactions[] = $emoji;
+            }
+        }
+
+        $replyPayload = null;
+        if ($msg->replyTo) {
+            $rDeleted = $msg->replyTo->deleted_for_everyone_at !== null;
+            $rType = $msg->replyTo->message_type ?: 'text';
+            $rSnippet = $rDeleted
+                ? '🚫 Mensaje eliminado'
+                : match ($rType) {
+                    'audio' => '🎤 Nota de voz',
+                    'image' => '📷 Foto' . ($msg->replyTo->body ? ': ' . Str::limit($msg->replyTo->body, 55) : ''),
+                    'video' => '🎬 Video' . ($msg->replyTo->body ? ': ' . Str::limit($msg->replyTo->body, 55) : ''),
+                    'sticker' => '✨ Sticker',
+                    default => Str::limit((string) $msg->replyTo->body, 80),
+                };
+
+            $replyPayload = [
+                'id' => $msg->replyTo->id,
+                'sender_name' => $msg->replyTo->sender_name,
+                'message_type' => $rType,
+                'snippet' => $rSnippet,
+            ];
+        }
+
+        return [
+            'id' => $msg->id,
+            'sender_role' => $msg->sender_role,
+            'sender_name' => $msg->sender_name,
+            'message_type' => $type,
+            'body' => $isDeleted ? null : $msg->body,
+            'media_url' => $isDeleted ? null : $msg->media_url,
+            'media_mime' => $isDeleted ? null : $msg->media_mime,
+            'media_duration' => $isDeleted ? null : $msg->media_duration,
+            'sticker_url' => $isDeleted ? null : $msg->sticker_url,
+            'reply_to_id' => $msg->reply_to_id,
+            'reply_to' => $replyPayload,
+            'is_forwarded' => (bool) $msg->is_forwarded && ! $isDeleted,
+            'reactions' => $isDeleted ? [] : $reactionCounts,
+            'user_reactions' => $isDeleted ? [] : $userReactions,
+            'is_own' => $isOwn,
+            'can_edit' => ! $isDeleted && ($isOwn || $viewerRole === 'admin') && $type !== 'sticker',
+            'can_delete' => ! $isDeleted && ($isOwn || $viewerRole === 'admin'),
+            'is_edited' => ! $isDeleted && $msg->edited_at !== null,
+            'is_deleted' => $isDeleted,
+            'is_read' => $msg->read_at !== null,
+            'time_label' => $msg->time_label,
+            'date_label' => $msg->created_at ? $msg->created_at->locale('es')->isoFormat('D MMM YYYY') : '',
+        ];
+    }
+
+    private function unpairedResponse(): JsonResponse
+    {
+        return response()->json([
+            'success' => false,
+            'unpaired' => true,
+            'message' => 'Debes ingresar la contraseña de emparejamiento para acceder al chat privado.',
+        ], 401);
+    }
+}

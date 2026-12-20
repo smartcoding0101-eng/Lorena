@@ -783,10 +783,14 @@
                 <div class="fmp-tab-panel" id="fmp-panel-playlist" style="display: none;">
                     <div class="fmp-playlist-toolbar">
                         <span class="fmp-playlist-meta" id="fmp-playlist-meta">Pistas en la lista</span>
-                        <div style="display:flex; gap:8px; align-items:center;">
+                        <div class="fmp-playlist-actions-inline">
                             <button type="button" class="fmp-btn-sync-library" id="fmp-btn-sync-library" title="Sincronizar canciones en cPanel (/public/audio/)">🔄 Buscar en servidor</button>
                             <button type="button" class="fmp-btn-clear-list" id="fmp-btn-clear-playlist">Limpiar lista</button>
                         </div>
+                    </div>
+                    <div class="fmp-playlist-search-wrap">
+                        <span class="fmp-playlist-search-icon" aria-hidden="true">🔍</span>
+                        <input type="search" id="fmp-playlist-search" class="fmp-playlist-search" placeholder="Buscar canción o artista en la lista..." autocomplete="off" aria-label="Buscar canción en la lista">
                     </div>
                     <ul class="fmp-playlist-list" id="fmp-playlist-list">
                         <li class="fmp-playlist-empty">No hay pistas en la lista. Carga archivos locales o pega un enlace.</li>
@@ -1726,6 +1730,8 @@
 
     <!-- Capa de Filtros Fotográficos Cinematográficos (Pilar 6 - No altera containing block de body) -->
     <div id="atmospheric-color-overlay" class="atmospheric-color-overlay" aria-hidden="true"></div>
+
+    @include('partials.private-chat-modal')
 
     <canvas class="romantic-magic-cursor" id="romantic-magic-cursor" aria-hidden="true"></canvas>
     <div class="map-island-tooltip" id="map-island-tooltip" role="tooltip" hidden></div>

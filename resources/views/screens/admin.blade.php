@@ -1272,6 +1272,44 @@
                                 </div>
                             </div>
 
+                            <div class="ap-divider"><span>✿</span></div>
+
+                            <div class="ap-form-section">
+                                <div class="ap-section-label">
+                                    <span class="ap-section-icon">🔐</span>
+                                    <span>Chat Privado · Contraseña de Emparejamiento</span>
+                                </div>
+                                <div class="ap-field-group">
+                                    <div class="ap-field ap-field-full">
+                                        <label class="ap-label" for="setting-private-chat-password">Nueva contraseña de emparejamiento (Admin e Invitado)</label>
+                                        <input class="ap-input" type="password" id="setting-private-chat-password" name="private_chat_pairing_password" minlength="4" maxlength="100" placeholder="Déjalo vacío para mantener la contraseña actual (defecto: Admin12345)" autocomplete="new-password">
+                                        <small style="color: rgba(120, 70, 90, 0.85); display: block; margin-top: 4px;">
+                                            Si cambias esta contraseña, se cerrarán las sesiones previas del chat y ambos deberán ingresar con la nueva clave.
+                                        </small>
+                                    </div>
+                                </div>
+                            </div>
+
+                            <div class="ap-divider"><span>✿</span></div>
+
+                            <div class="ap-form-section">
+                                <div class="ap-section-label">
+                                    <span class="ap-section-icon">🔔</span>
+                                    <span>Alertas Sonoras & Push en Segundo Plano (Comentarios de Visitantes)</span>
+                                </div>
+                                <div class="ap-field-group">
+                                    <div class="ap-field ap-field-full">
+                                        <p id="admin-settings-push-status" style="margin: 0 0 10px; font-size: 13px; color: #701a3f; font-weight: 600;">
+                                            🔔 Verificando estado de notificaciones en este dispositivo...
+                                        </p>
+                                        <div style="display: flex; gap: 10px; flex-wrap: wrap;">
+                                            <button type="button" class="ap-btn-primary" id="btn-admin-settings-enable-push" style="padding: 8px 16px; font-size: 12.5px;">🔔 Activar Sonido & Push (navegador cerrado)</button>
+                                            <button type="button" class="button button-outline" id="btn-admin-settings-test-push" style="padding: 8px 16px; font-size: 12.5px;">🔊 Probar timbre ahora</button>
+                                        </div>
+                                    </div>
+                                </div>
+                            </div>
+
                             <div class="ap-actions">
                                 <button class="ap-btn-primary" type="submit">🌸 Guardar configuración</button>
                             </div>

@@ -22,6 +22,10 @@ import { initGamesHub } from './games-hub.js';
 import { initDedicationExperience } from './dedication-experience.js';
 import { initMaskedHeading } from './masked-heading.js';
 import { initHeroMotion } from './hero-motion.js';
+import { openStickerPicker, closeStickerPicker, positionReactionPalette } from './stickers-catalog.js';
+import { createVoiceRecorderController, buildWhatsAppAudioBubble, formatAudioSeconds } from './voice-recorder.js';
+import { initPrivateChatSystem } from './private-chat.js';
+import { initAdminCommentNotifications } from './admin-notifications.js';
 
 
 const screens = [...document.querySelectorAll('[data-screen]')];
@@ -4705,6 +4709,22 @@ function initGardenStatuses24h() {
     const previewCountBadge = document.getElementById('status-preview-count-badge');
     const btnChangeMedia = document.getElementById('btn-change-preview-media');
     const submitBtn = document.getElementById('btn-submit-status-upload');
+    const modeTabs = document.querySelectorAll('.status-mode-tab');
+    const uploadDropzone = document.getElementById('status-upload-dropzone');
+    const uploadAudioZone = document.getElementById('status-upload-audio-zone');
+    const previewStickersLayer = document.getElementById('status-preview-stickers-layer');
+    const audioStickersLayer = document.getElementById('status-audio-stickers-layer');
+    const btnUploadSticker = document.getElementById('btn-status-upload-sticker');
+    const btnUploadRec = document.getElementById('btn-status-upload-rec');
+    const btnUploadRecStop = document.getElementById('btn-status-upload-rec-stop');
+    const uploadVoiceTimer = document.getElementById('status-upload-voice-timer');
+    const uploadAudioFile = document.getElementById('status-upload-audio-file');
+    const uploadAudioPlayerWrap = document.getElementById('status-upload-audio-player-wrap');
+    const statusAudioTitle = document.getElementById('status-audio-state-title');
+
+    let uploadMode = 'media'; // 'media' | 'audio'
+    let uploadAudioPayload = null; // { file, durationSec, objectUrl }
+    let uploadStickers = []; // [{ url, alt, x, y, scale }]
 
     // Elementos del Visor estilo WhatsApp
     const viewerDialog = document.getElementById('garden-status-viewer-dialog');
@@ -4716,6 +4736,9 @@ function initGardenStatuses24h() {
     const viewerBackdrop = document.getElementById('status-viewer-backdrop-blur');
     const viewerPhoto = document.getElementById('status-viewer-main-photo');
     const viewerVideo = document.getElementById('status-viewer-main-video');
+    const viewerAudioStage = document.getElementById('status-viewer-audio-stage');
+    const viewerAudioPlayerMount = document.getElementById('status-viewer-audio-player-mount');
+    const viewerStickersLayer = document.getElementById('status-viewer-stickers-layer');
     const viewerCaption = document.getElementById('status-viewer-caption');
     const viewerFooter = document.getElementById('status-viewer-footer');
     const btnPause = document.getElementById('btn-status-viewer-pause');
@@ -4736,6 +4759,13 @@ function initGardenStatuses24h() {
     const commentSubmitBtn = document.getElementById('btn-submit-status-comment');
     const commentFeedback = document.getElementById('status-comment-feedback');
     const commentCharCounter = document.getElementById('status-comment-char-counter');
+    const btnStatusChatSticker = document.getElementById('btn-status-chat-sticker');
+    const btnStatusChatVoice = document.getElementById('btn-status-chat-voice');
+    const composerPillEl = document.getElementById('status-composer-pill');
+    const statusVoiceRecBar = document.getElementById('status-voice-recording-bar');
+    const statusChatVoiceTimer = document.getElementById('status-chat-voice-timer');
+    const btnStatusVoiceCancel = document.getElementById('btn-status-voice-cancel');
+    const btnStatusVoiceSend = document.getElementById('btn-status-voice-send');
     const chatPresence = document.getElementById('status-chat-presence');
     const replyPreview = document.getElementById('status-reply-preview');
     const replyAuthorEl = document.getElementById('status-reply-author');
@@ -4790,15 +4820,17 @@ function initGardenStatuses24h() {
         section.hidden = false;
     }
 
-    // Construir HTML de una tarjeta de estado recién subida (Foto o Video)
+    // Construir HTML de una tarjeta de estado recién subida (Foto, Video o Audio + Stickers)
     function createStatusCardElement(st) {
         const article = document.createElement('article');
-        article.className = 'status-story-card status-active-item';
+        article.className = `status-story-card status-active-item ${(st.media_type || 'image') === 'audio' ? 'is-audio-status' : ''}`;
         article.setAttribute('role', 'button');
         article.setAttribute('tabindex', '0');
         article.dataset.statusId = st.id;
         article.dataset.imageUrl = st.image_url;
         article.dataset.mediaType = st.media_type || 'image';
+        article.dataset.audioDuration = String(st.audio_duration || 0);
+        article.dataset.stickers = JSON.stringify(Array.isArray(st.sticker_overlays) ? st.sticker_overlays : []);
         article.dataset.caption = st.caption || '';
         article.dataset.timeAgo = st.time_ago || 'Justo ahora';
         article.dataset.remaining = st.remaining_label || '24h';
@@ -4806,14 +4838,20 @@ function initGardenStatuses24h() {
         article.dataset.commentsCount = String(st.comments_count ?? 0);
         article.dataset.authorName = st.display_author || st.author_name || 'Carla Lorena';
         article.dataset.isGuest = st.is_guest ? '1' : '0';
-        article.setAttribute('aria-label', `Ver estado de Carla: ${st.caption || 'Instante del jardín'}`);
+        article.setAttribute('aria-label', `Ver estado de ${article.dataset.authorName}: ${st.caption || 'Instante del jardín'}`);
 
         const safeCaption = (st.caption || '')
             .replace(/&/g, '&amp;')
             .replace(/</g, '&lt;')
             .replace(/>/g, '&gt;');
 
-        const isVideo = (st.media_type || 'image') === 'video';
+        const mediaType = st.media_type || 'image';
+        const isVideo = mediaType === 'video';
+        const isAudio = mediaType === 'audio';
+        const overlays = Array.isArray(st.sticker_overlays) ? st.sticker_overlays : [];
+        const stickersHtml = overlays.length > 0
+            ? `<div class="status-card-stickers-layer" aria-hidden="true">${overlays.map((o) => `<img class="status-placed-sticker" src="${o.url}" alt="" style="left:${o.x ?? 50}%;top:${o.y ?? 50}%;transform:translate(-50%,-50%) scale(${o.scale ?? 1});">`).join('')}</div>`
+            : '';
 
         article.innerHTML = `
             ${isVideo ? `
@@ -4822,10 +4860,19 @@ function initGardenStatuses24h() {
                 </div>
                 <video class="status-card-img status-card-video" src="${st.image_url}" muted loop playsinline></video>
                 <span class="status-video-indicator-badge">🎬 Video</span>
+            ` : (isAudio ? `
+                <div class="status-card-audio-stage">
+                    <div class="status-card-audio-disc" aria-hidden="true">🎤</div>
+                    <div class="status-card-audio-waves" aria-hidden="true">
+                        <span></span><span></span><span></span><span></span><span></span>
+                    </div>
+                    <span class="status-video-indicator-badge">🎧 Nota de Voz</span>
+                </div>
             ` : `
                 <div class="status-card-bg-blur" style="background-image: url('${st.image_url}');"></div>
                 <img class="status-card-img" src="${st.image_url}" alt="${safeCaption || 'Estado del jardín'}" loading="lazy">
-            `}
+            `)}
+            ${stickersHtml}
             <div class="status-card-shade"></div>
             <div class="status-card-top">
                 <span class="status-ring-avatar" aria-hidden="true">
@@ -4848,10 +4895,123 @@ function initGardenStatuses24h() {
         return article;
     }
 
-    // Abrir modal de subida (Admin)
+    function renderUploadStickerLayers() {
+        [previewStickersLayer, audioStickersLayer].forEach((layer) => {
+            if (!layer) return;
+            layer.innerHTML = '';
+            uploadStickers.forEach((st, idx) => {
+                const img = document.createElement('img');
+                img.className = 'status-placed-sticker is-editable';
+                img.src = st.url;
+                img.alt = st.alt || 'Sticker';
+                img.title = 'Clic para quitar este sticker';
+                img.style.left = `${st.x}%`;
+                img.style.top = `${st.y}%`;
+                img.style.transform = `translate(-50%, -50%) scale(${st.scale || 1})`;
+                img.addEventListener('click', (e) => {
+                    e.preventDefault();
+                    e.stopPropagation();
+                    uploadStickers.splice(idx, 1);
+                    renderUploadStickerLayers();
+                });
+                layer.appendChild(img);
+            });
+        });
+    }
+
+    function switchStatusUploadMode(mode) {
+        uploadMode = mode === 'audio' ? 'audio' : 'media';
+        modeTabs.forEach((t) => t.classList.toggle('is-active', t.dataset.statusMode === uploadMode));
+        if (uploadDropzone) uploadDropzone.hidden = uploadMode === 'audio';
+        if (uploadAudioZone) uploadAudioZone.hidden = uploadMode !== 'audio';
+    }
+
+    modeTabs.forEach((tab) => {
+        tab.addEventListener('click', () => switchStatusUploadMode(tab.dataset.statusMode));
+    });
+
+    const uploadVoiceRecorder = createVoiceRecorderController({
+        onTimer: (sec) => {
+            if (uploadVoiceTimer) uploadVoiceTimer.textContent = formatAudioSeconds(sec);
+        },
+        onStateChange: (recording) => {
+            if (btnUploadRec) btnUploadRec.hidden = recording;
+            if (btnUploadRecStop) btnUploadRecStop.hidden = !recording;
+            if (statusAudioTitle && recording) statusAudioTitle.textContent = 'Grabando tu nota de voz...';
+        },
+        onError: (msg) => alert(msg),
+    });
+
+    btnUploadRec?.addEventListener('click', () => {
+        uploadVoiceRecorder.start();
+    });
+
+    btnUploadRecStop?.addEventListener('click', async () => {
+        const res = await uploadVoiceRecorder.stop();
+        if (!res) return;
+        uploadAudioPayload = res;
+        if (statusAudioTitle) statusAudioTitle.textContent = `🎧 Nota lista (${formatAudioSeconds(res.durationSec)})`;
+        if (uploadAudioPlayerWrap) {
+            uploadAudioPlayerWrap.innerHTML = '';
+            uploadAudioPlayerWrap.appendChild(buildWhatsAppAudioBubble({ src: res.objectUrl, durationSec: res.durationSec, variant: 'status' }));
+            uploadAudioPlayerWrap.hidden = false;
+        }
+    });
+
+    uploadAudioFile?.addEventListener('change', () => {
+        const f = uploadAudioFile.files?.[0];
+        if (!f) return;
+        const url = URL.createObjectURL(f);
+        uploadAudioPayload = { file: f, durationSec: 0, objectUrl: url };
+        if (statusAudioTitle) statusAudioTitle.textContent = `🎵 ${f.name}`;
+        if (uploadAudioPlayerWrap) {
+            uploadAudioPlayerWrap.innerHTML = '';
+            uploadAudioPlayerWrap.appendChild(buildWhatsAppAudioBubble({ src: url, durationSec: 0, variant: 'status' }));
+            uploadAudioPlayerWrap.hidden = false;
+        }
+    });
+
+    btnUploadSticker?.addEventListener('click', (e) => {
+        e.preventDefault();
+        e.stopPropagation();
+        openStickerPicker({
+            triggerBtn: btnUploadSticker,
+            onSelect: (st) => {
+                if (uploadStickers.length >= 8) {
+                    uploadStickers.shift();
+                }
+                const offset = uploadStickers.length;
+                const presets = [
+                    { x: 78, y: 22 },
+                    { x: 22, y: 24 },
+                    { x: 76, y: 74 },
+                    { x: 24, y: 74 },
+                    { x: 50, y: 20 },
+                    { x: 50, y: 78 },
+                    { x: 35, y: 45 },
+                    { x: 65, y: 45 },
+                ];
+                const pos = presets[offset % presets.length];
+                uploadStickers.push({ url: st.url, alt: st.label, x: pos.x, y: pos.y, scale: 1.0 });
+                renderUploadStickerLayers();
+            },
+        });
+    });
+
+    // Abrir modal de subida (Admin / Invitado)
     function openUploadModal() {
         if (!uploadDialog) return;
         uploadForm?.reset();
+        uploadAudioPayload = null;
+        uploadStickers = [];
+        renderUploadStickerLayers();
+        switchStatusUploadMode('media');
+        if (uploadVoiceTimer) uploadVoiceTimer.textContent = '0:00';
+        if (uploadAudioPlayerWrap) {
+            uploadAudioPlayerWrap.innerHTML = '';
+            uploadAudioPlayerWrap.hidden = true;
+        }
+        if (statusAudioTitle) statusAudioTitle.textContent = 'Graba una nota de voz para tu estado (24h)';
         if (emptyDropzone) emptyDropzone.hidden = false;
         if (previewStage) previewStage.hidden = true;
         if (uploadAuthorInput && !uploadAuthorInput.value.trim()) {
@@ -4866,6 +5026,8 @@ function initGardenStatuses24h() {
     }
 
     function closeUploadModal() {
+        closeStickerPicker();
+        if (uploadVoiceRecorder.isRecording()) uploadVoiceRecorder.cancel();
         if (!uploadDialog) return;
         if (typeof uploadDialog.close === 'function') {
             uploadDialog.close();
@@ -4957,13 +5119,32 @@ function initGardenStatuses24h() {
         if (previewStage) previewStage.hidden = false;
     });
 
-    // Subir estado por AJAX y agregarlo al instante
+    // Subir estado por AJAX (Foto, Video o Audio + Stickers) y agregarlo al instante
     uploadForm?.addEventListener('submit', async (e) => {
         e.preventDefault();
-        if (!fileInput?.files?.length) return;
 
         const formData = new FormData();
-        Array.from(fileInput.files).forEach((f) => formData.append('images[]', f));
+        if (uploadMode === 'audio') {
+            if (!uploadAudioPayload?.file) {
+                alert('Graba una nota de voz o selecciona un archivo de audio primero.');
+                return;
+            }
+            formData.append('audio', uploadAudioPayload.file);
+            if (uploadAudioPayload.durationSec > 0) {
+                formData.append('audio_duration', String(uploadAudioPayload.durationSec));
+            }
+        } else {
+            if (!fileInput?.files?.length) {
+                alert('Selecciona al menos una foto o video primero.');
+                return;
+            }
+            Array.from(fileInput.files).forEach((f) => formData.append('images[]', f));
+        }
+
+        if (uploadStickers.length > 0) {
+            formData.append('sticker_overlays', JSON.stringify(uploadStickers));
+        }
+
         if (uploadAuthorInput) {
             const guestName = uploadAuthorInput.value.trim();
             if (!guestName) return;
@@ -5095,6 +5276,12 @@ function initGardenStatuses24h() {
         const imgUrl = activeCard.dataset.imageUrl || '';
         const mediaType = activeCard.dataset.mediaType || 'image';
         const isVideo = mediaType === 'video' || /\.(mp4|webm|mov)$/i.test(imgUrl);
+        const isAudio = mediaType === 'audio';
+        const audioDuration = Number(activeCard.dataset.audioDuration || 0);
+        let stickerList = [];
+        try {
+            stickerList = JSON.parse(activeCard.dataset.stickers || '[]') || [];
+        } catch (_) {}
         const caption = activeCard.dataset.caption || '';
         const timeAgo = activeCard.dataset.timeAgo || 'Justo ahora';
         const remaining = activeCard.dataset.remaining || '24h';
@@ -5110,7 +5297,14 @@ function initGardenStatuses24h() {
                 .join('');
         }
 
+        if (viewerAudioPlayerMount) {
+            const prevAudio = viewerAudioPlayerMount.querySelector('.wa-voice-player')?._audioElement;
+            if (prevAudio) prevAudio.pause();
+            viewerAudioPlayerMount.innerHTML = '';
+        }
+
         if (isVideo) {
+            if (viewerAudioStage) viewerAudioStage.hidden = true;
             if (viewerPhoto) {
                 viewerPhoto.style.display = 'none';
                 viewerPhoto.src = '';
@@ -5125,7 +5319,35 @@ function initGardenStatuses24h() {
                 viewerBackdrop.style.backgroundImage = 'none';
                 viewerBackdrop.style.backgroundColor = '#18040a';
             }
+        } else if (isAudio) {
+            if (viewerVideo) {
+                viewerVideo.pause();
+                viewerVideo.src = '';
+                viewerVideo.style.display = 'none';
+            }
+            if (viewerPhoto) {
+                viewerPhoto.style.display = 'none';
+                viewerPhoto.src = '';
+            }
+            if (viewerAudioStage) viewerAudioStage.hidden = false;
+            if (viewerAudioPlayerMount) {
+                const voiceEl = buildWhatsAppAudioBubble({
+                    src: imgUrl,
+                    durationSec: audioDuration,
+                    variant: 'status',
+                });
+                viewerAudioPlayerMount.appendChild(voiceEl);
+                voiceEl._audioElement?.addEventListener('play', () => {
+                    isPaused = true;
+                    if (btnPause) btnPause.textContent = '▶';
+                });
+            }
+            if (viewerBackdrop) {
+                viewerBackdrop.style.backgroundImage = 'none';
+                viewerBackdrop.style.backgroundColor = '#2a0919';
+            }
         } else {
+            if (viewerAudioStage) viewerAudioStage.hidden = true;
             if (viewerVideo) {
                 viewerVideo.pause();
                 viewerVideo.src = '';
@@ -5137,6 +5359,21 @@ function initGardenStatuses24h() {
                 viewerPhoto.style.display = 'block';
             }
             if (viewerBackdrop) viewerBackdrop.style.backgroundImage = `url('${imgUrl}')`;
+        }
+
+        if (viewerStickersLayer) {
+            viewerStickersLayer.innerHTML = '';
+            stickerList.forEach((st) => {
+                if (!st?.url) return;
+                const im = document.createElement('img');
+                im.className = 'status-placed-sticker';
+                im.src = st.url;
+                im.alt = st.alt || 'Sticker';
+                im.style.left = `${st.x ?? 50}%`;
+                im.style.top = `${st.y ?? 50}%`;
+                im.style.transform = `translate(-50%, -50%) scale(${st.scale ?? 1})`;
+                viewerStickersLayer.appendChild(im);
+            });
         }
         if (viewerTime) viewerTime.textContent = `${timeAgo} · ⏳ Expira en ${remaining}`;
         if (viewerCaption) viewerCaption.textContent = caption;
@@ -5174,6 +5411,8 @@ function initGardenStatuses24h() {
 
     function closeStatusViewer() {
         closeCommentsDrawer({ resume: false });
+        const prevAudio = viewerAudioPlayerMount?.querySelector('.wa-voice-player')?._audioElement;
+        if (prevAudio) prevAudio.pause();
         if (viewerVideo) {
             viewerVideo.pause();
         }
@@ -5639,10 +5878,29 @@ function initGardenStatuses24h() {
             bubble.appendChild(quote);
         }
 
-        const body = document.createElement('p');
-        body.className = 'status-comment-body';
-        body.textContent = comment.body || '';
-        bubble.appendChild(body);
+        const cType = comment.comment_type || 'text';
+        if (cType === 'sticker' && comment.sticker_url) {
+            bubble.classList.add('is-sticker-only');
+            const stImg = document.createElement('img');
+            stImg.className = 'status-comment-sticker-img';
+            stImg.src = comment.sticker_url;
+            stImg.alt = 'Sticker';
+            stImg.loading = 'lazy';
+            bubble.appendChild(stImg);
+        } else if (cType === 'audio' && comment.audio_url) {
+            bubble.appendChild(buildWhatsAppAudioBubble({
+                src: comment.audio_url,
+                durationSec: comment.audio_duration || 0,
+                variant: isOwn ? 'own' : 'other',
+            }));
+        }
+
+        if (comment.body) {
+            const body = document.createElement('p');
+            body.className = 'status-comment-body';
+            body.textContent = comment.body;
+            bubble.appendChild(body);
+        }
 
         const footerMeta = document.createElement('div');
         footerMeta.className = 'status-comment-footer-meta';
@@ -5680,6 +5938,9 @@ function initGardenStatuses24h() {
                 p.hidden = true;
             });
             palette.hidden = !wasHidden;
+            if (!palette.hidden) {
+                positionReactionPalette(palette, addReactBtn, commentsList);
+            }
         });
 
         const palette = document.createElement('div');
@@ -5745,7 +6006,7 @@ function initGardenStatuses24h() {
             }
 
             const items = Array.isArray(data.comments) ? data.comments : [];
-            const signature = JSON.stringify(items.map((c) => [c.id, c.body, c.is_edited, c.reactions, c.can_edit]));
+            const signature = JSON.stringify(items.map((c) => [c.id, c.comment_type, c.body, c.audio_url, c.sticker_url, c.is_edited, c.reactions, c.can_edit]));
             updateStatusCommentsCount(statusId, items.length);
 
             if (silent && signature === lastCommentsSignature) {
@@ -5852,6 +6113,124 @@ function initGardenStatuses24h() {
         closeCommentsDrawer({ resume: true });
     });
 
+    const statusChatRecorder = createVoiceRecorderController({
+        onTimer: (sec) => {
+            if (statusChatVoiceTimer) statusChatVoiceTimer.textContent = formatAudioSeconds(sec);
+        },
+        onStateChange: (active) => {
+            if (statusVoiceRecBar) statusVoiceRecBar.hidden = !active;
+            if (composerPillEl) composerPillEl.hidden = active;
+        },
+        onError: (msg) => setCommentFeedback(msg, true),
+    });
+
+    btnStatusChatVoice?.addEventListener('click', () => {
+        const activeCard = getActiveCards()[currentIndex];
+        if (!activeCard?.dataset.statusId) return;
+        const authorName = commentAuthorInput?.value?.trim() || '';
+        if (!authorName) {
+            setCommentFeedback('Escribe tu nombre antes de enviar una nota de voz.', true);
+            commentAuthorInput?.focus();
+            return;
+        }
+        setCommentFeedback('');
+        statusChatRecorder.start();
+    });
+
+    btnStatusVoiceCancel?.addEventListener('click', () => {
+        statusChatRecorder.cancel();
+    });
+
+    btnStatusVoiceSend?.addEventListener('click', async () => {
+        const recorded = await statusChatRecorder.stop();
+        if (!recorded) return;
+
+        const activeCard = getActiveCards()[currentIndex];
+        const statusId = activeCard?.dataset.statusId;
+        const authorName = commentAuthorInput?.value?.trim() || '';
+        if (!statusId || !authorName) return;
+
+        if (commentAuthorInput && commentAuthorInput.type !== 'hidden') {
+            localStorage.setItem('garden_status_comment_author', authorName);
+            syncGuestIdentityUI();
+        }
+
+        const fd = new FormData();
+        fd.append('author_name', authorName);
+        fd.append('comment_type', 'audio');
+        fd.append('audio', recorded.file);
+        fd.append('audio_duration', String(recorded.durationSec));
+        if (replyingToCommentId) fd.append('reply_to_id', String(replyingToCommentId));
+
+        try {
+            const res = await fetch(`/garden-statuses/${statusId}/comments`, {
+                method: 'POST',
+                headers: { 'X-CSRF-TOKEN': csrfToken, 'Accept': 'application/json' },
+                body: fd,
+            });
+            const data = await res.json();
+            if (!res.ok || !data.success) {
+                setCommentFeedback(data.message || 'No se pudo enviar la nota de voz.', true);
+                return;
+            }
+            if (data.comment?.id && data.edit_token) {
+                saveStoredEditToken(data.comment.id, data.edit_token);
+            }
+            setReplyMode(null);
+            updateStatusCommentsCount(statusId, data.comments_count ?? 1);
+            await loadCommentsForStatus(statusId, { silent: true });
+            commentsList.scrollTop = commentsList.scrollHeight;
+        } catch (_) {
+            setCommentFeedback('Error al enviar nota de voz.', true);
+        }
+    });
+
+    btnStatusChatSticker?.addEventListener('click', (e) => {
+        e.preventDefault();
+        e.stopPropagation();
+        const activeCard = getActiveCards()[currentIndex];
+        const statusId = activeCard?.dataset.statusId;
+        const authorName = commentAuthorInput?.value?.trim() || '';
+        if (!statusId || !authorName) {
+            setCommentFeedback('Escribe tu nombre antes de enviar un sticker.', true);
+            commentAuthorInput?.focus();
+            return;
+        }
+
+        openStickerPicker({
+            triggerBtn: btnStatusChatSticker,
+            onSelect: async (sticker) => {
+                if (commentAuthorInput && commentAuthorInput.type !== 'hidden') {
+                    localStorage.setItem('garden_status_comment_author', authorName);
+                    syncGuestIdentityUI();
+                }
+                const fd = new FormData();
+                fd.append('author_name', authorName);
+                fd.append('comment_type', 'sticker');
+                fd.append('sticker_url', sticker.url);
+                if (replyingToCommentId) fd.append('reply_to_id', String(replyingToCommentId));
+
+                try {
+                    const res = await fetch(`/garden-statuses/${statusId}/comments`, {
+                        method: 'POST',
+                        headers: { 'X-CSRF-TOKEN': csrfToken, 'Accept': 'application/json' },
+                        body: fd,
+                    });
+                    const data = await res.json();
+                    if (res.ok && data.success) {
+                        if (data.comment?.id && data.edit_token) {
+                            saveStoredEditToken(data.comment.id, data.edit_token);
+                        }
+                        setReplyMode(null);
+                        updateStatusCommentsCount(statusId, data.comments_count ?? 1);
+                        await loadCommentsForStatus(statusId, { silent: true });
+                        commentsList.scrollTop = commentsList.scrollHeight;
+                    }
+                } catch (_) {}
+            },
+        });
+    });
+
     commentForm?.addEventListener('submit', async (e) => {
         e.preventDefault();
         const activeCard = getActiveCards()[currentIndex];
@@ -5953,6 +6332,12 @@ function initGardenStatuses24h() {
         }
     });
 
+    commentsList?.addEventListener('scroll', () => {
+        commentsList.querySelectorAll('.status-react-palette:not([hidden])').forEach((p) => {
+            p.hidden = true;
+        });
+    }, { passive: true });
+
     commentsList?.addEventListener('click', async (e) => {
         const activeCard = getActiveCards()[currentIndex];
         const statusId = activeCard?.dataset.statusId;
@@ -6037,6 +6422,33 @@ function initGardenStatuses24h() {
     // Vigilar cada 30s que los estados cumplidas sus 24h desaparezcan visualmente
     setInterval(syncSectionVisibility, 30000);
     syncSectionVisibility();
+
+    // Abrir un estado específico y su chat en vivo al hacer clic en alerta sonora o Web Push
+    function openStatusAndChatById(targetStatusId) {
+        if (!targetStatusId) return;
+        const cards = getActiveCards();
+        const idx = cards.findIndex((c) => String(c.dataset.statusId) === String(targetStatusId));
+        if (idx === -1) return;
+
+        if (typeof showScreen === 'function') {
+            showScreen('inicio');
+        }
+        openStatusViewer(idx);
+        setTimeout(() => openCommentsDrawer(), 120);
+    }
+
+    window.addEventListener('carla-open-status-chat', (e) => {
+        if (e.detail?.statusId) {
+            openStatusAndChatById(e.detail.statusId);
+        }
+    });
+
+    const hashMatch = window.location.hash.match(/open_status=(\d+)/);
+    const searchMatch = new URLSearchParams(window.location.search).get('open_status');
+    const deepStatusId = hashMatch?.[1] || searchMatch;
+    if (deepStatusId) {
+        setTimeout(() => openStatusAndChatById(deepStatusId), 350);
+    }
 }
 
 // ── Inicialización UX: Modo Museo y Pasaporte del Jardín ─────────────
@@ -6054,6 +6466,8 @@ function initAllModules() {
         ['initDailyBloom', initDailyBloom],
         // ['initGlobalInteractiveGardenBackground', initGlobalInteractiveGardenBackground], // DESACTIVADO: flores de fondo
         ['initGardenStatuses24h', initGardenStatuses24h],
+        ['initAdminCommentNotifications', initAdminCommentNotifications],
+        ['initPrivateChatSystem', initPrivateChatSystem],
         ['initButtonRipples', initButtonRipples],
         ['initTiltAndSpringPhysics', initTiltAndSpringPhysics]
     ];

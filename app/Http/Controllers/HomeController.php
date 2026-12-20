@@ -40,7 +40,7 @@ class HomeController extends Controller
             }
         }
 
-        
+
         if (Schema::hasTable('garden_gallery_items') && ! app()->runningUnitTests() && GardenGalleryItem::count() === 0) {
             \Database\Seeders\DynamicGardenContentSeeder::seedGallery();
         }
@@ -131,6 +131,7 @@ class HomeController extends Controller
         }
 
         $adminPresence = GardenStatusCommentController::adminPresencePayload();
+        $privateChatStatus = PrivateChatController::sessionSummary(request());
 
         $activeStatuses = collect();
         if (Schema::hasTable('garden_statuses')) {
@@ -165,8 +166,7 @@ class HomeController extends Controller
             'friendDedications',
             'homeCards',
             'activeStatuses',
-            'allowGuestStatuses',
-            'adminPresence',
+            'privateChatStatus',
             'isFamilyAdmin',
             'familyMembers',
             'familyMemories',

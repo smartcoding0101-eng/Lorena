@@ -18,12 +18,16 @@ class GardenStatus extends Model
         'is_guest',
         'caption',
         'media_type',
+        'audio_duration',
         'image_path',
+        'sticker_overlays',
         'expires_at',
     ];
 
     protected $casts = [
         'is_guest' => 'boolean',
+        'audio_duration' => 'integer',
+        'sticker_overlays' => 'array',
         'expires_at' => 'datetime',
     ];
 

@@ -1,0 +1,66 @@
+<?php
+
+namespace App\Models;
+
+use Illuminate\Database\Eloquent\Model;
+use Illuminate\Database\Eloquent\Relations\BelongsTo;
+
+class PrivateChatMessage extends Model
+{
+    protected $table = 'private_chat_messages';
+
+    protected $fillable = [
+        'sender_role',
+        'sender_name',
+        'message_type',
+        'body',
+        'media_path',
+        'media_mime',
+        'media_duration',
+        'sticker_url',
+        'reply_to_id',
+        'is_forwarded',
+        'reactions',
+        'edited_at',
+        'read_at',
+        'deleted_for_everyone_at',
+    ];
+
+    protected $casts = [
+        'body' => 'encrypted',
+        'media_duration' => 'integer',
+        'is_forwarded' => 'boolean',
+        'reactions' => 'array',
+        'edited_at' => 'datetime',
+        'read_at' => 'datetime',
+        'deleted_for_everyone_at' => 'datetime',
+    ];
+
+    protected $appends = [
+        'media_url',
+        'time_label',
+    ];
+
+    public function replyTo(): BelongsTo
+    {
+        return $this->belongsTo(self::class, 'reply_to_id');
+    }
+
+    public function getMediaUrlAttribute(): ?string
+    {
+        if (! $this->media_path) {
+            return null;
+        }
+
+        return asset('storage/' . ltrim((string) $this->media_path, '/'));
+    }
+
+    public function getTimeLabelAttribute(): string
+    {
+        if (! $this->created_at) {
+            return '';
+        }
+
+        return $this->created_at->format('H:i');
+    }
+}

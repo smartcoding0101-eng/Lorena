@@ -7,8 +7,11 @@ use App\Http\Requests\UpdateGardenStatusCommentRequest;
 use App\Models\GardenStatus;
 use App\Models\GardenStatusComment;
 use App\Models\User;
+use App\Services\WebPushNotificationService;
+use App\Support\MediaStickerSecurity;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
+use Illuminate\Support\Facades\Storage;
 use Illuminate\Support\Str;
 
 class GardenStatusCommentController extends Controller
@@ -59,7 +62,7 @@ class GardenStatusCommentController extends Controller
         $this->touchAuthenticatedPresence($request);
 
         $comments = $gardenStatus->comments()
-            ->with('replyTo:id,author_name,body')
+            ->with('replyTo:id,author_name,comment_type,body')
             ->limit(200)
             ->get()
             ->map(fn (GardenStatusComment $comment) => $this->serializeComment($comment, $request));
@@ -89,6 +92,33 @@ class GardenStatusCommentController extends Controller
         $validated = $request->validated();
         $user = $request->user();
         $isAdminReply = $this->isUserAdmin($user);
+        $commentType = $validated['comment_type'] ?? 'text';
+
+        $audioPath = null;
+        $audioDuration = null;
+        $stickerUrl = null;
+
+        if ($commentType === 'audio') {
+            $audioFile = $request->file('audio');
+            if (! $audioFile || ! MediaStickerSecurity::resolveStrictMediaCategory($audioFile, 'audio')) {
+                return response()->json([
+                    'success' => false,
+                    'message' => 'Solo se permiten archivos de audio o notas de voz válidas.',
+                ], 422);
+            }
+            $ext = strtolower($audioFile->getClientOriginalExtension() ?: 'webm');
+            $audioPath = $audioFile->storeAs('garden-status-audio', Str::uuid()->toString() . '.' . $ext, 'public');
+            $audioDuration = isset($validated['audio_duration']) ? (int) $validated['audio_duration'] : null;
+        } elseif ($commentType === 'sticker') {
+            $candidateSticker = $validated['sticker_url'] ?? null;
+            if (! MediaStickerSecurity::isAllowedStickerUrl($candidateSticker)) {
+                return response()->json([
+                    'success' => false,
+                    'message' => 'Solo se permiten stickers open-source autorizados.',
+                ], 422);
+            }
+            $stickerUrl = $candidateSticker;
+        }
 
         $replyToId = $validated['reply_to_id'] ?? null;
         if ($replyToId !== null) {
@@ -107,7 +137,11 @@ class GardenStatusCommentController extends Controller
             'user_id' => $user?->id,
             'reply_to_id' => $replyToId,
             'author_name' => $validated['author_name'],
-            'body' => $validated['body'],
+            'comment_type' => $commentType,
+            'body' => $validated['body'] ?? null,
+            'audio_path' => $audioPath,
+            'audio_duration' => $audioDuration,
+            'sticker_url' => $stickerUrl,
             'reactions' => [],
             'is_admin_reply' => $isAdminReply,
             'edit_token_hash' => $rawEditToken ? hash('sha256', $rawEditToken) : null,
@@ -117,7 +151,13 @@ class GardenStatusCommentController extends Controller
             $request->session()->put("status_comment_tokens.{$comment->id}", $rawEditToken);
         }
 
-        $comment = $comment->fresh(['replyTo:id,author_name,body']);
+        $comment = $comment->fresh(['replyTo:id,author_name,comment_type,body']);
+
+        if (! $isAdminReply) {
+            app()->terminating(function () use ($gardenStatus, $comment) {
+                app(WebPushNotificationService::class)->sendStatusCommentAlert($gardenStatus, $comment);
+            });
+        }
 
         return response()->json([
             'success' => true,
@@ -179,7 +219,7 @@ class GardenStatusCommentController extends Controller
             'edited_at' => now(),
         ])->save();
 
-        $gardenStatusComment->load('replyTo:id,author_name,body');
+        $gardenStatusComment->load('replyTo:id,author_name,comment_type,body');
 
         return response()->json([
             'success' => true,
@@ -231,11 +271,65 @@ class GardenStatusCommentController extends Controller
         }
 
         $gardenStatusComment->forceFill(['reactions' => $reactions])->save();
-        $gardenStatusComment->load('replyTo:id,author_name,body');
+        $gardenStatusComment->load('replyTo:id,author_name,comment_type,body');
 
         return response()->json([
             'success' => true,
             'comment' => $this->serializeComment($gardenStatusComment, $request),
+        ]);
+    }
+
+    /**
+     * Monitor global del Administrador: comentarios nuevos de visitantes en cualquier estado activo.
+     */
+    public function latestForAdmin(Request $request): JsonResponse
+    {
+        $this->touchAuthenticatedPresence($request);
+
+        $latestId = (int) (GardenStatusComment::query()->max('id') ?? 0);
+        $afterId = $request->integer('after_id', 0);
+
+        if ($afterId <= 0) {
+            return response()->json([
+                'success' => true,
+                'latest_id' => $latestId,
+                'new_comments' => [],
+            ]);
+        }
+
+        $newVisitorComments = GardenStatusComment::query()
+            ->with(['status' => fn ($q) => $q->withCount('comments')])
+            ->where('id', '>', $afterId)
+            ->where('is_admin_reply', false)
+            ->whereHas('status', fn ($q) => $q->where('expires_at', '>', now()))
+            ->orderBy('id', 'asc')
+            ->limit(30)
+            ->get()
+            ->map(function (GardenStatusComment $comment) {
+                $type = $comment->comment_type ?: 'text';
+                $preview = match ($type) {
+                    'audio' => '🎤 Envió una nota de voz',
+                    'sticker' => '✨ Envió un sticker',
+                    default => Str::limit((string) $comment->body, 110),
+                };
+
+                return [
+                    'id' => $comment->id,
+                    'garden_status_id' => $comment->garden_status_id,
+                    'author_name' => $comment->author_name ?: 'Visitante',
+                    'comment_type' => $type,
+                    'preview' => $preview,
+                    'status_caption' => $comment->status?->caption,
+                    'status_comments_count' => (int) ($comment->status?->comments_count ?? 0),
+                    'time_ago' => $comment->time_ago,
+                ];
+            })
+            ->values();
+
+        return response()->json([
+            'success' => true,
+            'latest_id' => $latestId,
+            'new_comments' => $newVisitorComments,
         ]);
     }
 
@@ -245,6 +339,9 @@ class GardenStatusCommentController extends Controller
     public function destroy(GardenStatusComment $gardenStatusComment): JsonResponse
     {
         $status = $gardenStatusComment->status;
+        if ($gardenStatusComment->audio_path && Storage::disk('public')->exists($gardenStatusComment->audio_path)) {
+            Storage::disk('public')->delete($gardenStatusComment->audio_path);
+        }
         $gardenStatusComment->delete();
 
         return response()->json([
@@ -263,7 +360,8 @@ class GardenStatusCommentController extends Controller
             || ($user && $comment->user_id && (int) $comment->user_id === (int) $user->id)
             || $comment->matchesEditToken($rawToken);
 
-        $canEdit = $isAdmin || ($isOwn && $comment->isWithinGuestEditWindow());
+        $commentType = $comment->comment_type ?: 'text';
+        $canEdit = $commentType === 'text' && ($isAdmin || ($isOwn && $comment->isWithinGuestEditWindow()));
 
         $actorKey = $this->actorKey($request);
         $rawReactions = is_array($comment->reactions) ? $comment->reactions : [];
@@ -280,6 +378,16 @@ class GardenStatusCommentController extends Controller
             }
         }
 
+        $replyPreviewText = null;
+        if ($comment->replyTo) {
+            $rt = $comment->replyTo->comment_type ?: 'text';
+            $replyPreviewText = match ($rt) {
+                'audio' => '🎤 Nota de voz',
+                'sticker' => '✨ Sticker',
+                default => Str::limit((string) $comment->replyTo->body, 80),
+            };
+        }
+
         return [
             'id' => $comment->id,
             'garden_status_id' => $comment->garden_status_id,
@@ -287,10 +395,15 @@ class GardenStatusCommentController extends Controller
             'reply_to' => $comment->replyTo ? [
                 'id' => $comment->replyTo->id,
                 'author_name' => $comment->replyTo->author_name,
-                'body' => Str::limit($comment->replyTo->body, 80),
+                'comment_type' => $comment->replyTo->comment_type ?: 'text',
+                'body' => $replyPreviewText,
             ] : null,
             'author_name' => $comment->author_name,
+            'comment_type' => $commentType,
             'body' => $comment->body,
+            'audio_url' => $comment->audio_url,
+            'audio_duration' => $comment->audio_duration,
+            'sticker_url' => $comment->sticker_url,
             'is_admin_reply' => (bool) $comment->is_admin_reply,
             'is_own' => $isOwn,
             'can_edit' => $canEdit,

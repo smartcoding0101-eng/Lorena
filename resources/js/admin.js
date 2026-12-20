@@ -1043,7 +1043,13 @@ export function initializeAdminSystem() {
             };
 
             try {
+                const newChatPwd = String(formData.get('private_chat_pairing_password') || '').trim();
+                if (newChatPwd) {
+                    payload.private_chat_pairing_password = newChatPwd;
+                }
                 await apiRequest('/admin/settings', 'PUT', payload);
+                const pwdEl = settingsForm.querySelector('#setting-private-chat-password');
+                if (pwdEl) pwdEl.value = '';
                 notify('Configuración global del jardín guardada 🌸');
             } catch (_) {}
         };

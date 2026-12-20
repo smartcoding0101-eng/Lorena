@@ -1,0 +1,31 @@
+<?php
+
+namespace App\Models;
+
+use Illuminate\Database\Eloquent\Model;
+use Illuminate\Database\Eloquent\Relations\BelongsTo;
+
+class AdminPushSubscription extends Model
+{
+    protected $table = 'admin_push_subscriptions';
+
+    protected $fillable = [
+        'user_id',
+        'endpoint_hash',
+        'endpoint',
+        'public_key',
+        'auth_token',
+        'content_encoding',
+        'user_agent',
+        'last_notified_at',
+    ];
+
+    protected $casts = [
+        'last_notified_at' => 'datetime',
+    ];
+
+    public function user(): BelongsTo
+    {
+        return $this->belongsTo(User::class);
+    }
+}

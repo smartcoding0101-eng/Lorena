@@ -179,12 +179,49 @@
                         <span class="statuses-eyebrow">INSTANTES EFÍMEROS · 24 HORAS</span>
                         <span class="statuses-count-pill" id="home-statuses-count-pill">{{ $statusesList->count() }} {{ $statusesList->count() === 1 ? 'estado activo' : 'estados activos' }}</span>
                     </div>
-                    @if($canUploadStatus)
-                    <button type="button" class="statuses-quick-add-btn" id="btn-header-add-status">
-                        <span aria-hidden="true">＋</span> Subir estado (24h)
-                    </button>
-                    @endif
+                    <div class="statuses-header-actions">
+                        @if($canUploadStatus)
+                        <button type="button" class="statuses-quick-add-btn" id="btn-header-add-status">
+                            <span aria-hidden="true">＋</span> Subir estado (24h)
+                        </button>
+                        @endif
+                        <button type="button"
+                                class="statuses-private-chat-btn"
+                                id="btn-open-private-chat"
+                                data-paired="{{ ($privateChatStatus['paired'] ?? false) ? '1' : '0' }}"
+                                data-role="{{ $privateChatStatus['role'] ?? '' }}"
+                                title="Chat privado 1-a-1 con emparejamiento por contraseña">
+                            <span class="pchat-btn-dot {{ ($privateChatStatus['paired'] ?? false) ? 'is-paired' : '' }} {{ ($privateChatStatus['peer_presence']['is_online'] ?? false) ? 'is-online' : '' }}" id="private-chat-header-dot" aria-hidden="true"></span>
+                            <span aria-hidden="true">💬</span>
+                            <span>Chat Privado</span>
+                            <span class="pchat-btn-unread" id="private-chat-header-unread" @if((int) ($privateChatStatus['unread_count'] ?? 0) === 0) hidden @endif>{{ (int) ($privateChatStatus['unread_count'] ?? 0) }}</span>
+                        </button>
+                        @if($isStatusAdmin)
+                        <div class="statuses-admin-alerts-group">
+                            <button type="button" class="statuses-alert-btn is-active" id="btn-admin-status-alerts" title="Activar/pausar alertas sonoras y Push cuando comenten visitantes">
+                                <span aria-hidden="true">🔔</span>
+                                <span class="admin-alerts-label">Alertas de Voz/Chat</span>
+                            </button>
+                            <button type="button" class="statuses-test-sound-btn" id="btn-admin-test-alert" title="Probar timbre de notificación y registrar Push en este dispositivo">🔊 Probar</button>
+                        </div>
+                        @endif
+                    </div>
                 </div>
+
+                @if($isStatusAdmin)
+                <!-- Toast Flotante de Nuevo Comentario de Visitante para el Administrador -->
+                <div class="admin-live-comment-alert" id="admin-live-comment-alert" role="status" aria-live="polite" hidden>
+                    <div class="alca-icon" aria-hidden="true">🔔</div>
+                    <div class="alca-text">
+                        <strong id="admin-alert-toast-title">Nuevo comentario</strong>
+                        <small id="admin-alert-toast-body"></small>
+                    </div>
+                    <div class="alca-actions">
+                        <button type="button" class="alca-open-btn" id="admin-alert-toast-open">Ver chat</button>
+                        <button type="button" class="alca-close-btn" id="admin-alert-toast-close" aria-label="Cerrar alerta">✕</button>
+                    </div>
+                </div>
+                @endif
 
                 <div class="home-statuses-strip" id="home-statuses-strip" aria-label="Estados de 24 horas del Jardín de Carla">
                     @if($canUploadStatus)
@@ -200,14 +237,19 @@
 
                     @foreach($statusesList as $status)
                     @php
-                        $isStatusVideo = ($status->media_type ?? 'image') === 'video';
+                        $statusMediaType = $status->media_type ?? 'image';
+                        $isStatusVideo = $statusMediaType === 'video';
+                        $isStatusAudio = $statusMediaType === 'audio';
+                        $statusStickers = is_array($status->sticker_overlays) ? $status->sticker_overlays : [];
                     @endphp
-                    <article class="status-story-card status-active-item"
+                    <article class="status-story-card status-active-item {{ $isStatusAudio ? 'is-audio-status' : '' }}"
                              role="button"
                              tabindex="0"
                              data-status-id="{{ $status->id }}"
                              data-image-url="{{ $status->image_url }}"
-                             data-media-type="{{ $status->media_type ?? 'image' }}"
+                             data-media-type="{{ $statusMediaType }}"
+                             data-audio-duration="{{ (int) ($status->audio_duration ?? 0) }}"
+                             data-stickers='@json($statusStickers)'
                              data-caption="{{ $status->caption }}"
                              data-time-ago="{{ $status->time_ago }}"
                              data-remaining="{{ $status->remaining_label }}"
@@ -216,16 +258,31 @@
                              data-is-guest="{{ $status->is_guest ? '1' : '0' }}"
                              data-comments-count="{{ (int) ($status->comments_count ?? 0) }}"
                              aria-label="Ver estado de {{ $status->display_author }}: {{ $status->caption ?: 'Instante del jardín' }}">
-                        <!-- Fondo difuminado + miniatura autoajustada (foto o video) -->
+                        <!-- Fondo difuminado + miniatura autoajustada (foto, video o audio de voz) -->
                         @if($isStatusVideo)
                             <div class="status-card-bg-blur status-video-bg-blur">
                                 <video src="{{ $status->image_url }}" muted loop playsinline></video>
                             </div>
                             <video class="status-card-img status-card-video" src="{{ $status->image_url }}" muted loop playsinline></video>
                             <span class="status-video-indicator-badge">🎬 Video</span>
+                        @elseif($isStatusAudio)
+                            <div class="status-card-audio-stage">
+                                <div class="status-card-audio-disc" aria-hidden="true">🎤</div>
+                                <div class="status-card-audio-waves" aria-hidden="true">
+                                    <span></span><span></span><span></span><span></span><span></span>
+                                </div>
+                                <span class="status-video-indicator-badge">🎧 Nota de Voz</span>
+                            </div>
                         @else
                             <div class="status-card-bg-blur" style="background-image: url('{{ $status->image_url }}');"></div>
                             <img class="status-card-img" src="{{ $status->image_url }}" alt="{{ $status->caption ?: 'Estado del jardín' }}" loading="lazy">
+                        @endif
+                        @if(!empty($statusStickers))
+                        <div class="status-card-stickers-layer" aria-hidden="true">
+                            @foreach($statusStickers as $stOverlay)
+                                <img class="status-placed-sticker" src="{{ $stOverlay['url'] ?? '' }}" alt="" style="left: {{ $stOverlay['x'] ?? 50 }}%; top: {{ $stOverlay['y'] ?? 50 }}%; transform: translate(-50%, -50%) scale({{ $stOverlay['scale'] ?? 1 }});">
+                            @endforeach
+                        </div>
                         @endif
                         <div class="status-card-shade"></div>
 
@@ -295,9 +352,15 @@
                     </header>
 
                     <form id="garden-status-upload-form" enctype="multipart/form-data">
+                        <!-- Tabs: Foto/Video vs Audio de Voz -->
+                        <div class="status-upload-mode-tabs" role="tablist">
+                            <button type="button" class="status-mode-tab is-active" data-status-mode="media" role="tab">📸 Foto / Video</button>
+                            <button type="button" class="status-mode-tab" data-status-mode="audio" role="tab">🎤 Nota de Voz / Audio</button>
+                        </div>
+
                         <!-- Selector Dual: Imagen o Video -->
                         <label class="status-dropzone" id="status-upload-dropzone" for="status-upload-input">
-                            <input type="file" id="status-upload-input" name="images[]" accept="image/jpeg,image/png,image/webp,image/gif,video/mp4,video/webm,video/quicktime" multiple required hidden>
+                            <input type="file" id="status-upload-input" name="images[]" accept="image/jpeg,image/png,image/webp,image/gif,video/mp4,video/webm,video/quicktime" multiple hidden>
 
                             <!-- Estado Vacío del Dropzone -->
                             <div class="status-dropzone-empty" id="status-dropzone-empty">
@@ -313,17 +376,43 @@
                                 </div>
                             </div>
 
-                            <!-- Escenario de Previsualización en Vivo Dual (Foto o Video) -->
+                            <!-- Escenario de Previsualización en Vivo Dual (Foto o Video + Stickers) -->
                             <div class="status-live-preview-stage" id="status-live-preview-stage" hidden>
                                 <div class="status-preview-blur-bg" id="status-preview-blur-bg"></div>
                                 <img class="status-preview-main-img" id="status-preview-main-img" src="" alt="Vista previa de imagen" style="display: none;">
                                 <video class="status-preview-main-video" id="status-preview-main-video" autoplay muted loop playsinline style="display: none;"></video>
+                                <div class="status-preview-stickers-layer" id="status-preview-stickers-layer"></div>
                                 <div class="status-preview-overlay-info">
                                     <span class="status-preview-badge" id="status-preview-count-badge">✨ Autoajuste en vivo</span>
                                     <button type="button" class="status-preview-change-btn" id="btn-change-preview-media">Cambiar archivo</button>
                                 </div>
                             </div>
                         </label>
+
+                        <!-- Zona de Grabación / Audio para Estado 24h -->
+                        <div class="status-upload-audio-zone" id="status-upload-audio-zone" hidden>
+                            <div class="status-audio-card-preview" id="status-audio-card-preview">
+                                <div class="status-audio-disc-icon">🎤</div>
+                                <strong id="status-audio-state-title">Graba una nota de voz para tu estado (24h)</strong>
+                                <span class="status-audio-timer" id="status-upload-voice-timer">0:00</span>
+                                <div class="status-audio-btn-row">
+                                    <button type="button" class="button button-primary status-audio-rec-btn" id="btn-status-upload-rec">🎤 Grabar Voz</button>
+                                    <button type="button" class="button button-outline" id="btn-status-upload-rec-stop" hidden>⏹ Detener</button>
+                                    <label class="button button-outline status-audio-file-label">
+                                        <span>📁 Subir MP3 / M4A</span>
+                                        <input type="file" id="status-upload-audio-file" accept="audio/mpeg,audio/mp3,audio/wav,audio/ogg,audio/mp4,audio/aac,audio/webm" hidden>
+                                    </label>
+                                </div>
+                                <div id="status-upload-audio-player-wrap" class="status-upload-audio-player-wrap" hidden></div>
+                                <div class="status-preview-stickers-layer is-audio-layer" id="status-audio-stickers-layer"></div>
+                            </div>
+                        </div>
+
+                        <!-- Barra de Stickers Open Source para pegar sobre el Estado -->
+                        <div class="status-upload-sticker-bar">
+                            <button type="button" class="status-sticker-add-btn" id="btn-status-upload-sticker">✨ Pegar Sticker Open-Source</button>
+                            <small class="status-sticker-hint" id="status-sticker-hint">Toca un sticker para pegarlo (clic sobre él para quitarlo)</small>
+                        </div>
 
                         <!-- Input de Nombre (solo para invitados) y Leyenda Estilo WhatsApp -->
                         @if(!$isStatusAdmin)
@@ -393,11 +482,17 @@
                         </div>
                     </header>
 
-                    <!-- Escenario con Autoajuste Inteligente Dual (Fondo difuminado + Imagen o Video 100% completo sin recortes) -->
+                    <!-- Escenario con Autoajuste Inteligente Dual (Foto, Video o Audio + Stickers) -->
                     <div class="status-viewer-stage" id="status-viewer-stage">
                         <div class="status-viewer-backdrop-blur" id="status-viewer-backdrop-blur"></div>
                         <img class="status-viewer-main-photo" id="status-viewer-main-photo" src="" alt="Estado de Carla Lorena" style="display: none;">
                         <video class="status-viewer-main-video" id="status-viewer-main-video" playsinline webkit-playsinline style="display: none;"></video>
+                        <div class="status-viewer-audio-stage" id="status-viewer-audio-stage" hidden>
+                            <div class="status-viewer-audio-disc" aria-hidden="true">🎧</div>
+                            <strong class="status-viewer-audio-label">Nota de Voz de 24 horas</strong>
+                            <div id="status-viewer-audio-player-mount"></div>
+                        </div>
+                        <div class="status-viewer-stickers-layer" id="status-viewer-stickers-layer" aria-hidden="true"></div>
                         <button type="button" class="status-viewer-nav status-nav-prev" id="btn-status-prev" aria-label="Estado anterior">‹</button>
                         <button type="button" class="status-viewer-nav status-nav-next" id="btn-status-next" aria-label="Siguiente estado">›</button>
                     </div>
@@ -469,16 +564,24 @@
                                 Conectado como <strong>{{ auth()->user()->name }}</strong>
                             </div>
                             @endguest
-                            <div class="status-composer-pill">
+                            <div class="status-voice-recording-bar" id="status-voice-recording-bar" hidden>
+                                <span class="status-voice-rec-dot" aria-hidden="true"></span>
+                                <span>Grabando voz...</span>
+                                <strong id="status-chat-voice-timer">0:00</strong>
+                                <button type="button" class="status-voice-cancel-btn" id="btn-status-voice-cancel" title="Cancelar audio">🗑️</button>
+                                <button type="button" class="status-voice-send-btn" id="btn-status-voice-send" title="Enviar audio">➤</button>
+                            </div>
+                            <div class="status-composer-pill" id="status-composer-pill">
                                 <button type="button" class="status-composer-emoji-btn btn-emoji-picker-trigger" id="btn-status-chat-emoji" data-emoji-target="status-comment-body" title="Insertar emoji" aria-label="Insertar emoji">😊</button>
+                                <button type="button" class="status-composer-emoji-btn" id="btn-status-chat-sticker" title="Stickers Open Source" aria-label="Enviar sticker">✨</button>
                                 <input type="text"
                                        class="status-comment-body-input"
                                        id="status-comment-body"
                                        name="body"
                                        maxlength="500"
                                        placeholder="Escribe un mensaje..."
-                                       autocomplete="off"
-                                       required>
+                                       autocomplete="off">
+                                <button type="button" class="status-composer-voice-btn" id="btn-status-chat-voice" title="Enviar nota de voz" aria-label="Grabar nota de voz">🎤</button>
                                 <button type="submit" class="status-comment-submit-btn" id="btn-submit-status-comment" aria-label="Enviar mensaje">
                                     <span>Enviar</span>
                                     <span aria-hidden="true">➤</span>

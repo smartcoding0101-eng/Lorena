@@ -74,7 +74,10 @@ export class FloatingMediaPlayer {
         this.urlInput = document.getElementById('fmp-url-input');
         this.btnAddQueue = document.getElementById('fmp-btn-add-queue');
         this.playlistListEl = document.getElementById('fmp-playlist-list');
+        this.playlistMetaEl = document.getElementById('fmp-playlist-meta');
+        this.playlistSearchInput = document.getElementById('fmp-playlist-search');
         this.btnClearPlaylist = document.getElementById('fmp-btn-clear-playlist');
+        this.playlistSearchQuery = '';
 
         // Mini Píldora
         this.pillExpandBtn = document.getElementById('fmp-pill-expand-btn');
@@ -245,6 +248,12 @@ export class FloatingMediaPlayer {
                 this.loadPublicAudioLibrary(true);
             });
         }
+
+        // Búsqueda en vivo de pistas
+        this.playlistSearchInput?.addEventListener('input', (e) => {
+            this.playlistSearchQuery = (e.target.value || '').trim().toLowerCase();
+            this.updatePlaylistUI();
+        });
 
         // Limpiar Playlist
         this.btnClearPlaylist?.addEventListener('click', async () => {
@@ -864,12 +873,33 @@ export class FloatingMediaPlayer {
         if (!this.playlistListEl) return;
 
         if (this.playlist.length === 0) {
+            if (this.playlistMetaEl) this.playlistMetaEl.textContent = 'Pistas en la lista (0)';
             this.playlistListEl.innerHTML = `<li class="fmp-playlist-empty">No hay pistas en la lista. Carga archivos locales o pega un enlace.</li>`;
             return;
         }
 
+        const q = (this.playlistSearchQuery || '').trim();
+        const filtered = this.playlist
+            .map((item, idx) => ({ item, idx }))
+            .filter(({ item }) => {
+                if (!q) return true;
+                const haystack = `${item.title || ''} ${item.sourceBadge || ''}`.toLowerCase();
+                return haystack.includes(q);
+            });
+
+        if (this.playlistMetaEl) {
+            this.playlistMetaEl.textContent = q
+                ? `${filtered.length} de ${this.playlist.length} pistas`
+                : `Pistas en la lista (${this.playlist.length})`;
+        }
+
+        if (filtered.length === 0) {
+            this.playlistListEl.innerHTML = `<li class="fmp-playlist-empty">No se encontraron canciones para «${this.escapeHtml(q)}».</li>`;
+            return;
+        }
+
         let html = '';
-        this.playlist.forEach((item, idx) => {
+        filtered.forEach(({ item, idx }) => {
             const isCur = idx === this.currentIndex;
             const icon = item.type === 'youtube' ? '🎬' : (item.type === 'video' ? '🎥' : '🎵');
             html += `
@@ -877,11 +907,11 @@ export class FloatingMediaPlayer {
                     <div class="fmp-pl-left">
                         <span class="fmp-pl-icon">${icon}</span>
                         <div class="fmp-pl-info">
-                            <span class="fmp-pl-name">${this.escapeHtml(item.title)}</span>
-                            <span class="fmp-pl-type">${item.sourceBadge}</span>
+                            <span class="fmp-pl-name" title="${this.escapeHtml(item.title)}">${this.escapeHtml(item.title)}</span>
+                            <span class="fmp-pl-type">${this.escapeHtml(item.sourceBadge || 'Audio')}</span>
                         </div>
                     </div>
-                    <button type="button" class="fmp-pl-del" data-del-idx="${idx}" title="Eliminar de la lista">✕</button>
+                    <button type="button" class="fmp-pl-del" data-del-idx="${idx}" title="Eliminar de la lista" aria-label="Eliminar pista">✕</button>
                 </li>
             `;
         });
@@ -910,7 +940,8 @@ export class FloatingMediaPlayer {
     updatePlaylistActiveItem() {
         if (!this.playlistListEl) return;
         const items = this.playlistListEl.querySelectorAll('.fmp-playlist-item');
-        items.forEach((item, idx) => {
+        items.forEach((item) => {
+            const idx = parseInt(item.getAttribute('data-idx'), 10);
             item.classList.toggle('is-current', idx === this.currentIndex);
         });
     }

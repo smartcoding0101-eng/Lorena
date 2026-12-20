@@ -4,6 +4,7 @@ namespace App\Http\Controllers;
 
 use App\Models\GardenSetting;
 use App\Models\GardenStatus;
+use App\Support\MediaStickerSecurity;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Storage;
@@ -11,7 +12,7 @@ use Illuminate\Support\Str;
 
 class GardenStatusController extends Controller
 {
-    private const MEDIA_MAX_KILOBYTES = 51200; // 50 MB (imágenes y videos)
+    private const MEDIA_MAX_KILOBYTES = 51200; // 50 MB (imágenes, videos y audios)
 
     /**
      * Lista pública de estados activos (últimas 24 horas).
@@ -35,7 +36,7 @@ class GardenStatusController extends Controller
     }
 
     /**
-     * Subida de uno o varios estados (fotos o videos, duración 24h) por Admin o Invitado (si está habilitado).
+     * Subida de estados (fotos, videos o audios de voz, duración 24h) con stickers opcionales.
      */
     public function store(Request $request): JsonResponse
     {
@@ -51,17 +52,24 @@ class GardenStatusController extends Controller
 
         $rules = [
             'caption' => ['nullable', 'string', 'max:280'],
+            'audio_duration' => ['nullable', 'integer', 'min:1', 'max:600'],
+            'sticker_overlays' => ['nullable'],
+            'audio' => [
+                'nullable',
+                'file',
+                'max:' . self::MEDIA_MAX_KILOBYTES,
+            ],
             'image' => [
                 'nullable',
                 'file',
-                'mimes:jpeg,png,webp,gif,jpg,mp4,webm,mov,quicktime',
+                'mimes:jpeg,png,webp,gif,jpg,mp4,webm,mov,quicktime,mp3,wav,ogg,oga,m4a,aac',
                 'max:' . self::MEDIA_MAX_KILOBYTES,
             ],
             'images' => ['nullable', 'array', 'max:10'],
             'images.*' => [
                 'required',
                 'file',
-                'mimes:jpeg,png,webp,gif,jpg,mp4,webm,mov,quicktime',
+                'mimes:jpeg,png,webp,gif,jpg,mp4,webm,mov,quicktime,mp3,wav,ogg,oga,m4a,aac',
                 'max:' . self::MEDIA_MAX_KILOBYTES,
             ],
         ];
@@ -79,7 +87,18 @@ class GardenStatusController extends Controller
         ]);
 
         $files = [];
-        if ($request->hasFile('images')) {
+        $explicitAudioUpload = false;
+
+        if ($request->hasFile('audio')) {
+            $audioFile = $request->file('audio');
+            if (! MediaStickerSecurity::resolveStrictMediaCategory($audioFile, 'audio')) {
+                return response()->json([
+                    'message' => 'El archivo de audio no tiene un formato multimedia válido.',
+                ], 422);
+            }
+            $files = [$audioFile];
+            $explicitAudioUpload = true;
+        } elseif ($request->hasFile('images')) {
             $files = $request->file('images');
         } elseif ($request->hasFile('image')) {
             $files = [$request->file('image')];
@@ -87,7 +106,7 @@ class GardenStatusController extends Controller
 
         if (empty($files)) {
             return response()->json([
-                'message' => 'Selecciona al menos una foto o video para publicar en el estado.',
+                'message' => 'Selecciona al menos una foto, video o nota de voz para publicar en el estado.',
             ], 422);
         }
 
@@ -95,6 +114,8 @@ class GardenStatusController extends Controller
         $authorName = $isAdmin
             ? ($user?->name ?: 'Carla Lorena')
             : trim(strip_tags((string) $request->input('author_name', 'Invitado')));
+        $stickerOverlays = MediaStickerSecurity::sanitizeStickerOverlays($request->input('sticker_overlays'));
+        $audioDuration = $request->filled('audio_duration') ? (int) $request->input('audio_duration') : null;
 
         if ($isAdmin && $user) {
             $user->forceFill(['last_seen_at' => now()])->saveQuietly();
@@ -104,11 +125,29 @@ class GardenStatusController extends Controller
         $created = [];
 
         foreach ($files as $uploadedFile) {
-            $ext = strtolower($uploadedFile->getClientOriginalExtension() ?: 'jpg');
-            $isVideo = in_array($ext, ['mp4', 'webm', 'mov', 'quicktime'], true)
-                || str_starts_with((string) $uploadedFile->getMimeType(), 'video/');
+            $ext = strtolower($uploadedFile->getClientOriginalExtension() ?: '');
+            $mime = strtolower((string) ($uploadedFile->getMimeType() ?: ''));
 
-            $mediaType = $isVideo ? 'video' : 'image';
+            if ($explicitAudioUpload || str_starts_with($mime, 'audio/') || in_array($ext, ['mp3', 'wav', 'ogg', 'oga', 'm4a', 'aac'], true)) {
+                $mediaType = 'audio';
+                if (! MediaStickerSecurity::resolveStrictMediaCategory($uploadedFile, 'audio')) {
+                    return response()->json(['message' => 'Formato de audio no permitido.'], 422);
+                }
+                $ext = $ext ?: 'webm';
+            } elseif (str_starts_with($mime, 'video/') || in_array($ext, ['mp4', 'webm', 'mov', 'quicktime'], true)) {
+                $mediaType = 'video';
+                if (! MediaStickerSecurity::resolveStrictMediaCategory($uploadedFile, 'video')) {
+                    return response()->json(['message' => 'Formato de video no permitido.'], 422);
+                }
+                $ext = $ext ?: 'mp4';
+            } else {
+                $mediaType = 'image';
+                if (! MediaStickerSecurity::resolveStrictMediaCategory($uploadedFile, 'image')) {
+                    return response()->json(['message' => 'Formato de imagen no permitido.'], 422);
+                }
+                $ext = $ext ?: 'jpg';
+            }
+
             $safeName = Str::uuid()->toString() . '.' . $ext;
             $path = $uploadedFile->storeAs('garden-statuses', $safeName, 'public');
 
@@ -118,7 +157,9 @@ class GardenStatusController extends Controller
                 'is_guest' => ! $isAdmin,
                 'caption' => $caption !== '' ? $caption : null,
                 'media_type' => $mediaType,
+                'audio_duration' => $mediaType === 'audio' ? $audioDuration : null,
                 'image_path' => $path,
+                'sticker_overlays' => $stickerOverlays,
                 'expires_at' => $expiresAt,
             ]);
 
@@ -143,11 +184,18 @@ class GardenStatusController extends Controller
             Storage::disk('public')->delete($gardenStatus->image_path);
         }
 
+        foreach ($gardenStatus->comments()->whereNotNull('audio_path')->get(['audio_path']) as $audioComment) {
+            if ($audioComment->audio_path && Storage::disk('public')->exists($audioComment->audio_path)) {
+                Storage::disk('public')->delete($audioComment->audio_path);
+            }
+        }
+
         $gardenStatus->delete();
 
         return response()->json([
             'success' => true,
             'message' => 'Estado eliminado correctamente.',
+            'id' => $gardenStatus->id,
         ]);
     }
 }

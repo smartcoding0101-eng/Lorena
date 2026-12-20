@@ -206,7 +206,14 @@ Route::middleware(['auth', 'admin'])->prefix('admin')->name('admin.')->group(fun
     // ── Estados Efímeros 24h (Estilo WhatsApp en Inicio) ──
     Route::post('garden-statuses', [\App\Http\Controllers\GardenStatusController::class, 'store'])->name('garden-statuses.store');
     Route::delete('garden-statuses/{gardenStatus}', [\App\Http\Controllers\GardenStatusController::class, 'destroy'])->name('garden-statuses.destroy');
+    Route::get('garden-statuses/comments/latest', [\App\Http\Controllers\GardenStatusCommentController::class, 'latestForAdmin'])->name('garden-statuses.comments.latest');
     Route::delete('garden-status-comments/{gardenStatusComment}', [\App\Http\Controllers\GardenStatusCommentController::class, 'destroy'])->name('garden-status-comments.destroy');
+
+    // ── Notificaciones Push Web VAPID (Admin segundo plano / navegador cerrado) ──
+    Route::get('push-subscriptions/config', [\App\Http\Controllers\AdminPushController::class, 'config'])->name('push.config');
+    Route::post('push-subscriptions', [\App\Http\Controllers\AdminPushController::class, 'store'])->name('push.store');
+    Route::delete('push-subscriptions', [\App\Http\Controllers\AdminPushController::class, 'destroy'])->name('push.destroy');
+    Route::post('push-subscriptions/test', [\App\Http\Controllers\AdminPushController::class, 'sendTest'])->name('push.test');
 
     // ── Bóveda Familiar "Mi Familia" (Zafiro del Mapa · Exclusivo Admin) ──
     Route::get('family-sanctuary', [\App\Http\Controllers\FamilySanctuaryController::class, 'index'])->name('family-sanctuary.index');
@@ -263,4 +270,32 @@ Route::get('/storage/{path}', function (string $path) {
 // Catálogo dinámico de canciones públicas en /public/audio/
 Route::get('/api/audio-library', [\App\Http\Controllers\GardenAudioLibraryController::class, 'index'])
     ->name('api.audio-library');
+
+// ── Chat Privado 1-a-1 estilo WhatsApp (Admin & Invitado con contraseña de emparejamiento) ──
+Route::prefix('private-chat')->name('private-chat.')->group(function () {
+    Route::get('/status', [\App\Http\Controllers\PrivateChatController::class, 'status'])->name('status');
+    Route::post('/pair', [\App\Http\Controllers\PrivateChatController::class, 'pair'])
+        ->middleware('throttle:12,1')
+        ->name('pair');
+    Route::post('/unpair', [\App\Http\Controllers\PrivateChatController::class, 'unpair'])->name('unpair');
+    Route::get('/messages', [\App\Http\Controllers\PrivateChatController::class, 'index'])->name('messages.index');
+    Route::post('/messages', [\App\Http\Controllers\PrivateChatController::class, 'store'])
+        ->middleware('throttle:45,1')
+        ->name('messages.store');
+    Route::match(['patch', 'post'], '/messages/{privateChatMessage}', [\App\Http\Controllers\PrivateChatController::class, 'update'])
+        ->middleware('throttle:30,1')
+        ->name('messages.update');
+    Route::post('/messages/{privateChatMessage}/forward', [\App\Http\Controllers\PrivateChatController::class, 'forward'])
+        ->middleware('throttle:30,1')
+        ->name('messages.forward');
+    Route::post('/messages/{privateChatMessage}/react', [\App\Http\Controllers\PrivateChatController::class, 'react'])
+        ->middleware('throttle:60,1')
+        ->name('messages.react');
+    Route::delete('/messages/{privateChatMessage}', [\App\Http\Controllers\PrivateChatController::class, 'destroy'])
+        ->middleware('throttle:30,1')
+        ->name('messages.destroy');
+    Route::post('/typing', [\App\Http\Controllers\PrivateChatController::class, 'typing'])
+        ->middleware('throttle:90,1')
+        ->name('typing');
+});
 
