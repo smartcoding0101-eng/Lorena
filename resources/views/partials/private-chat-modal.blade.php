@@ -70,16 +70,44 @@
                 </div>
                 <div class="pchat-room-actions">
                     <span class="pchat-role-chip" id="pchat-my-role-chip">Admin</span>
+                    <button type="button" class="pchat-ctrl-btn" id="pchat-wallpaper-btn" title="Cambiar fondo del chat" aria-label="Cambiar imagen de fondo">🖼️</button>
                     <button type="button" class="pchat-ctrl-btn" id="pchat-unpair-btn" title="Bloquear chat / Cerrar sesión de emparejamiento" aria-label="Bloquear chat">🔒</button>
                     <button type="button" class="pchat-ctrl-btn" id="pchat-close-room-btn" title="Cerrar ventana" aria-label="Cerrar ventana">✕</button>
                 </div>
             </header>
 
+            <!-- Panel Configurable de Fondo de Pantalla del Chat -->
+            <div class="pchat-wallpaper-panel" id="pchat-wallpaper-panel" hidden>
+                <div class="pchat-wp-row">
+                    <div class="pchat-wp-info">
+                        <strong>🖼️ Fondo de este chat</strong>
+                        <small>Se aplica para ambos participantes y queda guardado</small>
+                    </div>
+                    <button type="button" class="pchat-ctx-close" id="pchat-wallpaper-close" aria-label="Cerrar panel de fondo">✕</button>
+                </div>
+                <div class="pchat-wp-controls">
+                    <label class="pchat-wp-upload-btn">
+                        <span>📁 Elegir foto</span>
+                        <input type="file" id="pchat-wallpaper-input" accept="image/jpeg,image/png,image/webp,image/gif" hidden>
+                    </label>
+                    <div class="pchat-wp-dim-wrap">
+                        <label for="pchat-wallpaper-dim">Contraste</label>
+                        <input type="range" id="pchat-wallpaper-dim" min="0" max="0.80" step="0.05" value="0.25">
+                    </div>
+                    <button type="button" class="pchat-wp-clear-btn" id="pchat-wallpaper-clear" hidden>🗑️ Quitar</button>
+                </div>
+            </div>
+
             <div class="pchat-history-bar" id="pchat-history-bar" hidden>
                 <button type="button" class="pchat-load-older-btn" id="pchat-load-older-btn">⬆ Cargar mensajes anteriores</button>
             </div>
 
-            <div class="pchat-messages-list" id="pchat-messages-list" role="log" aria-live="polite"></div>
+            <div class="pchat-messages-stage">
+                <div class="pchat-wallpaper-bg" id="pchat-wallpaper-bg" aria-hidden="true">
+                    <div class="pchat-wallpaper-scrim" id="pchat-wallpaper-scrim"></div>
+                </div>
+                <div class="pchat-messages-list" id="pchat-messages-list" role="log" aria-live="polite"></div>
+            </div>
 
             <!-- Barra de Previsualización de Imagen / Video antes de enviar -->
             <div class="pchat-media-preview-bar" id="pchat-media-preview-bar" hidden>

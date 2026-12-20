@@ -36,6 +36,14 @@ export function initPrivateChatSystem() {
     const peerNameEl = document.getElementById('pchat-peer-name');
     const peerStatusEl = document.getElementById('pchat-peer-status');
     const myRoleChip = document.getElementById('pchat-my-role-chip');
+    const wallpaperBtn = document.getElementById('pchat-wallpaper-btn');
+    const wallpaperPanel = document.getElementById('pchat-wallpaper-panel');
+    const wallpaperCloseBtn = document.getElementById('pchat-wallpaper-close');
+    const wallpaperInput = document.getElementById('pchat-wallpaper-input');
+    const wallpaperDimInput = document.getElementById('pchat-wallpaper-dim');
+    const wallpaperClearBtn = document.getElementById('pchat-wallpaper-clear');
+    const wallpaperBgEl = document.getElementById('pchat-wallpaper-bg');
+    const wallpaperScrimEl = document.getElementById('pchat-wallpaper-scrim');
     const unpairBtn = document.getElementById('pchat-unpair-btn');
     const closeRoomBtn = document.getElementById('pchat-close-room-btn');
     const historyBar = document.getElementById('pchat-history-bar');
@@ -163,6 +171,7 @@ export function initPrivateChatSystem() {
             if (res.ok) {
                 const data = await res.json();
                 if (data.peer_presence) updatePeerPresenceUI(data.peer_presence);
+            if (data.wallpaper) applyWallpaper(data.wallpaper);
             }
         } catch (_) {}
     }
@@ -623,6 +632,7 @@ export function initPrivateChatSystem() {
             messagesList.innerHTML = '';
             myRole = data.role || myRole;
             updateRoomHeader(data);
+            if (data.wallpaper) applyWallpaper(data.wallpaper);
 
             const msgs = Array.isArray(data.messages) ? data.messages : [];
             if (msgs.length === 0) {
@@ -649,6 +659,7 @@ export function initPrivateChatSystem() {
             if (!res.ok || !data.success) return;
 
             if (data.peer_presence) updatePeerPresenceUI(data.peer_presence);
+            if (data.wallpaper) applyWallpaper(data.wallpaper);
             if (Array.isArray(data.updates) && data.updates.length > 0) {
                 upsertRenderedMessages(data.updates);
             }
@@ -673,6 +684,114 @@ export function initPrivateChatSystem() {
             }
         } finally {
             loadOlderBtn.disabled = false;
+        }
+    });
+
+    function applyWallpaper(wp) {
+        if (!wallpaperBgEl || !wp) return;
+        const url = wp.url || null;
+        const dim = typeof wp.dim === 'number' ? wp.dim : 0.25;
+
+        if (url) {
+            wallpaperBgEl.style.backgroundImage = `url('${url}')`;
+            wallpaperBgEl.classList.add('has-custom-wallpaper');
+            if (wallpaperClearBtn) wallpaperClearBtn.hidden = false;
+        } else {
+            wallpaperBgEl.style.backgroundImage = '';
+            wallpaperBgEl.classList.remove('has-custom-wallpaper');
+            if (wallpaperClearBtn) wallpaperClearBtn.hidden = true;
+        }
+        if (wallpaperScrimEl) {
+            wallpaperScrimEl.style.opacity = url ? String(dim) : '0';
+        }
+        if (wallpaperDimInput && document.activeElement !== wallpaperDimInput) {
+            wallpaperDimInput.value = String(dim);
+        }
+    }
+
+    wallpaperBtn?.addEventListener('click', () => {
+        if (!wallpaperPanel) return;
+        wallpaperPanel.hidden = !wallpaperPanel.hidden;
+    });
+
+    wallpaperCloseBtn?.addEventListener('click', () => {
+        if (wallpaperPanel) wallpaperPanel.hidden = true;
+    });
+
+    wallpaperInput?.addEventListener('change', async () => {
+        const file = wallpaperInput.files?.[0];
+        if (!file) return;
+
+        const mime = (file.type || '').toLowerCase();
+        if (!mime.startsWith('image/') || mime.includes('svg')) {
+            setFeedback('Selecciona una imagen válida (JPG, PNG, WEBP o GIF) para el fondo.', true);
+            wallpaperInput.value = '';
+            return;
+        }
+
+        const fd = new FormData();
+        fd.append('wallpaper', file);
+        if (wallpaperDimInput) fd.append('dim', wallpaperDimInput.value);
+
+        try {
+            const res = await fetch('/private-chat/wallpaper', {
+                method: 'POST',
+                headers: { 'X-CSRF-TOKEN': getCsrf(), 'Accept': 'application/json' },
+                body: fd,
+            });
+            const data = await res.json();
+            if (!res.ok || !data.success) {
+                setFeedback(data.message || 'No se pudo subir la imagen de fondo.', true);
+                return;
+            }
+            applyWallpaper(data.wallpaper);
+            setFeedback('Fondo del chat actualizado 🖼️');
+            setTimeout(() => setFeedback(''), 2000);
+        } catch (_) {
+            setFeedback('Error de conexión al guardar fondo.', true);
+        } finally {
+            wallpaperInput.value = '';
+        }
+    });
+
+    let dimDebounce = null;
+    wallpaperDimInput?.addEventListener('input', () => {
+        if (wallpaperScrimEl && wallpaperBgEl?.classList.contains('has-custom-wallpaper')) {
+            wallpaperScrimEl.style.opacity = wallpaperDimInput.value;
+        }
+        clearTimeout(dimDebounce);
+        dimDebounce = setTimeout(async () => {
+            try {
+                const res = await fetch('/private-chat/wallpaper', {
+                    method: 'POST',
+                    headers: {
+                        'Content-Type': 'application/json',
+                        'X-CSRF-TOKEN': getCsrf(),
+                        'Accept': 'application/json',
+                    },
+                    body: JSON.stringify({ dim: Number(wallpaperDimInput.value) }),
+                });
+                const data = await res.json();
+                if (res.ok && data.wallpaper) applyWallpaper(data.wallpaper);
+            } catch (_) {}
+        }, 350);
+    });
+
+    wallpaperClearBtn?.addEventListener('click', async () => {
+        wallpaperClearBtn.disabled = true;
+        try {
+            const res = await fetch('/private-chat/wallpaper', {
+                method: 'DELETE',
+                headers: { 'X-CSRF-TOKEN': getCsrf(), 'Accept': 'application/json' },
+            });
+            const data = await res.json();
+            if (res.ok && data.wallpaper) {
+                applyWallpaper(data.wallpaper);
+                setFeedback('Fondo restaurado');
+                setTimeout(() => setFeedback(''), 1800);
+            }
+        } finally {
+            wallpaperClearBtn.disabled = false;
         }
     });
 

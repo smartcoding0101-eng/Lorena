@@ -297,5 +297,11 @@ Route::prefix('private-chat')->name('private-chat.')->group(function () {
     Route::post('/typing', [\App\Http\Controllers\PrivateChatController::class, 'typing'])
         ->middleware('throttle:90,1')
         ->name('typing');
+    Route::post('/wallpaper', [\App\Http\Controllers\PrivateChatController::class, 'updateWallpaper'])
+        ->middleware('throttle:20,1')
+        ->name('wallpaper.update');
+    Route::delete('/wallpaper', [\App\Http\Controllers\PrivateChatController::class, 'destroyWallpaper'])
+        ->middleware('throttle:20,1')
+        ->name('wallpaper.destroy');
 });
 

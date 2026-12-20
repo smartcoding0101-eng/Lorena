@@ -211,6 +211,28 @@ class PrivateChatAndStatusMediaTest extends TestCase
 
         $history = $this->getJson('/private-chat/messages')->assertOk();
         $this->assertGreaterThanOrEqual(3, count($history->json('messages')));
+
+        // Fondo de pantalla configurable desde el mismo chat
+        $this->postJson('/private-chat/wallpaper', [
+            'wallpaper' => UploadedFile::fake()->create('doc.pdf', 30, 'application/pdf'),
+        ])->assertStatus(422);
+
+        $wallpaperFile = UploadedFile::fake()->image('fondo-jardin.jpg', 800, 1200);
+        $wpRes = $this->postJson('/private-chat/wallpaper', [
+            'wallpaper' => $wallpaperFile,
+            'dim' => 0.45,
+        ])->assertOk()
+            ->assertJsonPath('wallpaper.dim', 0.45);
+
+        $this->assertNotEmpty($wpRes->json('wallpaper.url'));
+
+        $this->getJson('/private-chat/messages')
+            ->assertOk()
+            ->assertJsonPath('wallpaper.dim', 0.45);
+
+        $this->deleteJson('/private-chat/wallpaper')
+            ->assertOk()
+            ->assertJsonPath('wallpaper.url', null);
     }
 
     public function test_home_renders_private_chat_playlist_search_and_status_voice_sticker_controls(): void
@@ -223,6 +245,7 @@ class PrivateChatAndStatusMediaTest extends TestCase
             ->assertSee('id="fmp-playlist-search"', false)
             ->assertSee('id="btn-open-private-chat"', false)
             ->assertSee('id="private-chat-dialog"', false)
+            ->assertSee('id="pchat-wallpaper-btn"', false)
             ->assertSee('id="btn-status-upload-sticker"', false)
             ->assertSee('id="btn-status-chat-voice"', false)
             ->assertSee('id="btn-status-chat-sticker"', false)

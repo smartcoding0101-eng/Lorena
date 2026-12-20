@@ -236,6 +236,7 @@ class PrivateChatController extends Controller
                 'updates' => $updatedMessages,
                 'has_more' => false,
                 'peer_presence' => self::presencePayload($peerRole),
+                'wallpaper' => self::wallpaperPayload(),
             ]);
         }
 
@@ -261,6 +262,7 @@ class PrivateChatController extends Controller
             'updates' => [],
             'has_more' => $hasMore,
             'peer_presence' => self::presencePayload($peerRole),
+            'wallpaper' => self::wallpaperPayload(),
         ]);
     }
 
@@ -620,6 +622,87 @@ class PrivateChatController extends Controller
             'success' => true,
             'message' => $this->serializeMessage($privateChatMessage->fresh(), $myRole),
         ]);
+    }
+
+    /**
+     * Subir o ajustar imagen de fondo del chat privado (configurable desde el mismo chat).
+     */
+    public function updateWallpaper(Request $request): JsonResponse
+    {
+        $paired = self::resolvePairedSession($request);
+        if (! $paired) {
+            return $this->unpairedResponse();
+        }
+
+        $validated = $request->validate([
+            'wallpaper' => ['nullable', 'file', 'max:15360'],
+            'dim' => ['nullable', 'numeric', 'min:0', 'max:0.85'],
+        ]);
+
+        if ($request->hasFile('wallpaper')) {
+            $file = $request->file('wallpaper');
+            if (! MediaStickerSecurity::resolveStrictMediaCategory($file, 'image')) {
+                return response()->json([
+                    'success' => false,
+                    'message' => 'Solo se permiten imágenes válidas (JPG, PNG, WEBP, GIF) como fondo del chat.',
+                ], 422);
+            }
+
+            $oldPath = GardenSetting::getValue('private_chat_wallpaper_path');
+            $ext = strtolower($file->getClientOriginalExtension() ?: 'jpg');
+            $newPath = $file->storeAs('private-chat/wallpaper', Str::uuid()->toString() . '.' . $ext, 'public');
+            GardenSetting::setValue('private_chat_wallpaper_path', $newPath);
+
+            if ($oldPath && Storage::disk('public')->exists($oldPath)) {
+                Storage::disk('public')->delete($oldPath);
+            }
+        }
+
+        if (array_key_exists('dim', $validated) && $validated['dim'] !== null) {
+            GardenSetting::setValue('private_chat_wallpaper_dim', (string) round((float) $validated['dim'], 2));
+        }
+
+        return response()->json([
+            'success' => true,
+            'message' => 'Fondo del chat actualizado.',
+            'wallpaper' => self::wallpaperPayload(),
+        ]);
+    }
+
+    /**
+     * Quitar la imagen de fondo personalizada del chat privado.
+     */
+    public function destroyWallpaper(Request $request): JsonResponse
+    {
+        $paired = self::resolvePairedSession($request);
+        if (! $paired) {
+            return $this->unpairedResponse();
+        }
+
+        $oldPath = GardenSetting::getValue('private_chat_wallpaper_path');
+        if ($oldPath && Storage::disk('public')->exists($oldPath)) {
+            Storage::disk('public')->delete($oldPath);
+        }
+
+        GardenSetting::setValue('private_chat_wallpaper_path', null);
+
+        return response()->json([
+            'success' => true,
+            'message' => 'Fondo personalizado eliminado.',
+            'wallpaper' => self::wallpaperPayload(),
+        ]);
+    }
+
+    public static function wallpaperPayload(): array
+    {
+        $path = trim((string) (GardenSetting::getValue('private_chat_wallpaper_path') ?? ''));
+        $dim = (float) (GardenSetting::getValue('private_chat_wallpaper_dim', '0.25') ?? '0.25');
+        $dim = max(0, min(0.85, $dim));
+
+        return [
+            'url' => $path !== '' ? asset('storage/' . ltrim($path, '/')) : null,
+            'dim' => $dim,
+        ];
     }
 
     /**

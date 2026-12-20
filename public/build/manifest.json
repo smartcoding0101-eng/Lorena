@@ -12,7 +12,7 @@
     "name": "vendor-three"
   },
   "resources/css/app.css": {
-    "file": "assets/app-CFAbrpFC.css",
+    "file": "assets/app-CF200BHF.css",
     "src": "resources/css/app.css",
     "isEntry": true,
     "name": "app",
@@ -25,7 +25,7 @@
     "src": "resources/images/floral-puzzle.svg"
   },
   "resources/js/app.js": {
-    "file": "assets/app-CQPQ5GpH.js",
+    "file": "assets/app-CHQ8bIJt.js",
     "name": "app",
     "src": "resources/js/app.js",
     "isEntry": true,
