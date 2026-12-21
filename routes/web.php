@@ -336,6 +336,16 @@ Route::prefix('private-chat')->name('private-chat.')->group(function () {
     Route::post('/voice/leave', [\App\Http\Controllers\PrivateChatTheaterController::class, 'leaveVoiceRoom'])
         ->middleware('throttle:30,1')
         ->name('voice.leave');
+    Route::get('/push/config', [\App\Http\Controllers\PrivateChatController::class, 'pushConfig'])->name('push.config');
+    Route::post('/push/subscribe', [\App\Http\Controllers\PrivateChatController::class, 'subscribePush'])
+        ->middleware('throttle:60,1')
+        ->name('push.subscribe');
+    Route::delete('/push/subscribe', [\App\Http\Controllers\PrivateChatController::class, 'unsubscribePush'])
+        ->middleware('throttle:60,1')
+        ->name('push.unsubscribe');
+    Route::post('/push/test', [\App\Http\Controllers\PrivateChatController::class, 'testPush'])
+        ->middleware('throttle:60,1')
+        ->name('push.test');
     Route::post('/rtc/signal', [\App\Http\Controllers\PrivateChatTheaterController::class, 'sendSignal'])
         ->middleware('throttle:180,1')
         ->name('rtc.signal');

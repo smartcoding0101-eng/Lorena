@@ -6,7 +6,12 @@ use App\Models\AdminPushSubscription;
 use App\Models\GardenSetting;
 use App\Models\GardenStatus;
 use App\Models\GardenStatusComment;
+use App\Models\PrivateChatMessage;
+use App\Models\PrivateChatPresence;
+use App\Models\PrivateChatPushSubscription;
+use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\Log;
+use Illuminate\Support\Facades\Schema;
 use Illuminate\Support\Str;
 use Minishlink\WebPush\Subscription;
 use Minishlink\WebPush\VAPID;
@@ -110,7 +115,128 @@ class WebPushNotificationService
         return ['sent' => $sent, 'total' => $subscriptions->count()];
     }
 
-    private function dispatchToSubscriptions($subscriptions, array $payload): int
+    /**
+     * Notificación Push para la pareja cuando llega un mensaje nuevo al Chat Privado.
+     */
+    public function sendPrivateChatMessageAlert(PrivateChatMessage $message): int
+    {
+        if (! Schema::hasTable('private_chat_push_subscriptions')) {
+            return 0;
+        }
+
+        $peerRole = $message->sender_role === 'admin' ? 'guest' : 'admin';
+        $subscriptions = PrivateChatPushSubscription::query()->where('role', $peerRole)->get();
+        if ($subscriptions->isEmpty()) {
+            return 0;
+        }
+
+        // Si el destinatario estuvo activo en el chat hace <= 8 segundos, omitir push redundante
+        $peerPresence = PrivateChatPresence::query()->find($peerRole);
+        if ($peerPresence?->last_seen_at && $peerPresence->last_seen_at->gt(now()->subSeconds(8))) {
+            return 0;
+        }
+
+        $preview = match ($message->message_type) {
+            'audio' => '🎤 Envió una nota de voz',
+            'image' => '📷 Envió una foto' . ($message->body ? ': ' . Str::limit((string) $message->body, 70) : ''),
+            'video' => '🎬 Envió un video',
+            'sticker' => '✨ Envió un sticker',
+            default => Str::limit((string) $message->body, 110),
+        };
+
+        $payload = [
+            'title' => '💌 ' . ($message->sender_name ?: 'Chat Privado'),
+            'body' => $preview !== '' ? $preview : 'Nuevo mensaje en el chat privado',
+            'url' => '/#inicio?open_private_chat=1',
+            'tag' => 'pchat-msg-' . $message->id,
+            'open_private_chat' => true,
+        ];
+
+        return $this->dispatchToSubscriptions($subscriptions, $payload, PrivateChatPushSubscription::class);
+    }
+
+    /**
+     * Notificación Push en el visor del celular cuando la otra persona se conecta al chat.
+     */
+    public function sendPrivateChatOnlineAlert(string $role, string $displayName): int
+    {
+        if (! Schema::hasTable('private_chat_push_subscriptions')) {
+            return 0;
+        }
+
+        $throttleKey = 'pchat_online_push_' . $role;
+        if (! Cache::add($throttleKey, 1, 120)) {
+            return 0;
+        }
+
+        $peerRole = $role === 'admin' ? 'guest' : 'admin';
+        $subscriptions = PrivateChatPushSubscription::query()->where('role', $peerRole)->get();
+        if ($subscriptions->isEmpty()) {
+            return 0;
+        }
+
+        $payload = [
+            'title' => '🟢 ' . ($displayName ?: 'Tu pareja') . ' está en línea',
+            'body' => 'Se conectó al Chat Privado. Toca para entrar.',
+            'url' => '/#inicio?open_private_chat=1',
+            'tag' => 'pchat-online-' . $role,
+            'open_private_chat' => true,
+        ];
+
+        return $this->dispatchToSubscriptions($subscriptions, $payload, PrivateChatPushSubscription::class);
+    }
+
+    /**
+     * Notificación Push cuando inicia Audio en Vivo, Cine Sincronizado o Pantalla Compartida.
+     */
+    public function sendPrivateChatLiveActivityAlert(string $role, string $title, string $body, string $tag): int
+    {
+        if (! Schema::hasTable('private_chat_push_subscriptions')) {
+            return 0;
+        }
+
+        $peerRole = $role === 'admin' ? 'guest' : 'admin';
+        $subscriptions = PrivateChatPushSubscription::query()->where('role', $peerRole)->get();
+        if ($subscriptions->isEmpty()) {
+            return 0;
+        }
+
+        $payload = [
+            'title' => $title,
+            'body' => $body,
+            'url' => '/#inicio?open_private_chat=1',
+            'tag' => $tag,
+            'open_private_chat' => true,
+        ];
+
+        return $this->dispatchToSubscriptions($subscriptions, $payload, PrivateChatPushSubscription::class);
+    }
+
+    public function sendPrivateChatTestAlert(string $role): array
+    {
+        if (! Schema::hasTable('private_chat_push_subscriptions')) {
+            return ['sent' => 0, 'total' => 0];
+        }
+
+        $subscriptions = PrivateChatPushSubscription::query()->where('role', $role)->get();
+        if ($subscriptions->isEmpty()) {
+            return ['sent' => 0, 'total' => 0];
+        }
+
+        $payload = [
+            'title' => '🔔 Avisos de Chat Privado activos',
+            'body' => 'Recibirás alertas en tu celular cuando se conecte, escriba o llame en vivo.',
+            'url' => '/#inicio?open_private_chat=1',
+            'tag' => 'pchat-test-' . time(),
+            'open_private_chat' => true,
+        ];
+
+        $sent = $this->dispatchToSubscriptions($subscriptions, $payload, PrivateChatPushSubscription::class);
+
+        return ['sent' => $sent, 'total' => $subscriptions->count()];
+    }
+
+    private function dispatchToSubscriptions($subscriptions, array $payload, string $modelClass = AdminPushSubscription::class): int
     {
         if (app()->runningUnitTests() && ! config('services.webpush.force_in_tests', false)) {
             return $subscriptions->count();
@@ -154,11 +280,11 @@ class WebPushNotificationService
 
                 if ($report->isSuccess()) {
                     $sentCount++;
-                    AdminPushSubscription::query()
+                    $modelClass::query()
                         ->where('endpoint_hash', $hash)
                         ->update(['last_notified_at' => now()]);
                 } elseif ($report->isSubscriptionExpired()) {
-                    AdminPushSubscription::query()
+                    $modelClass::query()
                         ->where('endpoint_hash', $hash)
                         ->delete();
                 }

@@ -425,7 +425,27 @@
 }
 
 #private-chat-dialog {
-    transition: width 0.22s ease, height 0.22s ease, border-radius 0.22s ease;
+    transition: none !important;
+    contain: layout style;
+}
+
+.pchat-peer-status {
+    min-height: 15px;
+    line-height: 15px;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+}
+
+.pchat-feedback {
+    min-height: 14px;
+    line-height: 14px;
+}
+
+.pchat-feedback[hidden] {
+    display: block !important;
+    visibility: hidden !important;
+    opacity: 0 !important;
 }
 
 #private-chat-dialog .pchat-room-actions .pchat-ctrl-btn:hover,
@@ -550,16 +570,24 @@
     #private-chat-dialog:not(.is-maximized) {
         width: calc(100vw - 16px) !important;
         max-width: calc(100vw - 16px) !important;
-        height: min(680px, 90dvh) !important;
-        max-height: 92dvh !important;
+        height: min(680px, calc(var(--pchat-vv-height, 90dvh) - 16px)) !important;
+        max-height: calc(var(--pchat-vv-height, 92dvh) - 12px) !important;
+        left: 8px !important;
+        right: 8px !important;
+        margin: 0 !important;
+        bottom: auto !important;
+        top: max(8px, calc(var(--pchat-vv-top, 0px) + (var(--pchat-vv-height, 100dvh) - min(680px, calc(var(--pchat-vv-height, 90dvh) - 16px))) / 2)) !important;
     }
 
     #private-chat-dialog.is-maximized {
         width: 100vw !important;
         max-width: 100vw !important;
-        height: 100dvh !important;
-        max-height: 100dvh !important;
-        inset: 0 !important;
+        height: var(--pchat-vv-height, 100dvh) !important;
+        max-height: var(--pchat-vv-height, 100dvh) !important;
+        top: var(--pchat-vv-top, 0px) !important;
+        left: 0 !important;
+        right: 0 !important;
+        bottom: auto !important;
         margin: 0 !important;
         border-radius: 0 !important;
     }
@@ -1308,4 +1336,77 @@
 
 .pchat-yts-play-btn:hover {
     transform: translateY(-1px);
+}
+
+/* Botón Push en Cabecera + Instalar PWA + Botón de sincronización Watch Party + Volumen Voz */
+#pchat-push-btn.is-subscribed {
+    background: #10b981 !important;
+    color: #ffffff !important;
+    border-color: rgba(255, 255, 255, 0.85) !important;
+}
+
+.pchat-vcall-vol-wrap {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    background: rgba(255, 255, 255, 0.14);
+    border-radius: 999px;
+    padding: 3px 8px;
+    font-size: 11px;
+}
+
+.pchat-vcall-vol-wrap[hidden] {
+    display: none !important;
+}
+
+.pchat-vcall-vol-wrap input[type="range"] {
+    width: 58px;
+    accent-color: #34d399;
+    cursor: pointer;
+}
+
+.pchat-theater-sync-tap-btn {
+    position: absolute;
+    z-index: 6;
+    bottom: 12px;
+    left: 50%;
+    transform: translateX(-50%);
+    border: 1.5px solid rgba(255, 255, 255, 0.65);
+    border-radius: 999px;
+    padding: 8px 16px;
+    background: rgba(190, 24, 93, 0.94);
+    color: #ffffff;
+    font-size: 12px;
+    font-weight: 800;
+    cursor: pointer;
+    box-shadow: 0 8px 24px rgba(0, 0, 0, 0.45);
+    white-space: nowrap;
+}
+
+.pchat-theater-sync-tap-btn[hidden] {
+    display: none !important;
+}
+
+.statuses-install-app-btn {
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    padding: 6px 12px;
+    border-radius: 999px;
+    border: 1.5px solid rgba(219, 39, 119, 0.35);
+    background: linear-gradient(135deg, #fff1f5 0%, #ffe4ef 100%);
+    color: #9d174d;
+    font-size: 0.74rem;
+    font-weight: 800;
+    cursor: pointer;
+    transition: transform 0.15s ease, box-shadow 0.15s ease;
+}
+
+.statuses-install-app-btn:hover {
+    transform: translateY(-1px);
+    box-shadow: 0 4px 12px rgba(219, 39, 119, 0.2);
+}
+
+.statuses-install-app-btn[hidden] {
+    display: none !important;
 }

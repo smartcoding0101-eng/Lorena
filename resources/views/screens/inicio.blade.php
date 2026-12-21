@@ -196,6 +196,14 @@
                             <span>Chat Privado</span>
                             <span class="pchat-btn-unread" id="private-chat-header-unread" @if((int) ($privateChatStatus['unread_count'] ?? 0) === 0) hidden @endif>{{ (int) ($privateChatStatus['unread_count'] ?? 0) }}</span>
                         </button>
+                        <button type="button"
+                                class="statuses-install-app-btn"
+                                id="btn-install-garden-pwa"
+                                title="Crear acceso directo en el celular con icono de la app"
+                                aria-label="Instalar acceso directo en celular">
+                            <span aria-hidden="true">📲</span>
+                            <span>Instalar App</span>
+                        </button>
                         @if($isStatusAdmin)
                         <div class="statuses-admin-alerts-group">
                             <button type="button" class="statuses-alert-btn is-active" id="btn-admin-status-alerts" title="Activar/pausar alertas sonoras y Push cuando comenten visitantes">

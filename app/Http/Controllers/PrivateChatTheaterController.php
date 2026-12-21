@@ -5,8 +5,11 @@ namespace App\Http\Controllers;
 use App\Models\GardenSetting;
 use App\Models\PrivateChatRtcSignal;
 use App\Models\PrivateChatTheaterState;
+use App\Services\WebPushNotificationService;
+use Illuminate\Http\Client\Pool;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
+use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Schema;
 use Illuminate\Support\Str;
@@ -138,8 +141,9 @@ class PrivateChatTheaterController extends Controller
 
         $role = $paired['role'] === 'admin' ? 'admin' : 'guest';
         $state = PrivateChatTheaterState::singleton();
+        $isNewVoiceRoom = $state->voice_status !== 'active' || ! $state->voice_session_token;
 
-        if ($state->voice_status !== 'active' || ! $state->voice_session_token) {
+        if ($isNewVoiceRoom) {
             PrivateChatRtcSignal::query()
                 ->where('created_at', '<', now()->subHours(2))
                 ->delete();
@@ -166,6 +170,15 @@ class PrivateChatTheaterController extends Controller
         }
 
         $state->save();
+
+        if ($isNewVoiceRoom) {
+            app(WebPushNotificationService::class)->sendPrivateChatLiveActivityAlert(
+                $role,
+                '🎙️ ' . $paired['name'] . ' abrió audio en vivo',
+                'Toca para hablar o cantar juntos en tiempo real.',
+                'pchat-voice-' . $state->voice_session_token
+            );
+        }
 
         return response()->json([
             'success' => true,
@@ -302,6 +315,13 @@ class PrivateChatTheaterController extends Controller
             'version' => (int) $state->version + 1,
         ])->save();
 
+        app(WebPushNotificationService::class)->sendPrivateChatLiveActivityAlert(
+            $paired['role'],
+            '🍿 ' . $paired['name'] . ' inició Cine Sincronizado',
+            $title,
+            'pchat-wp-' . $state->version
+        );
+
         return response()->json([
             'success' => true,
             'theater' => self::theaterPayload(),
@@ -371,7 +391,7 @@ class PrivateChatTheaterController extends Controller
             'host_role' => $paired['role'],
             'media_kind' => 'stream',
             'media_url' => null,
-            'media_title' => trim(strip_tags((string) ($validated['title'] ?? ''))) ?: 'Transmisión en vivo',
+            'media_title' => $screenTitle = (trim(strip_tags((string) ($validated['title'] ?? ''))) ?: 'Transmisión en vivo'),
             'rtc_session_token' => $token,
             'is_playing' => true,
             'playback_position' => 0,
@@ -379,6 +399,13 @@ class PrivateChatTheaterController extends Controller
             'state_updated_at' => now(),
             'version' => (int) $state->version + 1,
         ])->save();
+
+        app(WebPushNotificationService::class)->sendPrivateChatLiveActivityAlert(
+            $paired['role'],
+            '📡 ' . $paired['name'] . ' está compartiendo pantalla',
+            $screenTitle,
+            'pchat-rtc-' . $token
+        );
 
         return response()->json([
             'success' => true,
@@ -515,21 +542,36 @@ class PrivateChatTheaterController extends Controller
     public static function resolveYouTubeSearchResults(string $query): array
     {
         $apiKey = trim((string) (env('YOUTUBE_API_KEY', '') ?: (GardenSetting::getValue('youtube_api_key') ?? '')));
+        $cacheKey = 'yt_search_v2_' . sha1(mb_strtolower($query) . '|' . ($apiKey !== '' ? 'api' : 'web'));
+
+        if (! app()->runningUnitTests()) {
+            $cached = Cache::get($cacheKey);
+            if (is_array($cached) && ! empty($cached['results'])) {
+                return $cached;
+            }
+        }
+
         if ($apiKey !== '') {
             $apiResults = self::fetchViaYouTubeDataApi($query, $apiKey);
             if (! empty($apiResults)) {
-                return ['source' => 'youtube_api', 'results' => $apiResults];
+                $payload = ['source' => 'youtube_api', 'results' => $apiResults];
+                if (! app()->runningUnitTests()) Cache::put($cacheKey, $payload, now()->addMinutes(5));
+                return $payload;
             }
         }
 
         $htmlResults = self::fetchViaYouTubeHtml($query);
         if (! empty($htmlResults)) {
-            return ['source' => 'youtube_web', 'results' => $htmlResults];
+            $payload = ['source' => 'youtube_web', 'results' => $htmlResults];
+            if (! app()->runningUnitTests()) Cache::put($cacheKey, $payload, now()->addMinutes(5));
+            return $payload;
         }
 
         $mirrorResults = self::fetchViaPublicMirrors($query);
         if (! empty($mirrorResults)) {
-            return ['source' => 'mirror', 'results' => $mirrorResults];
+            $payload = ['source' => 'mirror', 'results' => $mirrorResults];
+            if (! app()->runningUnitTests()) Cache::put($cacheKey, $payload, now()->addMinutes(5));
+            return $payload;
         }
 
         return ['source' => 'none', 'results' => []];
@@ -538,7 +580,7 @@ class PrivateChatTheaterController extends Controller
     private static function fetchViaYouTubeDataApi(string $query, string $apiKey): array
     {
         try {
-            $res = Http::timeout(7)->get('https://www.googleapis.com/youtube/v3/search', [
+            $res = Http::timeout(4)->get('https://www.googleapis.com/youtube/v3/search', [
                 'part' => 'snippet',
                 'type' => 'video',
                 'videoEmbeddable' => 'true',
@@ -587,7 +629,7 @@ class PrivateChatTheaterController extends Controller
             $res = Http::withHeaders([
                 'User-Agent' => 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/125.0.0.0 Safari/537.36',
                 'Accept-Language' => 'es-419,es;q=0.9,en;q=0.8',
-            ])->timeout(8)->get('https://www.youtube.com/results', [
+            ])->timeout(4)->get('https://www.youtube.com/results', [
                 'search_query' => $query,
                 'sp' => 'EgIQAQ==',
             ]);
@@ -698,18 +740,18 @@ class PrivateChatTheaterController extends Controller
 
     private static function fetchViaPublicMirrors(string $query): array
     {
-        $mirrors = [
-            'https://pipedapi.kavin.rocks/search',
-            'https://pipedapi.adminforge.de/search',
-        ];
+        try {
+            $responses = Http::pool(fn (Pool $pool) => [
+                $pool->as('kavin')->timeout(4)->get('https://pipedapi.kavin.rocks/search', ['q' => $query, 'filter' => 'videos']),
+                $pool->as('adminforge')->timeout(4)->get('https://pipedapi.adminforge.de/search', ['q' => $query, 'filter' => 'videos']),
+            ]);
+        } catch (\Throwable) {
+            return [];
+        }
 
-        foreach ($mirrors as $endpoint) {
+        foreach ($responses as $res) {
             try {
-                $res = Http::timeout(5)->get($endpoint, [
-                    'q' => $query,
-                    'filter' => 'videos',
-                ]);
-                if (! $res->successful()) {
+                if (! ($res instanceof \Illuminate\Http\Client\Response) || ! $res->successful()) {
                     continue;
                 }
                 $items = $res->json('items');

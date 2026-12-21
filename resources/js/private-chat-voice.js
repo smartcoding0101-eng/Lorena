@@ -13,6 +13,8 @@ export function createPrivateChatVoiceController({ getCsrf, getMyRole, setFeedba
     const muteBtn = document.getElementById('pchat-vcall-mute-btn');
     const modeBtn = document.getElementById('pchat-vcall-mode-btn');
     const unblockAudioBtn = document.getElementById('pchat-vcall-unblock-btn');
+    const volumeWrapEl = document.getElementById('pchat-vcall-vol-wrap');
+    const volumeSliderEl = document.getElementById('pchat-vcall-volume');
     const hangupBtn = document.getElementById('pchat-vcall-hangup-btn');
     const remoteAudioEl = document.getElementById('pchat-vcall-remote-audio');
 
@@ -31,6 +33,7 @@ export function createPrivateChatVoiceController({ getCsrf, getMyRole, setFeedba
     let lastSignalId = 0;
     let pendingIceCandidates = [];
     let lastOfferSentAt = 0;
+    let iceRestartTimer = null;
 
     // Medidor visual de micrófono
     let audioCtx = null;
@@ -47,7 +50,7 @@ export function createPrivateChatVoiceController({ getCsrf, getMyRole, setFeedba
     function getAudioConstraints(singing = false) {
         if (singing) {
             return {
-                echoCancellation: true,
+                echoCancellation: false,
                 noiseSuppression: false,
                 autoGainControl: false,
                 channelCount: 1,
@@ -94,6 +97,10 @@ export function createPrivateChatVoiceController({ getCsrf, getMyRole, setFeedba
 
         if (hangupBtn) {
             hangupBtn.hidden = !isJoined;
+        }
+
+        if (volumeWrapEl) {
+            volumeWrapEl.hidden = !isJoined;
         }
 
         const myRole = getMyRole?.() || 'guest';
@@ -235,13 +242,20 @@ export function createPrivateChatVoiceController({ getCsrf, getMyRole, setFeedba
         pc.onconnectionstatechange = () => {
             const st = pc.connectionState;
             if (st === 'connected') {
+                if (iceRestartTimer) { clearTimeout(iceRestartTimer); iceRestartTimer = null; }
                 setStatus(isSingingMode ? '🎤 En vivo · Modo Canto' : '🟢 En vivo · Voz conectada');
             } else if (st === 'connecting') {
                 setStatus('🟡 Conectando audio...');
-            } else if (st === 'failed') {
-                setStatus('⚠️ Red estricta bloqueó audio directo (configura TURN)');
-            } else if (st === 'disconnected') {
-                setStatus('🟠 Reconectando voz...');
+            } else if (st === 'failed' || st === 'disconnected') {
+                setStatus(st === 'failed' ? '🟠 Reconectando audio...' : '🟠 Reconectando voz...');
+                if (isJoined && isOffererFor(currentVoice) && activeSessionToken && !iceRestartTimer) {
+                    iceRestartTimer = setTimeout(() => {
+                        iceRestartTimer = null;
+                        if (isJoined && activeSessionToken && peerConnection?.connectionState !== 'connected') {
+                            emitOffer(activeSessionToken).catch(() => {});
+                        }
+                    }, 1600);
+                }
             }
         };
 
@@ -251,6 +265,9 @@ export function createPrivateChatVoiceController({ getCsrf, getMyRole, setFeedba
             const targetStream = remoteStream || new MediaStream([ev.track]);
             remoteAudioEl.srcObject = targetStream;
             remoteAudioEl.muted = false;
+            if (volumeSliderEl) {
+                remoteAudioEl.volume = Math.max(0, Math.min(1, Number(volumeSliderEl.value || 1)));
+            }
             remoteAudioEl.play().then(() => {
                 if (unblockAudioBtn) unblockAudioBtn.hidden = true;
             }).catch(() => {
@@ -358,6 +375,16 @@ export function createPrivateChatVoiceController({ getCsrf, getMyRole, setFeedba
         }
 
         isBusy = true;
+        // Pre-desbloquear <audio> remoto dentro del gesto táctil/clic del usuario (clave en iOS/Android)
+        if (remoteAudioEl) {
+            try {
+                remoteAudioEl.muted = false;
+                if (volumeSliderEl) {
+                    remoteAudioEl.volume = Math.max(0, Math.min(1, Number(volumeSliderEl.value || 1)));
+                }
+                remoteAudioEl.play().catch(() => {});
+            } catch (_) {}
+        }
         try {
             localMicStream = await navigator.mediaDevices.getUserMedia({
                 audio: getAudioConstraints(isSingingMode),
@@ -448,6 +475,12 @@ export function createPrivateChatVoiceController({ getCsrf, getMyRole, setFeedba
 
     joinBtn?.addEventListener('click', joinOrStartVoice);
     hangupBtn?.addEventListener('click', () => leaveVoice());
+
+    volumeSliderEl?.addEventListener('input', () => {
+        if (remoteAudioEl) {
+            remoteAudioEl.volume = Math.max(0, Math.min(1, Number(volumeSliderEl.value || 1)));
+        }
+    });
 
     unblockAudioBtn?.addEventListener('click', () => {
         if (!remoteAudioEl) return;

@@ -5,9 +5,13 @@ namespace App\Http\Controllers;
 use App\Models\GardenSetting;
 use App\Models\PrivateChatMessage;
 use App\Models\PrivateChatPresence;
+use App\Models\PrivateChatPushSubscription;
+use App\Services\WebPushNotificationService;
 use App\Support\MediaStickerSecurity;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
+use Illuminate\Support\Facades\Cookie;
+use Illuminate\Support\Facades\Crypt;
 use Illuminate\Support\Facades\Hash;
 use Illuminate\Support\Facades\RateLimiter;
 use Illuminate\Support\Facades\Schema;
@@ -19,6 +23,8 @@ class PrivateChatController extends Controller
     public const ALLOWED_REACTIONS = ['❤️', '😂', '😭', '🤔', '😢', '👏', '🔥', '😍'];
     private const MAX_MEDIA_KB = 51200; // 50 MB (solo imágenes, videos y audios)
     private const MAX_AUDIO_KB = 20480; // 20 MB
+    private const REMEMBER_COOKIE_NAME = 'private_chat_remember';
+    private const REMEMBER_COOKIE_MINUTES = 43200; // 30 días
 
     /**
      * Resumen del estado de emparejamiento actual para UI / inicio.
@@ -89,6 +95,7 @@ class PrivateChatController extends Controller
 
         return response()->json([
             'success' => true,
+            'csrf_token' => csrf_token(),
             ...self::sessionSummary($request),
         ]);
     }
@@ -143,15 +150,29 @@ class PrivateChatController extends Controller
 
         $pwdVersion = GardenSetting::getValue('private_chat_password_version', '1') ?: '1';
 
+        $sessionPayload = [
+            'paired' => true,
+            'role' => $role,
+            'name' => $displayName,
+            'pwd_version' => $pwdVersion,
+        ];
+
         if ($request->hasSession()) {
-            $request->session()->put('private_chat', [
-                'paired' => true,
-                'role' => $role,
-                'name' => $displayName,
-                'pwd_version' => $pwdVersion,
-            ]);
+            $request->session()->put('private_chat', $sessionPayload);
             $request->session()->regenerate();
         }
+
+        Cookie::queue(
+            self::REMEMBER_COOKIE_NAME,
+            Crypt::encryptString(json_encode($sessionPayload)),
+            self::REMEMBER_COOKIE_MINUTES,
+            '/',
+            null,
+            $request->isSecure(),
+            true,
+            false,
+            'lax'
+        );
 
         $this->touchPresence($role, $displayName);
 
@@ -175,6 +196,7 @@ class PrivateChatController extends Controller
         if ($request->hasSession()) {
             $request->session()->forget('private_chat');
         }
+        Cookie::queue(Cookie::forget(self::REMEMBER_COOKIE_NAME));
 
         return response()->json([
             'success' => true,
@@ -230,6 +252,7 @@ class PrivateChatController extends Controller
 
             return response()->json([
                 'success' => true,
+                'csrf_token' => csrf_token(),
                 'role' => $myRole,
                 'display_name' => $paired['name'],
                 'messages' => $newMessages,
@@ -259,6 +282,7 @@ class PrivateChatController extends Controller
 
         return response()->json([
             'success' => true,
+            'csrf_token' => csrf_token(),
             'role' => $myRole,
             'display_name' => $paired['name'],
             'messages' => $messages,
@@ -391,6 +415,8 @@ class PrivateChatController extends Controller
         ]);
 
         $message->load('replyTo:id,sender_role,sender_name,message_type,body,deleted_for_everyone_at');
+
+        app(WebPushNotificationService::class)->sendPrivateChatMessageAlert($message);
 
         return response()->json([
             'success' => true,
@@ -860,18 +886,35 @@ class PrivateChatController extends Controller
 
     public static function resolvePairedSession(Request $request): ?array
     {
-        if (! $request->hasSession()) {
-            return null;
+        $currentVersion = GardenSetting::getValue('private_chat_password_version', '1') ?: '1';
+        $chat = $request->hasSession() ? $request->session()->get('private_chat') : null;
+
+        if (! is_array($chat) || empty($chat['paired'])) {
+            $rawCookie = $request->cookie(self::REMEMBER_COOKIE_NAME);
+            if (is_string($rawCookie) && $rawCookie !== '') {
+                try {
+                    $decoded = json_decode(Crypt::decryptString($rawCookie), true);
+                    if (is_array($decoded) && ! empty($decoded['paired']) && (string) ($decoded['pwd_version'] ?? '') === (string) $currentVersion) {
+                        $chat = $decoded;
+                        if ($request->hasSession()) {
+                            $request->session()->put('private_chat', $chat);
+                        }
+                    }
+                } catch (\Throwable) {
+                    $chat = null;
+                }
+            }
         }
 
-        $chat = $request->session()->get('private_chat');
         if (! is_array($chat) || empty($chat['paired'])) {
             return null;
         }
 
-        $currentVersion = GardenSetting::getValue('private_chat_password_version', '1') ?: '1';
         if ((string) ($chat['pwd_version'] ?? '') !== (string) $currentVersion) {
-            $request->session()->forget('private_chat');
+            if ($request->hasSession()) {
+                $request->session()->forget('private_chat');
+            }
+            Cookie::queue(Cookie::forget(self::REMEMBER_COOKIE_NAME));
 
             return null;
         }
@@ -883,6 +926,102 @@ class PrivateChatController extends Controller
             'role' => $role,
             'name' => $name,
         ];
+    }
+
+    public function pushConfig(Request $request, WebPushNotificationService $pushService): JsonResponse
+    {
+        $paired = self::resolvePairedSession($request);
+        if (! $paired) {
+            return $this->unpairedResponse();
+        }
+
+        $count = Schema::hasTable('private_chat_push_subscriptions')
+            ? PrivateChatPushSubscription::query()->where('role', $paired['role'])->count()
+            : 0;
+
+        return response()->json([
+            'success' => true,
+            'role' => $paired['role'],
+            'public_key' => $pushService->getPublicKey(),
+            'subscribed_count' => $count,
+        ]);
+    }
+
+    public function subscribePush(Request $request): JsonResponse
+    {
+        $paired = self::resolvePairedSession($request);
+        if (! $paired) {
+            return $this->unpairedResponse();
+        }
+
+        $validated = $request->validate([
+            'endpoint' => ['required', 'url', 'max:2000'],
+            'keys' => ['required', 'array'],
+            'keys.p256dh' => ['required', 'string', 'max:500'],
+            'keys.auth' => ['required', 'string', 'max:500'],
+            'content_encoding' => ['nullable', 'string', 'max:40'],
+        ]);
+
+        if (! Schema::hasTable('private_chat_push_subscriptions')) {
+            return response()->json(['success' => false, 'message' => 'Falta ejecutar migración de notificaciones.'], 500);
+        }
+
+        PrivateChatPushSubscription::query()->updateOrCreate(
+            ['endpoint_hash' => hash('sha256', $validated['endpoint'])],
+            [
+                'role' => $paired['role'],
+                'endpoint' => $validated['endpoint'],
+                'public_key' => $validated['keys']['p256dh'],
+                'auth_token' => $validated['keys']['auth'],
+                'content_encoding' => $validated['content_encoding'] ?? 'aes128gcm',
+                'user_agent' => Str::limit((string) $request->userAgent(), 250, ''),
+            ]
+        );
+
+        return response()->json([
+            'success' => true,
+            'subscribed_count' => PrivateChatPushSubscription::query()->where('role', $paired['role'])->count(),
+        ]);
+    }
+
+    public function unsubscribePush(Request $request): JsonResponse
+    {
+        $paired = self::resolvePairedSession($request);
+        if (! $paired) {
+            return $this->unpairedResponse();
+        }
+
+        $validated = $request->validate([
+            'endpoint' => ['required', 'url', 'max:2000'],
+        ]);
+
+        if (Schema::hasTable('private_chat_push_subscriptions')) {
+            PrivateChatPushSubscription::query()
+                ->where('endpoint_hash', hash('sha256', $validated['endpoint']))
+                ->delete();
+        }
+
+        return response()->json([
+            'success' => true,
+            'subscribed_count' => Schema::hasTable('private_chat_push_subscriptions')
+                ? PrivateChatPushSubscription::query()->where('role', $paired['role'])->count()
+                : 0,
+        ]);
+    }
+
+    public function testPush(Request $request, WebPushNotificationService $pushService): JsonResponse
+    {
+        $paired = self::resolvePairedSession($request);
+        if (! $paired) {
+            return $this->unpairedResponse();
+        }
+
+        $res = $pushService->sendPrivateChatTestAlert($paired['role']);
+
+        return response()->json([
+            'success' => true,
+            ...$res,
+        ]);
     }
 
     private static function presencePayload(string $role): array
@@ -919,6 +1058,9 @@ class PrivateChatController extends Controller
 
     private function touchPresence(string $role, string $displayName, ?bool $isTyping = null, string $mode = 'text'): void
     {
+        $existing = PrivateChatPresence::query()->find($role);
+        $wasOffline = ! $existing || ! $existing->last_seen_at || $existing->last_seen_at->lt(now()->subMinutes(2));
+
         $attrs = [
             'display_name' => $displayName,
             'last_seen_at' => now(),
@@ -930,6 +1072,10 @@ class PrivateChatController extends Controller
         }
 
         PrivateChatPresence::query()->updateOrCreate(['role' => $role], $attrs);
+
+        if ($wasOffline) {
+            app(WebPushNotificationService::class)->sendPrivateChatOnlineAlert($role, $displayName);
+        }
     }
 
     private function serializeMessage(PrivateChatMessage $msg, string $viewerRole): array

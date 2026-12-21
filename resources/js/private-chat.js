@@ -30,6 +30,7 @@ export function initPrivateChatSystem() {
     const togglePwdBtn = document.getElementById('pchat-toggle-pwd');
     const pairError = document.getElementById('pchat-pair-error');
     const pairSubmitBtn = document.getElementById('pchat-pair-submit');
+    const installPairBtn = document.getElementById('pchat-install-app-btn');
     const minimizePairBtn = document.getElementById('pchat-minimize-pair-btn');
     const maximizePairBtn = document.getElementById('pchat-maximize-pair-btn');
     const closePairBtn = document.getElementById('pchat-close-pair-btn');
@@ -40,6 +41,7 @@ export function initPrivateChatSystem() {
     const peerNameEl = document.getElementById('pchat-peer-name');
     const peerStatusEl = document.getElementById('pchat-peer-status');
     const myRoleChip = document.getElementById('pchat-my-role-chip');
+    const pushBtn = document.getElementById('pchat-push-btn');
     const themeBtn = document.getElementById('pchat-theme-btn');
     const themePanel = document.getElementById('pchat-theme-panel');
     const themeCloseBtn = document.getElementById('pchat-theme-close');
@@ -145,6 +147,13 @@ export function initPrivateChatSystem() {
     let editingMsg = null;
     let editedAudioReplacement = null; // { file, durationSec }
     let isRerecordingForEdit = false;
+
+    function syncCsrfToken(token) {
+        if (!token || typeof token !== 'string') return;
+        csrfToken = token;
+        const meta = document.querySelector('meta[name="csrf-token"]');
+        if (meta) meta.setAttribute('content', token);
+    }
 
     function getCsrf() {
         return document.querySelector('meta[name="csrf-token"]')?.getAttribute('content') || csrfToken;
@@ -663,6 +672,98 @@ export function initPrivateChatSystem() {
         return row;
     }
 
+    function msgRenderSignature(msg) {
+        return JSON.stringify([
+            Boolean(msg.is_deleted),
+            msg.message_type || 'text',
+            msg.media_url || '',
+            msg.sticker_url || '',
+            msg.body || '',
+            Boolean(msg.is_edited),
+            Boolean(msg.is_read),
+            msg.reactions || {},
+            msg.user_reactions || [],
+            msg.reply_to || null,
+            Boolean(msg.can_edit),
+            Boolean(msg.can_delete),
+        ]);
+    }
+
+    function canPatchRowInPlace(existingRow, nextMsg) {
+        const prev = existingRow?._msgData;
+        if (!prev) return false;
+        return Boolean(prev.is_deleted) === Boolean(nextMsg.is_deleted)
+            && (prev.message_type || 'text') === (nextMsg.message_type || 'text')
+            && (prev.media_url || '') === (nextMsg.media_url || '')
+            && (prev.sticker_url || '') === (nextMsg.sticker_url || '')
+            && Boolean(prev.can_edit) === Boolean(nextMsg.can_edit)
+            && Boolean(prev.can_delete) === Boolean(nextMsg.can_delete)
+            && JSON.stringify(prev.reply_to || null) === JSON.stringify(nextMsg.reply_to || null);
+    }
+
+    function patchRowInPlace(row, msg) {
+        const bubble = row.querySelector('.pchat-msg-bubble');
+        if (!bubble) return false;
+
+        if (!msg.is_deleted) {
+            let bodyEl = bubble.querySelector('.pchat-msg-body');
+            if (msg.body) {
+                if (!bodyEl) {
+                    bodyEl = document.createElement('p');
+                    bodyEl.className = 'pchat-msg-body';
+                    const footerEl = bubble.querySelector('.pchat-msg-footer');
+                    bubble.insertBefore(bodyEl, footerEl || null);
+                }
+                if (bodyEl.textContent !== msg.body) bodyEl.textContent = msg.body;
+            } else if (bodyEl) {
+                bodyEl.remove();
+            }
+        }
+
+        const timeSpan = bubble.querySelector('.pchat-msg-meta > span:first-child');
+        if (timeSpan) {
+            const nextTime = `${msg.is_edited ? 'editado · ' : ''}${msg.time_label || ''}`;
+            if (timeSpan.textContent !== nextTime) timeSpan.textContent = nextTime;
+        }
+
+        const ticksEl = bubble.querySelector('.pchat-ticks');
+        if (ticksEl && msg.is_own) {
+            const nextTick = msg.is_read ? '✓✓' : '✓';
+            if (ticksEl.textContent !== nextTick) ticksEl.textContent = nextTick;
+            ticksEl.classList.toggle('is-read', Boolean(msg.is_read));
+            ticksEl.title = msg.is_read ? 'Leído' : 'Enviado';
+        }
+
+        const reactsWrap = bubble.querySelector('.pchat-reactions-wrap');
+        if (reactsWrap) {
+            const prevJson = JSON.stringify([row._msgData?.reactions || {}, row._msgData?.user_reactions || []]);
+            const nextJson = JSON.stringify([msg.reactions || {}, msg.user_reactions || []]);
+            if (prevJson !== nextJson) {
+                const pickerWrap = reactsWrap.querySelector('.pchat-react-picker-wrap');
+                reactsWrap.querySelectorAll('.pchat-react-pill').forEach((p) => p.remove());
+                const reactCounts = msg.reactions || {};
+                const myReacts = Array.isArray(msg.user_reactions) ? msg.user_reactions : [];
+                Object.entries(reactCounts).forEach(([em, cnt]) => {
+                    if (!cnt) return;
+                    const rBtn = document.createElement('button');
+                    rBtn.type = 'button';
+                    rBtn.className = `pchat-react-pill ${myReacts.includes(em) ? 'is-reacted' : ''}`;
+                    rBtn.dataset.pchatReact = String(msg.id);
+                    rBtn.dataset.pchatEmoji = em;
+                    rBtn.textContent = `${em} ${cnt}`;
+                    reactsWrap.insertBefore(rBtn, pickerWrap || null);
+                });
+                reactsWrap.querySelectorAll('.pchat-react-palette-btn').forEach((pBtn) => {
+                    pBtn.classList.toggle('is-reacted', myReacts.includes(pBtn.dataset.pchatEmoji));
+                });
+            }
+        }
+
+        row._msgData = msg;
+        row._renderSig = msgRenderSignature(msg);
+        return true;
+    }
+
     function upsertRenderedMessages(items, { prepend = false, scrollBottom = false } = {}) {
         if (!messagesList || !Array.isArray(items) || items.length === 0) return;
 
@@ -670,25 +771,40 @@ export function initPrivateChatSystem() {
         if (emptyEl) emptyEl.remove();
 
         const wasNearBottom = (messagesList.scrollHeight - messagesList.scrollTop - messagesList.clientHeight) < 80;
+        let hasAppendedNew = false;
 
         items.forEach((msg) => {
+            const sig = msgRenderSignature(msg);
             const existingRow = messagesList.querySelector(`.pchat-msg-row[data-msg-id="${msg.id}"]`);
-            const newRow = buildMessageRow(msg);
             messagesMap.set(msg.id, msg);
 
             if (msg.id > lastMessageId) lastMessageId = msg.id;
             if (firstMessageId === 0 || msg.id < firstMessageId) firstMessageId = msg.id;
 
             if (existingRow) {
+                if (existingRow._renderSig === sig) {
+                    existingRow._msgData = msg;
+                    return;
+                }
+                if (canPatchRowInPlace(existingRow, msg) && patchRowInPlace(existingRow, msg)) {
+                    return;
+                }
+                const newRow = buildMessageRow(msg);
+                newRow._renderSig = sig;
                 existingRow.replaceWith(newRow);
-            } else if (prepend) {
-                messagesList.prepend(newRow);
             } else {
-                messagesList.appendChild(newRow);
+                const newRow = buildMessageRow(msg);
+                newRow._renderSig = sig;
+                if (prepend) {
+                    messagesList.prepend(newRow);
+                } else {
+                    messagesList.appendChild(newRow);
+                    hasAppendedNew = true;
+                }
             }
         });
 
-        if (scrollBottom || (!prepend && wasNearBottom)) {
+        if (scrollBottom || (hasAppendedNew && wasNearBottom)) {
             messagesList.scrollTop = messagesList.scrollHeight;
         }
     }
@@ -721,6 +837,7 @@ export function initPrivateChatSystem() {
             const data = await res.json();
             if (!res.ok || !data.success) return;
 
+            if (data.csrf_token) syncCsrfToken(data.csrf_token);
             messagesList.innerHTML = '';
             myRole = data.role || myRole;
             updateRoomHeader(data);
@@ -741,18 +858,37 @@ export function initPrivateChatSystem() {
         }
     }
 
+    async function verifyPairingBeforeKicking() {
+        try {
+            const stRes = await fetch('/private-chat/status', { headers: { 'Accept': 'application/json' } });
+            if (stRes.ok) {
+                const st = await stRes.json();
+                if (st.csrf_token) syncCsrfToken(st.csrf_token);
+                if (st.paired) {
+                    isPaired = true;
+                    return true;
+                }
+            }
+        } catch (_) {}
+        return false;
+    }
+
     async function syncIncrementalMessages() {
         if (!isPaired || !dialog.open) return;
         try {
             const url = `/private-chat/messages?after_id=${lastMessageId}&mark_read=1`;
             const res = await fetch(url, { headers: { 'Accept': 'application/json' } });
             if (res.status === 401) {
-                showPairingView('La sesión o contraseña cambió. Vuelve a emparejar.');
+                const stillPaired = await verifyPairingBeforeKicking();
+                if (!stillPaired) {
+                    showPairingView('La sesión o contraseña cambió. Vuelve a emparejar.');
+                }
                 return;
             }
             const data = await res.json();
             if (!res.ok || !data.success) return;
 
+            if (data.csrf_token) syncCsrfToken(data.csrf_token);
             if (data.peer_presence) updatePeerPresenceUI(data.peer_presence);
             if (data.wallpaper) applyWallpaper(data.wallpaper);
             if (data.theme) applyPersonalTheme(data.theme);
@@ -1336,7 +1472,7 @@ export function initPrivateChatSystem() {
         setFeedback('');
         if (sendBtn) sendBtn.disabled = true;
         try {
-            const res = await fetch('/private-chat/messages', {
+            let res = await fetch('/private-chat/messages', {
                 method: 'POST',
                 headers: {
                     'X-CSRF-TOKEN': getCsrf(),
@@ -1344,9 +1480,21 @@ export function initPrivateChatSystem() {
                 },
                 body: fd,
             });
+            if (res.status === 419) {
+                await verifyPairingBeforeKicking();
+                res = await fetch('/private-chat/messages', {
+                    method: 'POST',
+                    headers: {
+                        'X-CSRF-TOKEN': getCsrf(),
+                        'Accept': 'application/json',
+                    },
+                    body: fd,
+                });
+            }
             const data = await res.json();
             if (res.status === 401) {
-                showPairingView();
+                const stillPaired = await verifyPairingBeforeKicking();
+                if (!stillPaired) showPairingView();
                 return false;
             }
             if (!res.ok || !data.success) {
@@ -1662,10 +1810,155 @@ export function initPrivateChatSystem() {
 
         if (isPaired) {
             showRoomView();
+            syncPrivateChatPushStatus({ autoSync: true });
         } else {
             showPairingView();
         }
+        syncMobileVisualViewport();
     }
+
+    // ── Ajuste dinámico al teclado virtual móvil (sin ocultar input ni desbordar) ──
+    let lastVvHeight = 0;
+    let lastVvTop = 0;
+    function syncMobileVisualViewport() {
+        if (!dialog.open) return;
+        const vv = window.visualViewport;
+        if (!vv || window.innerWidth > 768) {
+            lastVvHeight = 0;
+            lastVvTop = 0;
+            dialog.style.removeProperty('--pchat-vv-height');
+            dialog.style.removeProperty('--pchat-vv-top');
+            return;
+        }
+        const vvH = Math.max(260, Math.round(vv.height));
+        const vvTop = Math.max(0, Math.round(vv.offsetTop || 0));
+        if (Math.abs(vvH - lastVvHeight) >= 2 || Math.abs(vvTop - lastVvTop) >= 2) {
+            lastVvHeight = vvH;
+            lastVvTop = vvTop;
+            dialog.style.setProperty('--pchat-vv-height', `${vvH}px`);
+            dialog.style.setProperty('--pchat-vv-top', `${vvTop}px`);
+        }
+
+        if (document.activeElement === messageInput && messagesList) {
+            requestAnimationFrame(() => {
+                messagesList.scrollTop = messagesList.scrollHeight;
+            });
+        }
+    }
+
+    window.visualViewport?.addEventListener('resize', syncMobileVisualViewport);
+    window.visualViewport?.addEventListener('scroll', syncMobileVisualViewport);
+    window.addEventListener('resize', syncMobileVisualViewport);
+    messageInput?.addEventListener('focus', () => {
+        setTimeout(syncMobileVisualViewport, 120);
+        setTimeout(syncMobileVisualViewport, 320);
+    });
+
+    // ── Notificaciones Push Web VAPID en el visor del celular (Ambos roles) ──
+    function urlBase64ToUint8Array(base64String) {
+        const padding = '='.repeat((4 - (base64String.length % 4)) % 4);
+        const base64 = (base64String + padding).replace(/-/g, '+').replace(/_/g, '/');
+        const rawData = atob(base64);
+        const outputArray = new Uint8Array(rawData.length);
+        for (let i = 0; i < rawData.length; ++i) outputArray[i] = rawData.charCodeAt(i);
+        return outputArray;
+    }
+
+    function updatePushButtonUI(subscribed) {
+        if (!pushBtn) return;
+        pushBtn.classList.toggle('is-subscribed', Boolean(subscribed));
+        pushBtn.title = subscribed
+            ? 'Notificaciones en el celular activas (clic para gestionar/probar)'
+            : 'Activar notificaciones en el visor del celular';
+    }
+
+    async function syncPrivateChatPushStatus({ autoSync = false } = {}) {
+        if (!pushBtn || !('serviceWorker' in navigator) || !('PushManager' in window)) return;
+        try {
+            const res = await fetch('/private-chat/push/config', { headers: { 'Accept': 'application/json' } });
+            if (!res.ok) return;
+            const cfg = await res.json();
+            const reg = await navigator.serviceWorker.ready.catch(() => null);
+            const sub = reg ? await reg.pushManager.getSubscription().catch(() => null) : null;
+            const hasSub = Boolean(sub && cfg.subscribed_count > 0);
+            updatePushButtonUI(hasSub);
+
+            if (autoSync && Notification.permission === 'granted' && cfg.public_key && reg) {
+                const activeSub = sub || await reg.pushManager.subscribe({
+                    userVisibleOnly: true,
+                    applicationServerKey: urlBase64ToUint8Array(cfg.public_key),
+                }).catch(() => null);
+                if (activeSub) {
+                    await fetch('/private-chat/push/subscribe', {
+                        method: 'POST',
+                        headers: {
+                            'Content-Type': 'application/json',
+                            'X-CSRF-TOKEN': getCsrf(),
+                            'Accept': 'application/json',
+                        },
+                        body: JSON.stringify(activeSub.toJSON()),
+                    });
+                    updatePushButtonUI(true);
+                }
+            }
+        } catch (_) {}
+    }
+
+    pushBtn?.addEventListener('click', async () => {
+        if (!('Notification' in window) || !('serviceWorker' in navigator) || !('PushManager' in window)) {
+            setFeedback('Tu navegador móvil actual no soporta notificaciones Push (usa Chrome en Android o iOS 16.4+ agregado a Pantalla de Inicio).', true);
+            return;
+        }
+        try {
+            const perm = Notification.permission === 'granted'
+                ? 'granted'
+                : await Notification.requestPermission();
+            if (perm !== 'granted') {
+                setFeedback('Debes permitir notificaciones en tu navegador para recibir avisos en el celular.', true);
+                return;
+            }
+
+            const cfgRes = await fetch('/private-chat/push/config', { headers: { 'Accept': 'application/json' } });
+            const cfg = await cfgRes.json();
+            const reg = await navigator.serviceWorker.register('/sw.js');
+            await navigator.serviceWorker.ready;
+
+            let sub = await reg.pushManager.getSubscription();
+            if (!sub && cfg.public_key) {
+                sub = await reg.pushManager.subscribe({
+                    userVisibleOnly: true,
+                    applicationServerKey: urlBase64ToUint8Array(cfg.public_key),
+                });
+            }
+            if (!sub) {
+                setFeedback('No se pudo crear la suscripción Push en este dispositivo.', true);
+                return;
+            }
+
+            await fetch('/private-chat/push/subscribe', {
+                method: 'POST',
+                headers: {
+                    'Content-Type': 'application/json',
+                    'X-CSRF-TOKEN': getCsrf(),
+                    'Accept': 'application/json',
+                },
+                body: JSON.stringify(sub.toJSON()),
+            });
+            updatePushButtonUI(true);
+            await fetch('/private-chat/push/test', {
+                method: 'POST',
+                headers: { 'X-CSRF-TOKEN': getCsrf(), 'Accept': 'application/json' },
+            });
+            setFeedback('Notificaciones activadas en este dispositivo 🔔');
+            setTimeout(() => setFeedback(''), 2500);
+        } catch (_) {
+            setFeedback('No se pudieron activar las notificaciones Push (verifica conexión HTTPS).', true);
+        }
+    });
+
+    installPairBtn?.addEventListener('click', () => {
+        window.dispatchEvent(new CustomEvent('carla-request-pwa-install'));
+    });
 
     syncMaximizeUI();
 
@@ -1682,10 +1975,25 @@ export function initPrivateChatSystem() {
 
     dialog.addEventListener('cancel', (e) => {
         e.preventDefault();
+        // En móvil, si el usuario toca Atrás mientras escribe, solo ocultar teclado sin sacarlo del chat
+        if (document.activeElement && dialog.contains(document.activeElement) && document.activeElement.matches('input, textarea')) {
+            document.activeElement.blur();
+            return;
+        }
         closeDialog();
     });
 
     openBtn.addEventListener('click', () => openOrRestoreDialog());
+
+    // Apertura directa desde acceso directo PWA o notificación Push
+    window.addEventListener('carla-open-private-chat', () => {
+        openOrRestoreDialog();
+    });
+    const urlHasChatDeepLink = window.location.hash.includes('open_private_chat=1')
+        || new URLSearchParams(window.location.search).get('open_private_chat') === '1';
+    if (urlHasChatDeepLink) {
+        setTimeout(() => openOrRestoreDialog(), 350);
+    }
 
     // Polling suave de fondo para mostrar badge de no leídos e indicador en línea junto a Estados
     bgStatusTimer = setInterval(async () => {
@@ -1696,6 +2004,7 @@ export function initPrivateChatSystem() {
             const res = await fetch('/private-chat/status', { headers: { 'Accept': 'application/json' } });
             if (res.ok) {
                 const st = await res.json();
+                if (st.csrf_token) syncCsrfToken(st.csrf_token);
                 isPaired = Boolean(st.paired);
                 updateHeaderBadge(st);
             }

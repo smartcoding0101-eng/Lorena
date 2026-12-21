@@ -9,6 +9,7 @@
                     <span>CHAT PRIVADO 1-A-1 · EMPAREJAMIENTO</span>
                 </div>
                 <div class="pchat-pair-actions">
+                    <button type="button" class="pchat-ctrl-btn pchat-pair-ctrl-btn" id="pchat-install-app-btn" title="Crear acceso directo en tu celular" aria-label="Instalar acceso directo">📲</button>
                     <button type="button" class="pchat-ctrl-btn pchat-pair-ctrl-btn" id="pchat-minimize-pair-btn" title="Minimizar chat" aria-label="Minimizar chat">—</button>
                     <button type="button" class="pchat-ctrl-btn pchat-pair-ctrl-btn" id="pchat-maximize-pair-btn" title="Maximizar chat" aria-label="Maximizar chat" aria-pressed="false">⛶</button>
                     <button type="button" class="pchat-close-btn" id="pchat-close-pair-btn" aria-label="Cerrar chat privado">✕</button>
@@ -74,6 +75,7 @@
                 </div>
                 <div class="pchat-room-actions">
                     <span class="pchat-role-chip" id="pchat-my-role-chip">Admin</span>
+                    <button type="button" class="pchat-ctrl-btn" id="pchat-push-btn" title="Activar notificaciones en el visor del celular" aria-label="Notificaciones del chat">🔔</button>
                     <button type="button" class="pchat-ctrl-btn" id="pchat-voice-call-btn" title="Audio en vivo para hablar o cantar juntos" aria-label="Audio en vivo">🎙️</button>
                     <button type="button" class="pchat-ctrl-btn" id="pchat-theater-btn" title="Ver película juntos / Compartir pantalla" aria-label="Cine y compartir pantalla">🎬</button>
                     <button type="button" class="pchat-ctrl-btn" id="pchat-theme-btn" title="Mis colores del chat (personal)" aria-label="Personalizar colores del chat">🎨</button>
@@ -98,6 +100,10 @@
                     </div>
                 </div>
                 <div class="pchat-vcall-actions">
+                    <label class="pchat-vcall-vol-wrap" id="pchat-vcall-vol-wrap" title="Volumen de la voz de tu pareja" hidden>
+                        <span aria-hidden="true">🔊</span>
+                        <input type="range" id="pchat-vcall-volume" min="0" max="1" step="0.05" value="1">
+                    </label>
                     <button type="button" class="pchat-vcall-btn is-join" id="pchat-vcall-join-btn" hidden>🎧 Unirse y hablar</button>
                     <button type="button" class="pchat-vcall-btn is-unblock" id="pchat-vcall-unblock-btn" hidden>🔊 Activar sonido</button>
                     <button type="button" class="pchat-vcall-btn" id="pchat-vcall-mute-btn" hidden>🎙️ Mic activo</button>
@@ -143,6 +149,7 @@
                         <small id="pchat-theater-dock-status">Listo</small>
                     </div>
                     <div class="pchat-theater-dock-actions">
+                        <button type="button" class="pchat-dock-btn" id="pchat-theater-resync-btn" title="Resincronizar ahora con tu pareja">🔄 Sincronizar</button>
                         <button type="button" class="pchat-dock-btn" id="pchat-theater-fullscreen-btn" title="Pantalla completa">⛶</button>
                         <button type="button" class="pchat-dock-btn is-stop" id="pchat-theater-stop-btn" title="Cerrar sala para ambos">✕ Terminar</button>
                     </div>
@@ -152,6 +159,7 @@
                     <video id="pchat-theater-wp-video" class="pchat-theater-video" controls playsinline hidden></video>
                     <video id="pchat-theater-rtc-video" class="pchat-theater-video" controls playsinline autoplay hidden></video>
                     <video id="pchat-theater-local-src" hidden playsinline></video>
+                    <button type="button" class="pchat-theater-sync-tap-btn" id="pchat-theater-sync-tap-btn" hidden>🔊 Toca aquí para sincronizar audio/video con tu pareja</button>
                     <div class="pchat-theater-rtc-join" id="pchat-theater-rtc-join" hidden>
                         <span>📡 Transmisión en vivo disponible</span>
                         <button type="button" class="pchat-theater-primary-btn" id="pchat-theater-rtc-join-btn">▶ Unirse y ver con audio</button>

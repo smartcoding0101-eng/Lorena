@@ -6460,9 +6460,65 @@ function initGardenStatuses24h() {
     }
 }
 
+// ── PWA Instalable Global (Acceso directo en móvil + Service Worker para Push) ──
+function initGardenPwaInstall() {
+    const installBtn = document.getElementById('btn-install-garden-pwa');
+    let deferredPrompt = null;
+
+    if ('serviceWorker' in navigator) {
+        navigator.serviceWorker.register('/sw.js').catch(() => {});
+        navigator.serviceWorker.addEventListener('message', (event) => {
+            if (event.data?.type === 'CARLA_OPEN_PRIVATE_CHAT') {
+                if (typeof showScreen === 'function') showScreen('inicio');
+                window.dispatchEvent(new CustomEvent('carla-open-private-chat'));
+            }
+        });
+    }
+
+    const isStandalone = window.matchMedia?.('(display-mode: standalone)')?.matches || window.navigator.standalone === true;
+    if (isStandalone && installBtn) {
+        installBtn.hidden = true;
+    }
+
+    window.addEventListener('beforeinstallprompt', (e) => {
+        e.preventDefault();
+        deferredPrompt = e;
+        if (installBtn && !isStandalone) {
+            installBtn.hidden = false;
+        }
+    });
+
+    window.addEventListener('appinstalled', () => {
+        deferredPrompt = null;
+        if (installBtn) installBtn.hidden = true;
+    });
+
+    async function handleInstallTrigger() {
+        if (deferredPrompt) {
+            deferredPrompt.prompt();
+            try { await deferredPrompt.userChoice; } catch (_) {}
+            deferredPrompt = null;
+            return;
+        }
+        const isIOS = /iPad|iPhone|iPod/i.test(navigator.userAgent || '');
+        const msg = isIOS
+            ? 'En Safari toca el botón Compartir (⬆) abajo y elige "Agregar a pantalla de inicio" para crear el icono.'
+            : 'En el menú de tu navegador (⋮ arriba a la derecha), toca "Instalar aplicación" o "Agregar a pantalla principal".';
+        if (typeof window.showAlert === 'function') {
+            window.showAlert({ title: '📲 Crear acceso directo en tu celular', message: msg, type: 'info' });
+        } else {
+            alert(msg);
+        }
+    }
+
+    installBtn?.addEventListener('click', handleInstallTrigger);
+    window.addEventListener('carla-request-pwa-install', handleInstallTrigger);
+}
+
 // ── Inicialización UX: Modo Museo y Pasaporte del Jardín ─────────────
 function initAllModules() {
     const modules = [
+        ['initGardenPwaInstall', initGardenPwaInstall],
         ['initNavbarAutoHover', initNavbarAutoHover],
         ['initCardsAutoHover', initCardsAutoHover],
         ['initMuseumLightbox', initMuseumLightbox],

@@ -290,6 +290,45 @@ class PrivateChatAndStatusMediaTest extends TestCase
             ->assertOk()
             ->assertJsonPath('theme.own_bg', '#be185d')
             ->assertJsonPath('theme.is_custom', false);
+
+        // Cookie persistente re-hidrata emparejamiento aunque expire la sesión PHP (estabilidad 30 días)
+        $pairWithCookie = $this->postJson('/private-chat/pair', [
+            'password' => 'NuevaClave99',
+            'role' => 'guest',
+        ])->assertOk();
+        $rememberCookie = collect($pairWithCookie->headers->getCookies())
+            ->first(fn ($c) => $c->getName() === 'private_chat_remember');
+        $this->assertNotNull($rememberCookie);
+
+        // Simular nueva sesión vacía enviando solo la cookie de recordar => sigue emparejado
+        $this->withSession([])
+            ->withUnencryptedCookie('private_chat_remember', $rememberCookie->getValue())
+            ->getJson('/private-chat/status')
+            ->assertOk()
+            ->assertJsonPath('paired', true)
+            ->assertJsonPath('role', 'guest');
+
+        // Suscripción Push Web en el celular para participantes del chat privado
+        $this->getJson('/private-chat/push/config')
+            ->assertOk()
+            ->assertJsonPath('role', 'guest')
+            ->assertJsonPath('subscribed_count', 0);
+
+        $this->postJson('/private-chat/push/subscribe', [
+            'endpoint' => 'https://fcm.googleapis.com/fcm/send/fake-guest-endpoint-123',
+            'keys' => [
+                'p256dh' => 'BFAKEKEY1234567890abcdefghijklmnopqrstuvwxyz',
+                'auth' => 'FAKEAUTH1234567890',
+            ],
+        ])->assertOk()->assertJsonPath('subscribed_count', 1);
+
+        $this->postJson('/private-chat/push/test')
+            ->assertOk()
+            ->assertJsonPath('total', 1);
+
+        $this->deleteJson('/private-chat/push/subscribe', [
+            'endpoint' => 'https://fcm.googleapis.com/fcm/send/fake-guest-endpoint-123',
+        ])->assertOk()->assertJsonPath('subscribed_count', 0);
     }
 
     public function test_home_renders_private_chat_playlist_search_and_status_voice_sticker_controls(): void
@@ -299,6 +338,12 @@ class PrivateChatAndStatusMediaTest extends TestCase
         $this->actingAs($admin)
             ->get('/')
             ->assertOk()
+            ->assertSee('interactive-widget=resizes-content', false)
+            ->assertSee('/icons/apple-touch-icon.png', false)
+            ->assertSee('id="btn-install-garden-pwa"', false)
+            ->assertSee('id="pchat-push-btn"', false)
+            ->assertSee('id="pchat-vcall-volume"', false)
+            ->assertSee('id="pchat-theater-resync-btn"', false)
             ->assertSee('id="fmp-playlist-search"', false)
             ->assertSee('id="btn-open-private-chat"', false)
             ->assertSee('id="private-chat-dialog"', false)
