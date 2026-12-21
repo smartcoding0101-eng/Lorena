@@ -1026,6 +1026,10 @@ export function initializeAdminSystem() {
             if (turnUrlsEl) turnUrlsEl.value = data.webrtc_turn_urls || '';
             const turnUserEl = form.querySelector('#setting-webrtc-turn-username');
             if (turnUserEl) turnUserEl.value = data.webrtc_turn_username || '';
+            const ytKeyEl = form.querySelector('#setting-youtube-api-key');
+            if (ytKeyEl && data.youtube_api_key_configured) {
+                ytKeyEl.placeholder = 'API Key configurada (déjalo vacío para mantener actual)';
+            }
             const guestToggle = form.querySelector('#setting-allow-guest-statuses');
             if (guestToggle) {
                 guestToggle.checked = data.allow_guest_statuses !== false;
@@ -1057,11 +1061,20 @@ export function initializeAdminSystem() {
                 if (turnCred) {
                     payload.webrtc_turn_credential = turnCred;
                 }
+                const ytKey = String(formData.get('youtube_api_key') || '').trim();
+                if (ytKey) {
+                    payload.youtube_api_key = ytKey;
+                }
                 await apiRequest('/admin/settings', 'PUT', payload);
                 const pwdEl = settingsForm.querySelector('#setting-private-chat-password');
                 if (pwdEl) pwdEl.value = '';
                 const turnCredEl = settingsForm.querySelector('#setting-webrtc-turn-credential');
                 if (turnCredEl) turnCredEl.value = '';
+                const ytKeyEl = settingsForm.querySelector('#setting-youtube-api-key');
+                if (ytKeyEl) {
+                    if (ytKey) ytKeyEl.placeholder = 'API Key configurada (déjalo vacío para mantener actual)';
+                    ytKeyEl.value = '';
+                }
                 notify('Configuración global del jardín guardada 🌸');
             } catch (_) {}
         };

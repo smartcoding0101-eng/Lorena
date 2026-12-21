@@ -7,6 +7,7 @@ use App\Models\PrivateChatRtcSignal;
 use App\Models\PrivateChatTheaterState;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
+use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Schema;
 use Illuminate\Support\Str;
 
@@ -89,7 +90,167 @@ class PrivateChatTheaterController extends Controller
         return response()->json([
             'success' => true,
             'theater' => self::theaterPayload(),
+            'voice' => self::voicePayload(),
             'ice_servers' => self::iceServersPayload(),
+        ]);
+    }
+
+    public static function voicePayload(): array
+    {
+        if (! Schema::hasTable('private_chat_theater_states') || ! Schema::hasColumn('private_chat_theater_states', 'voice_status')) {
+            return [
+                'status' => 'idle',
+                'host_role' => null,
+                'session_token' => null,
+                'admin_joined' => false,
+                'guest_joined' => false,
+                'admin_muted' => false,
+                'guest_muted' => false,
+            ];
+        }
+
+        $state = PrivateChatTheaterState::singleton();
+
+        return [
+            'status' => $state->voice_status ?: 'idle',
+            'host_role' => $state->voice_host_role,
+            'session_token' => $state->voice_session_token,
+            'admin_joined' => (bool) $state->voice_admin_joined,
+            'guest_joined' => (bool) $state->voice_guest_joined,
+            'admin_muted' => (bool) $state->voice_admin_muted,
+            'guest_muted' => (bool) $state->voice_guest_muted,
+        ];
+    }
+
+    /**
+     * Unirse o iniciar la sala de voz bidireccional en vivo (para hablar o cantar juntos).
+     */
+    public function joinVoiceRoom(Request $request): JsonResponse
+    {
+        $paired = PrivateChatController::resolvePairedSession($request);
+        if (! $paired) {
+            return $this->unpairedResponse();
+        }
+
+        $validated = $request->validate([
+            'muted' => ['nullable', 'boolean'],
+        ]);
+
+        $role = $paired['role'] === 'admin' ? 'admin' : 'guest';
+        $state = PrivateChatTheaterState::singleton();
+
+        if ($state->voice_status !== 'active' || ! $state->voice_session_token) {
+            PrivateChatRtcSignal::query()
+                ->where('created_at', '<', now()->subHours(2))
+                ->delete();
+
+            $state->voice_status = 'active';
+            $state->voice_host_role = $role;
+            $state->voice_session_token = Str::uuid()->toString();
+            $state->voice_admin_joined = $role === 'admin';
+            $state->voice_guest_joined = $role === 'guest';
+            $state->voice_admin_muted = $role === 'admin' ? (bool) ($validated['muted'] ?? false) : false;
+            $state->voice_guest_muted = $role === 'guest' ? (bool) ($validated['muted'] ?? false) : false;
+        } else {
+            if ($role === 'admin') {
+                $state->voice_admin_joined = true;
+                if (array_key_exists('muted', $validated)) {
+                    $state->voice_admin_muted = (bool) $validated['muted'];
+                }
+            } else {
+                $state->voice_guest_joined = true;
+                if (array_key_exists('muted', $validated)) {
+                    $state->voice_guest_muted = (bool) $validated['muted'];
+                }
+            }
+        }
+
+        $state->save();
+
+        return response()->json([
+            'success' => true,
+            'voice' => self::voicePayload(),
+            'ice_servers' => self::iceServersPayload(),
+        ]);
+    }
+
+    /**
+     * Actualizar estado de micrófono silenciado/activo en la sala de voz en vivo.
+     */
+    public function updateVoiceState(Request $request): JsonResponse
+    {
+        $paired = PrivateChatController::resolvePairedSession($request);
+        if (! $paired) {
+            return $this->unpairedResponse();
+        }
+
+        $validated = $request->validate([
+            'muted' => ['required', 'boolean'],
+        ]);
+
+        $state = PrivateChatTheaterState::singleton();
+        if ($paired['role'] === 'admin') {
+            $state->voice_admin_muted = (bool) $validated['muted'];
+        } else {
+            $state->voice_guest_muted = (bool) $validated['muted'];
+        }
+        $state->save();
+
+        return response()->json([
+            'success' => true,
+            'voice' => self::voicePayload(),
+        ]);
+    }
+
+    /**
+     * Salir de la sala de voz en vivo (o finalizarla si ambos salieron / end_all).
+     */
+    public function leaveVoiceRoom(Request $request): JsonResponse
+    {
+        $paired = PrivateChatController::resolvePairedSession($request);
+        if (! $paired) {
+            return $this->unpairedResponse();
+        }
+
+        $state = PrivateChatTheaterState::singleton();
+        $oldToken = $state->voice_session_token;
+
+        if ($paired['role'] === 'admin') {
+            $state->voice_admin_joined = false;
+            $state->voice_admin_muted = false;
+        } else {
+            $state->voice_guest_joined = false;
+            $state->voice_guest_muted = false;
+        }
+
+        $endAll = $request->boolean('end_all', false);
+        if ($endAll || (! $state->voice_admin_joined && ! $state->voice_guest_joined)) {
+            $state->voice_status = 'idle';
+            $state->voice_host_role = null;
+            $state->voice_session_token = null;
+            $state->voice_admin_joined = false;
+            $state->voice_guest_joined = false;
+            $state->voice_admin_muted = false;
+            $state->voice_guest_muted = false;
+
+            if ($oldToken) {
+                PrivateChatRtcSignal::create([
+                    'session_token' => $oldToken,
+                    'sender_role' => $paired['role'],
+                    'signal_type' => 'hangup',
+                    'payload' => null,
+                ]);
+            }
+        } elseif ($state->voice_host_role === $paired['role']) {
+            // Reasignar anfitrión al participante restante por si el creador salió primero
+            $state->voice_host_role = $state->voice_admin_joined ? 'admin' : 'guest';
+        }
+
+        $state->save();
+
+        return response()->json([
+            'success' => true,
+            'voice' => self::voicePayload(),
         ]);
     }
 
@@ -272,7 +433,7 @@ class PrivateChatTheaterController extends Controller
 
         $validated = $request->validate([
             'session_token' => ['required', 'string', 'max:64'],
-            'signal_type' => ['required', 'string', 'in:offer,answer,ice,hangup'],
+            'signal_type' => ['required', 'string', 'in:offer,answer,ice,hangup,ready'],
             'payload' => ['nullable', 'string', 'max:25000'],
         ]);
 
@@ -315,6 +476,277 @@ class PrivateChatTheaterController extends Controller
             'signals' => $signals,
             'theater' => self::theaterPayload(),
         ]);
+    }
+
+    /**
+     * Buscar canciones / videos de YouTube por nombre (sin copiar enlaces).
+     * Usa YouTube Data API v3 si está configurada; si no, búsqueda automática keyless con fallback.
+     */
+    public function searchYouTube(Request $request): JsonResponse
+    {
+        $paired = PrivateChatController::resolvePairedSession($request);
+        if (! $paired) {
+            return $this->unpairedResponse();
+        }
+
+        $validated = $request->validate([
+            'q' => ['required', 'string', 'min:2', 'max:120'],
+        ]);
+
+        $query = trim($validated['q']);
+        $outcome = self::resolveYouTubeSearchResults($query);
+
+        if (empty($outcome['results'])) {
+            return response()->json([
+                'success' => false,
+                'results' => [],
+                'source' => $outcome['source'],
+                'message' => 'No se pudieron obtener resultados automáticos para esa búsqueda. Puedes probar otra palabra o pegar el enlace de YouTube directamente.',
+            ], 502);
+        }
+
+        return response()->json([
+            'success' => true,
+            'source' => $outcome['source'],
+            'results' => $outcome['results'],
+        ]);
+    }
+
+    public static function resolveYouTubeSearchResults(string $query): array
+    {
+        $apiKey = trim((string) (env('YOUTUBE_API_KEY', '') ?: (GardenSetting::getValue('youtube_api_key') ?? '')));
+        if ($apiKey !== '') {
+            $apiResults = self::fetchViaYouTubeDataApi($query, $apiKey);
+            if (! empty($apiResults)) {
+                return ['source' => 'youtube_api', 'results' => $apiResults];
+            }
+        }
+
+        $htmlResults = self::fetchViaYouTubeHtml($query);
+        if (! empty($htmlResults)) {
+            return ['source' => 'youtube_web', 'results' => $htmlResults];
+        }
+
+        $mirrorResults = self::fetchViaPublicMirrors($query);
+        if (! empty($mirrorResults)) {
+            return ['source' => 'mirror', 'results' => $mirrorResults];
+        }
+
+        return ['source' => 'none', 'results' => []];
+    }
+
+    private static function fetchViaYouTubeDataApi(string $query, string $apiKey): array
+    {
+        try {
+            $res = Http::timeout(7)->get('https://www.googleapis.com/youtube/v3/search', [
+                'part' => 'snippet',
+                'type' => 'video',
+                'videoEmbeddable' => 'true',
+                'maxResults' => 8,
+                'q' => $query,
+                'key' => $apiKey,
+            ]);
+
+            if (! $res->successful()) {
+                return [];
+            }
+
+            $items = $res->json('items');
+            if (! is_array($items)) {
+                return [];
+            }
+
+            $out = [];
+            foreach ($items as $item) {
+                $videoId = $item['id']['videoId'] ?? null;
+                if (! is_string($videoId) || ! preg_match('/^[A-Za-z0-9_-]{11}$/', $videoId)) {
+                    continue;
+                }
+                $snippet = $item['snippet'] ?? [];
+                $out[] = [
+                    'video_id' => $videoId,
+                    'url' => "https://www.youtube.com/watch?v={$videoId}",
+                    'title' => html_entity_decode((string) ($snippet['title'] ?? 'Video de YouTube'), ENT_QUOTES | ENT_HTML5, 'UTF-8'),
+                    'channel' => html_entity_decode((string) ($snippet['channelTitle'] ?? 'YouTube'), ENT_QUOTES | ENT_HTML5, 'UTF-8'),
+                    'duration' => '',
+                    'thumbnail' => $snippet['thumbnails']['medium']['url']
+                        ?? $snippet['thumbnails']['default']['url']
+                        ?? "https://i.ytimg.com/vi/{$videoId}/mqdefault.jpg",
+                ];
+            }
+
+            return array_slice($out, 0, 8);
+        } catch (\Throwable $e) {
+            return [];
+        }
+    }
+
+    private static function fetchViaYouTubeHtml(string $query): array
+    {
+        try {
+            $res = Http::withHeaders([
+                'User-Agent' => 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/125.0.0.0 Safari/537.36',
+                'Accept-Language' => 'es-419,es;q=0.9,en;q=0.8',
+            ])->timeout(8)->get('https://www.youtube.com/results', [
+                'search_query' => $query,
+                'sp' => 'EgIQAQ==',
+            ]);
+
+            if (! $res->successful()) {
+                return [];
+            }
+
+            return self::parseYtInitialData($res->body());
+        } catch (\Throwable $e) {
+            return [];
+        }
+    }
+
+    public static function parseYtInitialData(string $html): array
+    {
+        if (! preg_match('/(?:var\s+ytInitialData|window\["ytInitialData"\])\s*=\s*(\{)/', $html, $match, PREG_OFFSET_CAPTURE)) {
+            return [];
+        }
+
+        $startPos = (int) $match[1][1];
+        $len = strlen($html);
+        $depth = 0;
+        $inString = false;
+        $escape = false;
+        $endPos = null;
+
+        for ($i = $startPos; $i < $len; $i++) {
+            $ch = $html[$i];
+            if ($inString) {
+                if ($escape) {
+                    $escape = false;
+                } elseif ($ch === '\\') {
+                    $escape = true;
+                } elseif ($ch === '"') {
+                    $inString = false;
+                }
+                continue;
+            }
+            if ($ch === '"') {
+                $inString = true;
+            } elseif ($ch === '{') {
+                $depth++;
+            } elseif ($ch === '}') {
+                $depth--;
+                if ($depth === 0) {
+                    $endPos = $i;
+                    break;
+                }
+            }
+        }
+
+        if ($endPos === null) {
+            return [];
+        }
+
+        $json = substr($html, $startPos, $endPos - $startPos + 1);
+        $data = json_decode($json, true);
+        if (! is_array($data)) {
+            return [];
+        }
+
+        $results = [];
+        $seenIds = [];
+        self::collectVideoRenderers($data, $results, $seenIds, 8);
+
+        return $results;
+    }
+
+    private static function collectVideoRenderers(array $node, array &$results, array &$seenIds, int $limit): void
+    {
+        if (count($results) >= $limit) {
+            return;
+        }
+
+        if (isset($node['videoRenderer']) && is_array($node['videoRenderer'])) {
+            $vr = $node['videoRenderer'];
+            $videoId = $vr['videoId'] ?? null;
+            if (is_string($videoId) && preg_match('/^[A-Za-z0-9_-]{11}$/', $videoId) && ! isset($seenIds[$videoId])) {
+                $title = $vr['title']['runs'][0]['text'] ?? $vr['title']['simpleText'] ?? 'Video de YouTube';
+                $channel = $vr['ownerText']['runs'][0]['text']
+                    ?? $vr['longBylineText']['runs'][0]['text']
+                    ?? 'YouTube';
+                $duration = $vr['lengthText']['simpleText'] ?? '';
+
+                $seenIds[$videoId] = true;
+                $results[] = [
+                    'video_id' => $videoId,
+                    'url' => "https://www.youtube.com/watch?v={$videoId}",
+                    'title' => (string) $title,
+                    'channel' => (string) $channel,
+                    'duration' => (string) $duration,
+                    'thumbnail' => "https://i.ytimg.com/vi/{$videoId}/mqdefault.jpg",
+                ];
+            }
+            return;
+        }
+
+        foreach ($node as $val) {
+            if (is_array($val)) {
+                self::collectVideoRenderers($val, $results, $seenIds, $limit);
+                if (count($results) >= $limit) {
+                    return;
+                }
+            }
+        }
+    }
+
+    private static function fetchViaPublicMirrors(string $query): array
+    {
+        $mirrors = [
+            'https://pipedapi.kavin.rocks/search',
+            'https://pipedapi.adminforge.de/search',
+        ];
+
+        foreach ($mirrors as $endpoint) {
+            try {
+                $res = Http::timeout(5)->get($endpoint, [
+                    'q' => $query,
+                    'filter' => 'videos',
+                ]);
+                if (! $res->successful()) {
+                    continue;
+                }
+                $items = $res->json('items');
+                if (! is_array($items)) {
+                    continue;
+                }
+
+                $out = [];
+                foreach ($items as $item) {
+                    $url = (string) ($item['url'] ?? '');
+                    if (! preg_match('/v=([A-Za-z0-9_-]{11})/', $url, $m)) {
+                        continue;
+                    }
+                    $videoId = $m[1];
+                    $sec = (int) ($item['duration'] ?? 0);
+                    $durText = $sec > 0 ? sprintf('%d:%02d', intdiv($sec, 60), $sec % 60) : '';
+                    $out[] = [
+                        'video_id' => $videoId,
+                        'url' => "https://www.youtube.com/watch?v={$videoId}",
+                        'title' => (string) ($item['title'] ?? 'Video de YouTube'),
+                        'channel' => (string) ($item['uploaderName'] ?? 'YouTube'),
+                        'duration' => $durText,
+                        'thumbnail' => $item['thumbnail'] ?? "https://i.ytimg.com/vi/{$videoId}/mqdefault.jpg",
+                    ];
+                    if (count($out) >= 8) {
+                        break;
+                    }
+                }
+                if (! empty($out)) {
+                    return $out;
+                }
+            } catch (\Throwable $e) {
+                continue;
+            }
+        }
+
+        return [];
     }
 
     private function unpairedResponse(): JsonResponse

@@ -7,6 +7,7 @@
 import { openStickerPicker, closeStickerPicker, positionReactionPalette } from './stickers-catalog.js';
 import { createVoiceRecorderController, buildWhatsAppAudioBubble, formatAudioSeconds } from './voice-recorder.js';
 import { createPrivateChatTheaterController } from './private-chat-theater.js';
+import { createPrivateChatVoiceController } from './private-chat-voice.js';
 
 const QUICK_REACTIONS = ['❤️', '😂', '😭', '🤔', '👏', '🔥', '😍', '😢'];
 const ALLOWED_MIME_PREFIXES = ['image/', 'video/', 'audio/'];
@@ -162,6 +163,15 @@ export function initPrivateChatSystem() {
         setFeedback,
     });
 
+    const voiceCtrl = createPrivateChatVoiceController({
+        getCsrf,
+        getMyRole: () => myRole,
+        setFeedback,
+        onVoiceStateChange: () => {
+            if (isMinimized) updateMinimizedSubtitle();
+        },
+    });
+
     function updateHeaderBadge(statusData) {
         const unread = Number(statusData?.unread_count || 0);
         lastUnreadCount = unread;
@@ -196,6 +206,8 @@ export function initPrivateChatSystem() {
         if (miniSubtitleEl) {
             if (!isPaired) {
                 miniSubtitleEl.textContent = 'Bloqueado · Toca para abrir';
+            } else if (voiceCtrl?.isVoiceActive?.()) {
+                miniSubtitleEl.textContent = '🎙️ Audio en vivo conectado';
             } else if (presence?.label) {
                 miniSubtitleEl.textContent = presence.label;
             } else if (peerStatusEl?.textContent) {
@@ -251,6 +263,7 @@ export function initPrivateChatSystem() {
             if (data.wallpaper) applyWallpaper(data.wallpaper);
             if (data.theme) applyPersonalTheme(data.theme);
             if (data.theater) theaterCtrl.applyTheaterState(data.theater);
+            if (data.voice) voiceCtrl.applyVoiceState(data.voice);
             }
         } catch (_) {}
     }
@@ -714,6 +727,7 @@ export function initPrivateChatSystem() {
             if (data.wallpaper) applyWallpaper(data.wallpaper);
             if (data.theme) applyPersonalTheme(data.theme);
             if (data.theater) theaterCtrl.applyTheaterState(data.theater, { force: true });
+            if (data.voice) voiceCtrl.applyVoiceState(data.voice);
 
             const msgs = Array.isArray(data.messages) ? data.messages : [];
             if (msgs.length === 0) {
@@ -743,6 +757,7 @@ export function initPrivateChatSystem() {
             if (data.wallpaper) applyWallpaper(data.wallpaper);
             if (data.theme) applyPersonalTheme(data.theme);
             if (data.theater) theaterCtrl.applyTheaterState(data.theater);
+            if (data.voice) voiceCtrl.applyVoiceState(data.voice);
             if (Array.isArray(data.updates) && data.updates.length > 0) {
                 upsertRenderedMessages(data.updates);
             }
@@ -1550,6 +1565,7 @@ export function initPrivateChatSystem() {
     unpairBtn?.addEventListener('click', async () => {
         discardWallpaperDraft();
         discardThemeDraft();
+        voiceCtrl.cleanupOnClose();
         await fetch('/private-chat/unpair', {
             method: 'POST',
             headers: { 'X-CSRF-TOKEN': getCsrf(), 'Accept': 'application/json' },
@@ -1614,6 +1630,7 @@ export function initPrivateChatSystem() {
         closePickersInChat();
         stopRoomPolling();
         theaterCtrl.cleanupOnClose();
+        voiceCtrl.cleanupOnClose();
         if (recorder.isRecording()) recorder.cancel();
         if (isPaired) sendTypingHeartbeat(false, 'text');
         if (typeof dialog.close === 'function' && dialog.open) dialog.close();

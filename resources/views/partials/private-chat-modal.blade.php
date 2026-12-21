@@ -74,6 +74,7 @@
                 </div>
                 <div class="pchat-room-actions">
                     <span class="pchat-role-chip" id="pchat-my-role-chip">Admin</span>
+                    <button type="button" class="pchat-ctrl-btn" id="pchat-voice-call-btn" title="Audio en vivo para hablar o cantar juntos" aria-label="Audio en vivo">🎙️</button>
                     <button type="button" class="pchat-ctrl-btn" id="pchat-theater-btn" title="Ver película juntos / Compartir pantalla" aria-label="Cine y compartir pantalla">🎬</button>
                     <button type="button" class="pchat-ctrl-btn" id="pchat-theme-btn" title="Mis colores del chat (personal)" aria-label="Personalizar colores del chat">🎨</button>
                     <button type="button" class="pchat-ctrl-btn" id="pchat-wallpaper-btn" title="Cambiar fondo del chat" aria-label="Cambiar imagen de fondo">🖼️</button>
@@ -83,6 +84,27 @@
                     <button type="button" class="pchat-ctrl-btn" id="pchat-close-room-btn" title="Cerrar ventana" aria-label="Cerrar ventana">✕</button>
                 </div>
             </header>
+
+            <!-- Barra en vivo de Sala de Voz Bidireccional (Hablar / Cantar juntos + Cine simultáneo) -->
+            <div class="pchat-voice-call-bar" id="pchat-voice-call-bar" hidden>
+                <div class="pchat-vcall-left">
+                    <span class="pchat-vcall-pulse" aria-hidden="true"></span>
+                    <div class="pchat-vcall-info">
+                        <strong id="pchat-vcall-status">Audio en vivo</strong>
+                        <div class="pchat-vcall-meta">
+                            <span class="pchat-vcall-meter" aria-hidden="true"><span id="pchat-vcall-meter-fill"></span></span>
+                            <span class="pchat-vcall-peer-muted" id="pchat-vcall-peer-muted" hidden>🔇 Pareja silenciada</span>
+                        </div>
+                    </div>
+                </div>
+                <div class="pchat-vcall-actions">
+                    <button type="button" class="pchat-vcall-btn is-join" id="pchat-vcall-join-btn" hidden>🎧 Unirse y hablar</button>
+                    <button type="button" class="pchat-vcall-btn is-unblock" id="pchat-vcall-unblock-btn" hidden>🔊 Activar sonido</button>
+                    <button type="button" class="pchat-vcall-btn" id="pchat-vcall-mute-btn" hidden>🎙️ Mic activo</button>
+                    <button type="button" class="pchat-vcall-btn" id="pchat-vcall-mode-btn" hidden>🗣️ Voz</button>
+                    <button type="button" class="pchat-vcall-btn is-hangup" id="pchat-vcall-hangup-btn" title="Salir de voz en vivo" aria-label="Colgar audio en vivo" hidden>☎️ Colgar</button>
+                </div>
+            </div>
 
             <!-- Panel Selector: Cine Sincronizado (Watch Party) y Compartir Pantalla -->
             <div class="pchat-theater-panel" id="pchat-theater-panel" hidden>
@@ -95,10 +117,14 @@
                 </div>
 
                 <form id="pchat-theater-wp-form" class="pchat-theater-wp-form">
-                    <input type="url" id="pchat-theater-url-input" class="pchat-theater-input" placeholder="Pega enlace de YouTube o URL directa de video .mp4..." required>
+                    <input type="text" id="pchat-theater-url-input" class="pchat-theater-input" placeholder="Busca canción/karaoke (ej. Reik) o pega enlace YouTube / .mp4..." required autocomplete="off">
                     <input type="text" id="pchat-theater-title-input" class="pchat-theater-input is-title" maxlength="120" placeholder="Título (opcional)">
-                    <button type="submit" class="pchat-theater-primary-btn">🍿 Ver juntos</button>
+                    <button type="button" class="pchat-theater-search-btn" id="pchat-theater-search-btn" title="Buscar canciones y videos en YouTube">🔍 Buscar</button>
+                    <button type="submit" class="pchat-theater-primary-btn" id="pchat-theater-play-btn">🍿 Ver juntos</button>
                 </form>
+
+                <!-- Resultados de búsqueda directa de YouTube -->
+                <div class="pchat-theater-search-results" id="pchat-theater-search-results" hidden></div>
 
                 <div class="pchat-theater-rtc-row">
                     <button type="button" class="pchat-theater-rtc-btn" id="pchat-btn-share-screen" title="Capturar pantalla o pestaña con audio (PC/Laptop)">🖥️ Compartir Pantalla (PC)</button>
@@ -332,3 +358,4 @@
         <button type="button" class="pchat-mini-btn is-close" id="pchat-mini-close-btn" title="Cerrar chat" aria-label="Cerrar chat">✕</button>
     </div>
 </div>
+<audio id="pchat-vcall-remote-audio" autoplay playsinline hidden></audio>

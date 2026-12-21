@@ -23,6 +23,13 @@ class PrivateChatTheaterState extends Model
         'playback_rate',
         'state_updated_at',
         'version',
+        'voice_status',
+        'voice_host_role',
+        'voice_session_token',
+        'voice_admin_joined',
+        'voice_guest_joined',
+        'voice_admin_muted',
+        'voice_guest_muted',
     ];
 
     protected $casts = [
@@ -31,6 +38,10 @@ class PrivateChatTheaterState extends Model
         'playback_rate' => 'float',
         'state_updated_at' => 'datetime',
         'version' => 'integer',
+        'voice_admin_joined' => 'boolean',
+        'voice_guest_joined' => 'boolean',
+        'voice_admin_muted' => 'boolean',
+        'voice_guest_muted' => 'boolean',
     ];
 
     public static function singleton(): self

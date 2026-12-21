@@ -10,6 +10,8 @@ export function createPrivateChatTheaterController({ getCsrf, getMyRole, setFeed
     const wpForm = document.getElementById('pchat-theater-wp-form');
     const wpUrlInput = document.getElementById('pchat-theater-url-input');
     const wpTitleInput = document.getElementById('pchat-theater-title-input');
+    const wpSearchBtn = document.getElementById('pchat-theater-search-btn');
+    const wpSearchResultsEl = document.getElementById('pchat-theater-search-results');
     const btnShareScreen = document.getElementById('pchat-btn-share-screen');
     const localVideoStreamInput = document.getElementById('pchat-local-stream-input');
 
@@ -492,11 +494,20 @@ export function createPrivateChatTheaterController({ getCsrf, getMyRole, setFeed
         }
     }
 
-    // ── INICIAR WATCH PARTY DESDE EL PANEL ───────────────────────────────────
-    wpForm?.addEventListener('submit', async (e) => {
-        e.preventDefault();
-        const url = (wpUrlInput?.value || '').trim();
+    // ── INICIAR WATCH PARTY / BUSCADOR DIRECTO DE YOUTUBE ────────────────────
+    function looksLikeMediaUrl(value) {
+        const v = String(value || '').trim();
+        if (!v) return false;
+        if (/^(https?:\/\/|\/storage\/|\/audio\/)/i.test(v)) return true;
+        return /(?:youtube\.com\/|youtu\.be\/)/i.test(v);
+    }
+
+    async function startWatchPartyFromUrl(rawUrl, customTitle = '') {
+        let url = String(rawUrl || '').trim();
         if (!url) return;
+        if (!/^(https?:\/\/|\/)/i.test(url)) {
+            url = `https://${url}`;
+        }
 
         try {
             const res = await fetch('/private-chat/theater/watch-party', {
@@ -504,7 +515,7 @@ export function createPrivateChatTheaterController({ getCsrf, getMyRole, setFeed
                 headers: headersJson(),
                 body: JSON.stringify({
                     url,
-                    title: (wpTitleInput?.value || '').trim() || undefined,
+                    title: (customTitle || wpTitleInput?.value || '').trim() || undefined,
                     position: 0,
                     is_playing: true,
                 }),
@@ -514,12 +525,135 @@ export function createPrivateChatTheaterController({ getCsrf, getMyRole, setFeed
                 setFeedback?.(data.message || 'No se pudo iniciar el Cine Sincronizado.', true);
                 return;
             }
+            if (wpSearchResultsEl) {
+                wpSearchResultsEl.hidden = true;
+                wpSearchResultsEl.innerHTML = '';
+            }
             togglePanel(false);
             if (wpUrlInput) wpUrlInput.value = '';
             if (wpTitleInput) wpTitleInput.value = '';
             applyTheaterState(data.theater, { force: true });
         } catch (_) {
             setFeedback?.('Error de conexión al iniciar Cine Sincronizado.', true);
+        }
+    }
+
+    function renderYouTubeSearchResults(items = [], emptyMessage = '') {
+        if (!wpSearchResultsEl) return;
+        wpSearchResultsEl.innerHTML = '';
+
+        const header = document.createElement('div');
+        header.className = 'pchat-yts-header';
+        const label = document.createElement('span');
+        label.textContent = items.length > 0
+            ? `🎵 ${items.length} resultados en YouTube`
+            : (emptyMessage || 'Sin resultados encontrados');
+        const closeBtn = document.createElement('button');
+        closeBtn.type = 'button';
+        closeBtn.className = 'pchat-yts-close';
+        closeBtn.textContent = '✕ Cerrar';
+        closeBtn.addEventListener('click', () => {
+            wpSearchResultsEl.hidden = true;
+            wpSearchResultsEl.innerHTML = '';
+        });
+        header.appendChild(label);
+        header.appendChild(closeBtn);
+        wpSearchResultsEl.appendChild(header);
+
+        items.forEach((item) => {
+            const row = document.createElement('div');
+            row.className = 'pchat-yts-item';
+
+            const thumb = document.createElement('img');
+            thumb.className = 'pchat-yts-thumb';
+            thumb.src = item.thumbnail || '';
+            thumb.alt = item.title || 'YouTube';
+            thumb.loading = 'lazy';
+
+            const info = document.createElement('div');
+            info.className = 'pchat-yts-info';
+
+            const title = document.createElement('strong');
+            title.textContent = item.title || 'Video de YouTube';
+
+            const meta = document.createElement('small');
+            meta.textContent = [item.channel, item.duration].filter(Boolean).join(' · ');
+
+            info.appendChild(title);
+            info.appendChild(meta);
+
+            const playBtn = document.createElement('button');
+            playBtn.type = 'button';
+            playBtn.className = 'pchat-yts-play-btn';
+            playBtn.textContent = '▶ Poner';
+            playBtn.addEventListener('click', () => {
+                startWatchPartyFromUrl(item.url, item.title);
+            });
+
+            row.appendChild(thumb);
+            row.appendChild(info);
+            row.appendChild(playBtn);
+            wpSearchResultsEl.appendChild(row);
+        });
+
+        wpSearchResultsEl.hidden = false;
+    }
+
+    async function searchYouTubeSongs(rawQuery) {
+        const query = String(rawQuery || '').trim();
+        if (query.length < 2) {
+            setFeedback?.('Escribe el nombre de una canción o artista para buscar.', true);
+            wpUrlInput?.focus();
+            return;
+        }
+        if (looksLikeMediaUrl(query)) {
+            await startWatchPartyFromUrl(query);
+            return;
+        }
+
+        const prevText = wpSearchBtn?.textContent || '🔍 Buscar';
+        if (wpSearchBtn) {
+            wpSearchBtn.disabled = true;
+            wpSearchBtn.textContent = 'Buscando...';
+        }
+        if (wpSearchResultsEl) {
+            wpSearchResultsEl.hidden = false;
+            wpSearchResultsEl.innerHTML = '<div class="pchat-yts-loading">🔍 Buscando canciones en YouTube...</div>';
+        }
+
+        try {
+            const res = await fetch(`/private-chat/theater/youtube-search?q=${encodeURIComponent(query)}`, {
+                headers: { 'Accept': 'application/json' },
+            });
+            const data = await res.json();
+            if (!res.ok || !data.success) {
+                renderYouTubeSearchResults([], data.message || 'No se pudo buscar en YouTube en este momento.');
+                return;
+            }
+            renderYouTubeSearchResults(Array.isArray(data.results) ? data.results : []);
+        } catch (_) {
+            renderYouTubeSearchResults([], 'Error de conexión al buscar en YouTube.');
+        } finally {
+            if (wpSearchBtn) {
+                wpSearchBtn.disabled = false;
+                wpSearchBtn.textContent = prevText;
+            }
+        }
+    }
+
+    wpSearchBtn?.addEventListener('click', () => {
+        searchYouTubeSongs(wpUrlInput?.value || '');
+    });
+
+    wpForm?.addEventListener('submit', async (e) => {
+        e.preventDefault();
+        const raw = (wpUrlInput?.value || '').trim();
+        if (!raw) return;
+
+        if (looksLikeMediaUrl(raw)) {
+            await startWatchPartyFromUrl(raw);
+        } else {
+            await searchYouTubeSongs(raw);
         }
     });
 

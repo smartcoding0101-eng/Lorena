@@ -4,6 +4,7 @@ namespace Tests\Feature;
 
 use App\Models\User;
 use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Support\Facades\Http;
 use Tests\TestCase;
 
 class PrivateChatTheaterTest extends TestCase
@@ -134,5 +135,160 @@ class PrivateChatTheaterTest extends TestCase
         $this->postJson('/private-chat/theater/stop')
             ->assertOk()
             ->assertJsonPath('theater.mode', 'idle');
+    }
+
+    public function test_bidirectional_live_voice_room_runs_simultaneously_with_watch_party(): void
+    {
+        $this->postJson('/private-chat/pair', [
+            'password' => 'Admin12345',
+            'role' => 'admin',
+        ])->assertOk();
+
+        // Iniciar Cine Sincronizado primero
+        $this->postJson('/private-chat/theater/watch-party', [
+            'url' => 'https://www.youtube.com/watch?v=dQw4w9WgXcQ',
+            'title' => 'Karaoke Juntos',
+        ])->assertOk();
+
+        // Admin inicia sala de voz en vivo al mismo tiempo
+        $joinAdmin = $this->postJson('/private-chat/voice/join', ['muted' => false])
+            ->assertOk()
+            ->assertJsonPath('voice.status', 'active')
+            ->assertJsonPath('voice.host_role', 'admin')
+            ->assertJsonPath('voice.admin_joined', true)
+            ->assertJsonPath('voice.guest_joined', false);
+
+        $voiceToken = $joinAdmin->json('voice.session_token');
+        $this->assertNotEmpty($voiceToken);
+
+        // El Watch Party sigue activo en paralelo
+        $this->getJson('/private-chat/messages')
+            ->assertOk()
+            ->assertJsonPath('theater.mode', 'watch_party')
+            ->assertJsonPath('voice.status', 'active')
+            ->assertJsonPath('voice.session_token', $voiceToken);
+
+        // Admin silencia su mic
+        $this->postJson('/private-chat/voice/state', ['muted' => true])
+            ->assertOk()
+            ->assertJsonPath('voice.admin_muted', true);
+
+        // Invitado entra a la misma sala de voz y envía señal 'ready'
+        $this->withSession([])->postJson('/private-chat/pair', [
+            'password' => 'Admin12345',
+            'role' => 'guest',
+        ])->assertOk();
+
+        $this->postJson('/private-chat/voice/join', ['muted' => false])
+            ->assertOk()
+            ->assertJsonPath('voice.session_token', $voiceToken)
+            ->assertJsonPath('voice.admin_joined', true)
+            ->assertJsonPath('voice.guest_joined', true)
+            ->assertJsonPath('voice.admin_muted', true);
+
+        $this->postJson('/private-chat/rtc/signal', [
+            'session_token' => $voiceToken,
+            'signal_type' => 'ready',
+        ])->assertStatus(201);
+
+        // Invitado sale, luego Admin sale => sala vuelve a idle automáticamente
+        $this->postJson('/private-chat/voice/leave')
+            ->assertOk()
+            ->assertJsonPath('voice.status', 'active')
+            ->assertJsonPath('voice.guest_joined', false);
+
+        $this->withSession([])->postJson('/private-chat/pair', [
+            'password' => 'Admin12345',
+            'role' => 'admin',
+        ])->assertOk();
+
+        $this->postJson('/private-chat/voice/leave')
+            ->assertOk()
+            ->assertJsonPath('voice.status', 'idle')
+            ->assertJsonPath('voice.session_token', null);
+    }
+
+    public function test_youtube_song_search_supports_keyless_html_and_optional_admin_api_key(): void
+    {
+        // Sin emparejar no puede buscar
+        $this->getJson('/private-chat/theater/youtube-search?q=reik')->assertStatus(401);
+
+        // Admin empareja
+        $this->postJson('/private-chat/pair', [
+            'password' => 'Admin12345',
+            'role' => 'admin',
+        ])->assertOk();
+
+        // 1) Modo automático sin API Key usando ytInitialData HTML de YouTube
+        $fakeYtJson = json_encode([
+            'contents' => [
+                'twoColumnSearchResultsRenderer' => [
+                    'primaryContents' => [
+                        'sectionListRenderer' => [
+                            'contents' => [
+                                [
+                                    'itemSectionRenderer' => [
+                                        'contents' => [
+                                            [
+                                                'videoRenderer' => [
+                                                    'videoId' => 'dQw4w9WgXcQ',
+                                                    'title' => ['runs' => [['text' => 'Canción de Prueba Karaoke']]],
+                                                    'ownerText' => ['runs' => [['text' => 'Canal Karaoke']]],
+                                                    'lengthText' => ['simpleText' => '3:33'],
+                                                ],
+                                            ],
+                                        ],
+                                    ],
+                                ],
+                            ],
+                        ],
+                    ],
+                ],
+            ],
+        ]);
+
+        Http::fake([
+            'https://www.youtube.com/results*' => Http::response("<html><script>var ytInitialData = {$fakeYtJson};</script></html>", 200),
+        ]);
+
+        $this->getJson('/private-chat/theater/youtube-search?q=karaoke%20prueba')
+            ->assertOk()
+            ->assertJsonPath('source', 'youtube_web')
+            ->assertJsonPath('results.0.video_id', 'dQw4w9WgXcQ')
+            ->assertJsonPath('results.0.title', 'Canción de Prueba Karaoke')
+            ->assertJsonPath('results.0.channel', 'Canal Karaoke')
+            ->assertJsonPath('results.0.duration', '3:33');
+
+        // 2) Admin guarda YouTube API Key opcional -> la búsqueda la usa prioritariamente
+        $adminUser = User::factory()->create(['is_admin' => true]);
+        $this->actingAs($adminUser)
+            ->putJson('/admin/settings', ['youtube_api_key' => 'AIzaSyFakeKeyForTest123'])
+            ->assertOk();
+
+        $this->actingAs($adminUser)
+            ->getJson('/admin/settings')
+            ->assertOk()
+            ->assertJsonPath('youtube_api_key_configured', true);
+
+        Http::fake([
+            'https://www.googleapis.com/youtube/v3/search*' => Http::response([
+                'items' => [
+                    [
+                        'id' => ['videoId' => 'AbCdEf12345'],
+                        'snippet' => [
+                            'title' => 'Reik - Yo Quisiera (Oficial)',
+                            'channelTitle' => 'ReikVEVO',
+                            'thumbnails' => ['medium' => ['url' => 'https://i.ytimg.com/vi/AbCdEf12345/mqdefault.jpg']],
+                        ],
+                    ],
+                ],
+            ], 200),
+        ]);
+
+        $this->getJson('/private-chat/theater/youtube-search?q=reik%20yo%20quisiera')
+            ->assertOk()
+            ->assertJsonPath('source', 'youtube_api')
+            ->assertJsonPath('results.0.video_id', 'AbCdEf12345')
+            ->assertJsonPath('results.0.title', 'Reik - Yo Quisiera (Oficial)');
     }
 }

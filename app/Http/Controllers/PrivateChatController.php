@@ -239,6 +239,7 @@ class PrivateChatController extends Controller
                 'wallpaper' => self::wallpaperPayload(),
                 'theme' => self::themePayload($myRole),
                 'theater' => PrivateChatTheaterController::theaterPayload(),
+                'voice' => PrivateChatTheaterController::voicePayload(),
             ]);
         }
 
@@ -267,6 +268,7 @@ class PrivateChatController extends Controller
             'wallpaper' => self::wallpaperPayload(),
             'theme' => self::themePayload($myRole),
             'theater' => PrivateChatTheaterController::theaterPayload(),
+            'voice' => PrivateChatTheaterController::voicePayload(),
         ]);
     }
 

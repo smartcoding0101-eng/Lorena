@@ -312,6 +312,9 @@ Route::prefix('private-chat')->name('private-chat.')->group(function () {
 
     // ── Cine Sincronizado (Watch Party) y Compartir Pantalla WebRTC ──
     Route::get('/theater/state', [\App\Http\Controllers\PrivateChatTheaterController::class, 'state'])->name('theater.state');
+    Route::get('/theater/youtube-search', [\App\Http\Controllers\PrivateChatTheaterController::class, 'searchYouTube'])
+        ->middleware('throttle:30,1')
+        ->name('theater.youtube-search');
     Route::post('/theater/watch-party', [\App\Http\Controllers\PrivateChatTheaterController::class, 'startWatchParty'])
         ->middleware('throttle:30,1')
         ->name('theater.watch-party');
@@ -324,6 +327,15 @@ Route::prefix('private-chat')->name('private-chat.')->group(function () {
     Route::post('/theater/stop', [\App\Http\Controllers\PrivateChatTheaterController::class, 'stopTheater'])
         ->middleware('throttle:30,1')
         ->name('theater.stop');
+    Route::post('/voice/join', [\App\Http\Controllers\PrivateChatTheaterController::class, 'joinVoiceRoom'])
+        ->middleware('throttle:30,1')
+        ->name('voice.join');
+    Route::post('/voice/state', [\App\Http\Controllers\PrivateChatTheaterController::class, 'updateVoiceState'])
+        ->middleware('throttle:60,1')
+        ->name('voice.state');
+    Route::post('/voice/leave', [\App\Http\Controllers\PrivateChatTheaterController::class, 'leaveVoiceRoom'])
+        ->middleware('throttle:30,1')
+        ->name('voice.leave');
     Route::post('/rtc/signal', [\App\Http\Controllers\PrivateChatTheaterController::class, 'sendSignal'])
         ->middleware('throttle:180,1')
         ->name('rtc.signal');
