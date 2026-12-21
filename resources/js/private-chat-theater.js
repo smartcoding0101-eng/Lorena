@@ -11,7 +11,12 @@ export function createPrivateChatTheaterController({ getCsrf, getMyRole, setFeed
     const wpUrlInput = document.getElementById('pchat-theater-url-input');
     const wpTitleInput = document.getElementById('pchat-theater-title-input');
     const wpSearchBtn = document.getElementById('pchat-theater-search-btn');
+    const wpQueueAddBtn = document.getElementById('pchat-theater-queue-add-btn');
     const wpSearchResultsEl = document.getElementById('pchat-theater-search-results');
+    const queueStripEl = document.getElementById('pchat-theater-queue-strip');
+    const queueCountEl = document.getElementById('pchat-theater-queue-count');
+    const queueNextBtn = document.getElementById('pchat-theater-queue-next-btn');
+    const queueListEl = document.getElementById('pchat-theater-queue-list');
     const btnShareScreen = document.getElementById('pchat-btn-share-screen');
     const localVideoStreamInput = document.getElementById('pchat-local-stream-input');
 
@@ -513,9 +518,13 @@ export function createPrivateChatTheaterController({ getCsrf, getMyRole, setFeed
             ? Number(ytPlayerInstance.getCurrentTime() || 0)
             : 0;
 
-        // 0 = ENDED: dejar ambos en 0:00 pausado (sin bucle infinito)
+        // 0 = ENDED: si hay cola compartida, avanzar automáticamente al siguiente video; si no, 0:00 pausado
         if (stateCode === 0) {
             ytPendingSeekAfterBuffer = null;
+            if (Array.isArray(currentTheater?.queue) && currentTheater.queue.length > 0) {
+                advanceSharedQueue();
+                return;
+            }
             ytProgrammaticSeek(0);
             suppressRemoteSyncEventsUntil = now + 2200;
             try { ytPlayerInstance.pauseVideo?.(); } catch (_) {}
@@ -858,6 +867,10 @@ export function createPrivateChatTheaterController({ getCsrf, getMyRole, setFeed
     });
     wpVideoEl?.addEventListener('ended', () => {
         if (currentTheater.mode !== 'watch_party') return;
+        if (Array.isArray(currentTheater?.queue) && currentTheater.queue.length > 0) {
+            advanceSharedQueue();
+            return;
+        }
         html5ProgrammaticSeek(0);
         suppressRemoteSyncEventsUntil = Date.now() + 2000;
         wpVideoEl.pause();
@@ -1033,6 +1046,18 @@ export function createPrivateChatTheaterController({ getCsrf, getMyRole, setFeed
             info.appendChild(title);
             info.appendChild(meta);
 
+            const actionsWrap = document.createElement('div');
+            actionsWrap.className = 'pchat-yts-item-actions';
+
+            const queueBtn = document.createElement('button');
+            queueBtn.type = 'button';
+            queueBtn.className = 'pchat-yts-queue-btn';
+            queueBtn.textContent = '＋ Cola';
+            queueBtn.title = 'Añadir a la cola compartida';
+            queueBtn.addEventListener('click', () => {
+                addToSharedQueue(item.url, item.title);
+            });
+
             const playBtn = document.createElement('button');
             playBtn.type = 'button';
             playBtn.className = 'pchat-yts-play-btn';
@@ -1041,9 +1066,12 @@ export function createPrivateChatTheaterController({ getCsrf, getMyRole, setFeed
                 startWatchPartyFromUrl(item.url, item.title);
             });
 
+            actionsWrap.appendChild(queueBtn);
+            actionsWrap.appendChild(playBtn);
+
             row.appendChild(thumb);
             row.appendChild(info);
-            row.appendChild(playBtn);
+            row.appendChild(actionsWrap);
             wpSearchResultsEl.appendChild(row);
         });
 
@@ -1095,6 +1123,112 @@ export function createPrivateChatTheaterController({ getCsrf, getMyRole, setFeed
     wpSearchBtn?.addEventListener('click', () => {
         searchYouTubeSongs(wpUrlInput?.value || '');
     });
+
+    wpQueueAddBtn?.addEventListener('click', () => {
+        const raw = (wpUrlInput?.value || '').trim();
+        if (!raw) {
+            setFeedback?.('Pega un enlace de YouTube o video para agregar a la cola.', true);
+            wpUrlInput?.focus();
+            return;
+        }
+        addToSharedQueue(raw, wpTitleInput?.value || '');
+    });
+
+    queueNextBtn?.addEventListener('click', advanceSharedQueue);
+
+    async function addToSharedQueue(rawUrl, customTitle = '') {
+        let url = String(rawUrl || '').trim();
+        if (!url) return;
+        if (!/^(https?:\/\/|\/)/i.test(url)) url = `https://${url}`;
+
+        const t0 = Date.now();
+        try {
+            const res = await fetch('/private-chat/theater/queue', {
+                method: 'POST',
+                headers: headersJson(),
+                body: JSON.stringify({
+                    url,
+                    title: (customTitle || wpTitleInput?.value || '').trim() || undefined,
+                }),
+            });
+            const t1 = Date.now();
+            const data = await res.json();
+            if (!res.ok || !data.success) {
+                setFeedback?.(data.message || 'No se pudo agregar a la cola.', true);
+                return;
+            }
+            if (wpUrlInput && !looksLikeMediaUrl(wpUrlInput.value) === false && rawUrl === wpUrlInput.value.trim()) {
+                wpUrlInput.value = '';
+            }
+            setFeedback?.('🎶 Añadido a la cola compartida');
+            setTimeout(() => setFeedback?.(''), 2000);
+            applyTheaterState(data.theater, { timing: { t0, t1 } });
+        } catch (_) {
+            setFeedback?.('Error de conexión al añadir a la cola.', true);
+        }
+    }
+
+    async function advanceSharedQueue() {
+        const t0 = Date.now();
+        try {
+            const res = await fetch('/private-chat/theater/queue/advance', {
+                method: 'POST',
+                headers: headersJson(),
+            });
+            const t1 = Date.now();
+            if (res.ok) {
+                const data = await res.json();
+                if (data.theater) {
+                    applyTheaterState(data.theater, { force: true, timing: { t0, t1 } });
+                }
+            }
+        } catch (_) {}
+    }
+
+    async function removeFromSharedQueue(itemId) {
+        if (!itemId) return;
+        const t0 = Date.now();
+        try {
+            const res = await fetch(`/private-chat/theater/queue/${encodeURIComponent(itemId)}`, {
+                method: 'DELETE',
+                headers: headersJson(),
+            });
+            const t1 = Date.now();
+            if (res.ok) {
+                const data = await res.json();
+                if (data.theater) applyTheaterState(data.theater, { timing: { t0, t1 } });
+            }
+        } catch (_) {}
+    }
+
+    function renderSharedQueue(queue) {
+        if (!queueStripEl || !queueListEl) return;
+        const list = Array.isArray(queue) ? queue : [];
+        queueStripEl.hidden = list.length === 0;
+        if (queueCountEl) queueCountEl.textContent = `🎶 A continuación (${list.length})`;
+        queueListEl.innerHTML = '';
+
+        list.forEach((item, idx) => {
+            const chip = document.createElement('div');
+            chip.className = 'pchat-queue-chip';
+
+            const label = document.createElement('span');
+            label.className = 'pchat-queue-chip-title';
+            label.textContent = `${idx + 1}. ${item.title || 'Video'}`;
+            label.title = `${item.title || 'Video'} · por ${item.added_by || ''}`;
+
+            const rm = document.createElement('button');
+            rm.type = 'button';
+            rm.className = 'pchat-queue-chip-rm';
+            rm.textContent = '✕';
+            rm.title = 'Quitar de la cola';
+            rm.addEventListener('click', () => removeFromSharedQueue(item.id));
+
+            chip.appendChild(label);
+            chip.appendChild(rm);
+            queueListEl.appendChild(chip);
+        });
+    }
 
     wpForm?.addEventListener('submit', async (e) => {
         e.preventDefault();
@@ -1518,6 +1652,7 @@ export function createPrivateChatTheaterController({ getCsrf, getMyRole, setFeed
             if (!ytAutoplayMutedFallback) {
                 setStatusLabel(theater.is_playing ? '▶ Reproduciendo juntos' : '⏸ En pausa');
             }
+            renderSharedQueue(theater.queue);
 
             if (theater.media_kind === 'youtube' && theater.youtube_id) {
                 mountYouTubeWatchParty(theater.youtube_id, theater, { force });
@@ -1547,8 +1682,19 @@ export function createPrivateChatTheaterController({ getCsrf, getMyRole, setFeed
         }
     }
 
+    function setDuckingFactor(factor = 1) {
+        const f = Math.max(0.15, Math.min(1, Number(factor) || 1));
+        if (ytPlayerInstance && !ytAutoplayMutedFallback) {
+            try { ytPlayerInstance.setVolume?.(Math.round(100 * f)); } catch (_) {}
+        }
+        if (wpVideoEl && !wpVideoEl.hidden) {
+            try { wpVideoEl.volume = f; } catch (_) {}
+        }
+    }
+
     return {
         applyTheaterState,
+        setDuckingFactor,
         isWatchPartyActive: () => currentTheater?.mode === 'watch_party',
         cleanupOnClose: () => {
             if (isRtcPresenter) {

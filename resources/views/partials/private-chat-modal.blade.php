@@ -75,17 +75,40 @@
                 </div>
                 <div class="pchat-room-actions">
                     <span class="pchat-role-chip" id="pchat-my-role-chip">Admin</span>
+                    <button type="button" class="pchat-ctrl-btn" id="pchat-search-btn" title="Buscar mensajes en el chat" aria-label="Buscar mensajes">🔍</button>
                     <button type="button" class="pchat-ctrl-btn" id="pchat-push-btn" title="Activar notificaciones en el visor del celular" aria-label="Notificaciones del chat">🔔</button>
                     <button type="button" class="pchat-ctrl-btn" id="pchat-voice-call-btn" title="Audio en vivo para hablar o cantar juntos" aria-label="Audio en vivo">🎙️</button>
                     <button type="button" class="pchat-ctrl-btn" id="pchat-theater-btn" title="Ver película juntos / Compartir pantalla" aria-label="Cine y compartir pantalla">🎬</button>
                     <button type="button" class="pchat-ctrl-btn" id="pchat-theme-btn" title="Mis colores del chat (personal)" aria-label="Personalizar colores del chat">🎨</button>
                     <button type="button" class="pchat-ctrl-btn" id="pchat-wallpaper-btn" title="Cambiar fondo del chat" aria-label="Cambiar imagen de fondo">🖼️</button>
+                    <button type="button" class="pchat-ctrl-btn" id="pchat-quick-hide-btn" title="Ocultar rápido (privacidad)" aria-label="Ocultar rápido">🫣</button>
                     <button type="button" class="pchat-ctrl-btn" id="pchat-unpair-btn" title="Bloquear chat / Cerrar sesión de emparejamiento" aria-label="Bloquear chat">🔒</button>
                     <button type="button" class="pchat-ctrl-btn" id="pchat-minimize-room-btn" title="Minimizar chat" aria-label="Minimizar chat">—</button>
                     <button type="button" class="pchat-ctrl-btn" id="pchat-maximize-room-btn" title="Maximizar chat" aria-label="Maximizar chat" aria-pressed="false">⛶</button>
                     <button type="button" class="pchat-ctrl-btn" id="pchat-close-room-btn" title="Cerrar ventana" aria-label="Cerrar ventana">✕</button>
                 </div>
             </header>
+
+            <!-- Barra de Búsqueda en el historial del chat -->
+            <div class="pchat-search-bar" id="pchat-search-bar" hidden>
+                <div class="pchat-search-input-row">
+                    <input type="search" id="pchat-search-input" class="pchat-search-input" placeholder="Buscar mensaje en el historial..." autocomplete="off">
+                    <button type="button" class="pchat-ctx-close" id="pchat-search-close" aria-label="Cerrar búsqueda">✕</button>
+                </div>
+                <div class="pchat-search-results" id="pchat-search-results" hidden></div>
+            </div>
+
+            <!-- Banner de Mensaje Fijado (Pinned) -->
+            <div class="pchat-pinned-bar" id="pchat-pinned-bar" hidden>
+                <button type="button" class="pchat-pinned-jump" id="pchat-pinned-jump" title="Ir al mensaje fijado">
+                    <span aria-hidden="true">📌</span>
+                    <div class="pchat-pinned-text">
+                        <strong id="pchat-pinned-author">Mensaje fijado</strong>
+                        <small id="pchat-pinned-snippet"></small>
+                    </div>
+                </button>
+                <button type="button" class="pchat-ctx-close" id="pchat-pinned-unpin" title="Desfijar mensaje" aria-label="Desfijar mensaje">✕</button>
+            </div>
 
             <!-- Barra en vivo de Sala de Voz Bidireccional (Hablar / Cantar juntos + Cine simultáneo) -->
             <div class="pchat-voice-call-bar" id="pchat-voice-call-bar" hidden>
@@ -108,6 +131,7 @@
                     <button type="button" class="pchat-vcall-btn is-unblock" id="pchat-vcall-unblock-btn" hidden>🔊 Activar sonido</button>
                     <button type="button" class="pchat-vcall-btn" id="pchat-vcall-mute-btn" hidden>🎙️ Mic activo</button>
                     <button type="button" class="pchat-vcall-btn" id="pchat-vcall-mode-btn" hidden>🗣️ Voz</button>
+                    <button type="button" class="pchat-vcall-btn is-duck-on" id="pchat-vcall-duck-btn" title="Bajar volumen del video automáticamente al hablar" hidden>🎚️ Ducking</button>
                     <button type="button" class="pchat-vcall-btn is-hangup" id="pchat-vcall-hangup-btn" title="Salir de voz en vivo" aria-label="Colgar audio en vivo" hidden>☎️ Colgar</button>
                 </div>
             </div>
@@ -126,6 +150,7 @@
                     <input type="text" id="pchat-theater-url-input" class="pchat-theater-input" placeholder="Busca canción/karaoke (ej. Reik) o pega enlace YouTube / .mp4..." required autocomplete="off">
                     <input type="text" id="pchat-theater-title-input" class="pchat-theater-input is-title" maxlength="120" placeholder="Título (opcional)">
                     <button type="button" class="pchat-theater-search-btn" id="pchat-theater-search-btn" title="Buscar canciones y videos en YouTube">🔍 Buscar</button>
+                    <button type="button" class="pchat-theater-queue-btn" id="pchat-theater-queue-add-btn" title="Agregar enlace a la cola compartida">＋ Cola</button>
                     <button type="submit" class="pchat-theater-primary-btn" id="pchat-theater-play-btn">🍿 Ver juntos</button>
                 </form>
 
@@ -164,6 +189,13 @@
                         <span>📡 Transmisión en vivo disponible</span>
                         <button type="button" class="pchat-theater-primary-btn" id="pchat-theater-rtc-join-btn">▶ Unirse y ver con audio</button>
                     </div>
+                </div>
+                <div class="pchat-theater-queue-strip" id="pchat-theater-queue-strip" hidden>
+                    <div class="pchat-theater-queue-head">
+                        <strong id="pchat-theater-queue-count">🎶 A continuación (0)</strong>
+                        <button type="button" class="pchat-dock-btn" id="pchat-theater-queue-next-btn" title="Reproducir el siguiente de la cola">⏭ Siguiente</button>
+                    </div>
+                    <div class="pchat-theater-queue-list" id="pchat-theater-queue-list"></div>
                 </div>
             </div>
 
@@ -293,6 +325,7 @@
                     <strong id="pchat-media-preview-name">Archivo multimedia</strong>
                     <small>Solo fotos, videos o audio (sin documentos)</small>
                 </div>
+                <button type="button" class="pchat-viewonce-toggle" id="pchat-media-view-once-btn" title="Enviar para ver una sola vez" aria-pressed="false">👁️ 1 vez</button>
                 <button type="button" class="pchat-ctx-close" id="pchat-media-preview-cancel" aria-label="Cancelar archivo">✕</button>
             </div>
 

@@ -1529,3 +1529,223 @@
 .pchat-minimized-pill.has-unread .pchat-mini-badge {
     transform: scale(1.06);
 }
+
+/* ── Mejoras Pro: Búsqueda, Pinned, Ver 1 vez, Cola Watch Party, Speaking Ring ── */
+.pchat-search-bar {
+    background: #fff8fb;
+    border-bottom: 1px solid rgba(244, 114, 182, 0.25);
+    padding: 8px 12px;
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+    z-index: 15;
+}
+
+.pchat-search-bar[hidden],
+.pchat-search-results[hidden],
+.pchat-pinned-bar[hidden],
+.pchat-theater-queue-strip[hidden],
+.pchat-viewonce-toggle[hidden] {
+    display: none !important;
+}
+
+.pchat-search-input-row {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+}
+
+.pchat-search-input {
+    flex: 1;
+    min-width: 0;
+    padding: 6px 11px;
+    border-radius: 999px;
+    border: 1px solid rgba(219, 39, 119, 0.3);
+    font-size: 12px;
+    outline: none;
+    background: #ffffff;
+}
+
+.pchat-search-results {
+    max-height: 150px;
+    overflow-y: auto;
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+}
+
+.pchat-search-item {
+    text-align: left;
+    border: 1px solid rgba(244, 114, 182, 0.2);
+    background: #ffffff;
+    border-radius: 10px;
+    padding: 6px 10px;
+    cursor: pointer;
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+}
+
+.pchat-search-item strong { font-size: 10.5px; color: #9d174d; }
+.pchat-search-item small { font-size: 11.5px; color: #374151; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.pchat-search-empty { font-size: 11.5px; color: #6b7280; padding: 6px 8px; text-align: center; }
+
+.pchat-pinned-bar {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    padding: 6px 12px;
+    background: linear-gradient(90deg, #fff1f5, #fdf2f8);
+    border-bottom: 1px solid rgba(219, 39, 119, 0.22);
+    flex-shrink: 0;
+}
+
+.pchat-pinned-jump {
+    flex: 1;
+    min-width: 0;
+    border: none;
+    background: transparent;
+    padding: 0;
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    text-align: left;
+    cursor: pointer;
+}
+
+.pchat-pinned-text {
+    display: flex;
+    flex-direction: column;
+    min-width: 0;
+}
+
+.pchat-pinned-text strong { font-size: 10.5px; color: #9d174d; }
+.pchat-pinned-text small { font-size: 11.5px; color: #374151; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+
+.pchat-msg-row.is-highlighted .pchat-msg-bubble {
+    outline: 2.5px solid #f43f5e;
+    box-shadow: 0 0 0 6px rgba(244, 63, 94, 0.22);
+}
+
+.pchat-viewonce-toggle {
+    border: 1px solid rgba(219, 39, 119, 0.35);
+    background: #ffffff;
+    color: #9d174d;
+    border-radius: 999px;
+    padding: 4px 10px;
+    font-size: 11px;
+    font-weight: 700;
+    cursor: pointer;
+    white-space: nowrap;
+}
+
+.pchat-viewonce-toggle.is-active {
+    background: #be185d;
+    color: #ffffff;
+    border-color: #be185d;
+}
+
+.pchat-viewonce-box {
+    padding: 8px 10px;
+    border-radius: 10px;
+    background: rgba(0, 0, 0, 0.14);
+    font-size: 12px;
+    font-weight: 700;
+    margin-bottom: 4px;
+}
+
+.pchat-viewonce-box.is-consumed { opacity: 0.72; font-style: italic; }
+
+.pchat-viewonce-open-btn {
+    border: none;
+    background: transparent;
+    color: inherit;
+    font: inherit;
+    cursor: pointer;
+    padding: 0;
+    text-decoration: underline;
+}
+
+.pchat-theater-queue-btn,
+.pchat-yts-queue-btn {
+    border: 1px solid rgba(157, 23, 77, 0.35);
+    background: #ffffff;
+    color: #9d174d;
+    border-radius: 999px;
+    padding: 5px 10px;
+    font-size: 11px;
+    font-weight: 800;
+    cursor: pointer;
+    white-space: nowrap;
+}
+
+.pchat-yts-item-actions {
+    display: flex;
+    align-items: center;
+    gap: 5px;
+    flex-shrink: 0;
+}
+
+.pchat-theater-queue-strip {
+    background: rgba(20, 5, 13, 0.94);
+    border-top: 1px solid rgba(244, 114, 182, 0.25);
+    padding: 6px 10px;
+    display: flex;
+    flex-direction: column;
+    gap: 5px;
+}
+
+.pchat-theater-queue-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    font-size: 11px;
+    color: #fbcfe8;
+}
+
+.pchat-theater-queue-list {
+    display: flex;
+    gap: 6px;
+    overflow-x: auto;
+    padding-bottom: 2px;
+}
+
+.pchat-queue-chip {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    background: rgba(255, 255, 255, 0.12);
+    border: 1px solid rgba(244, 114, 182, 0.35);
+    border-radius: 999px;
+    padding: 3px 8px;
+    font-size: 11px;
+    color: #ffffff;
+    flex-shrink: 0;
+    max-width: 190px;
+}
+
+.pchat-queue-chip-title {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+.pchat-queue-chip-rm {
+    border: none;
+    background: transparent;
+    color: #fda4af;
+    font-size: 11px;
+    cursor: pointer;
+    padding: 0 2px;
+}
+
+.pchat-voice-call-bar.is-speaking .pchat-vcall-pulse {
+    box-shadow: 0 0 0 6px rgba(52, 211, 153, 0.45);
+    background: #10b981;
+}
+
+.pchat-vcall-btn.is-duck-on {
+    background: rgba(16, 185, 129, 0.25);
+    border-color: rgba(52, 211, 153, 0.65);
+}

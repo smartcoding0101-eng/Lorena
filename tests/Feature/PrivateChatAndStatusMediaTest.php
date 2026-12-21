@@ -370,6 +370,59 @@ class PrivateChatAndStatusMediaTest extends TestCase
             ->assertSee('id="btn-status-upload-sticker"', false)
             ->assertSee('id="btn-status-chat-voice"', false)
             ->assertSee('id="btn-status-chat-sticker"', false)
-            ->assertSee('id="setting-private-chat-password"', false);
+            ->assertSee('id="setting-private-chat-password"', false)
+            ->assertSee('id="pchat-search-btn"', false)
+            ->assertSee('id="pchat-pinned-bar"', false)
+            ->assertSee('id="pchat-media-view-once-btn"', false)
+            ->assertSee('id="pchat-vcall-duck-btn"', false)
+            ->assertSee('id="pchat-theater-queue-add-btn"', false);
+    }
+
+    public function test_private_chat_pin_search_and_view_once_media(): void
+    {
+        $this->postJson('/private-chat/pair', [
+            'password' => 'Admin12345',
+            'role' => 'admin',
+        ])->assertOk();
+
+        $msgRes = $this->postJson('/private-chat/messages', [
+            'message_type' => 'text',
+            'body' => 'Aniversario especial en noviembre',
+        ])->assertCreated();
+        $msgId = $msgRes->json('message.id');
+
+        // Fijar mensaje
+        $this->postJson("/private-chat/messages/{$msgId}/pin")
+            ->assertOk()
+            ->assertJsonPath('message.is_pinned', true)
+            ->assertJsonPath('pinned_message.id', $msgId);
+
+        // Buscar mensaje cifrado
+        $this->getJson('/private-chat/messages/search?q=noviembre')
+            ->assertOk()
+            ->assertJsonPath('results.0.id', $msgId);
+
+        // Subir foto "Ver una sola vez" como admin
+        $img = UploadedFile::fake()->image('secreto.jpg', 400, 400);
+        $voRes = $this->post('/private-chat/messages', [
+            'message_type' => 'image',
+            'media' => $img,
+            'view_once' => '1',
+        ])->assertCreated()
+            ->assertJsonPath('message.view_once', true)
+            ->assertJsonPath('message.view_once_consumed', false);
+        $voId = $voRes->json('message.id');
+
+        // Cambiar a invitado y consumir la foto
+        $this->postJson('/private-chat/pair', [
+            'password' => 'Admin12345',
+            'role' => 'guest',
+        ])->assertOk();
+
+        $this->postJson("/private-chat/messages/{$voId}/consume-view-once")
+            ->assertOk()
+            ->assertJsonPath('message.view_once', true)
+            ->assertJsonPath('message.view_once_consumed', true)
+            ->assertJsonPath('message.media_url', null);
     }
 }

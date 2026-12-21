@@ -263,6 +263,7 @@ class PrivateChatController extends Controller
                 'theme' => self::themePayload($myRole),
                 'theater' => PrivateChatTheaterController::theaterPayload(),
                 'voice' => PrivateChatTheaterController::voicePayload(),
+                'pinned_message' => $this->pinnedMessagePayload($myRole),
             ]);
         }
 
@@ -293,6 +294,7 @@ class PrivateChatController extends Controller
             'theme' => self::themePayload($myRole),
             'theater' => PrivateChatTheaterController::theaterPayload(),
             'voice' => PrivateChatTheaterController::voicePayload(),
+            'pinned_message' => $this->pinnedMessagePayload($myRole),
         ]);
     }
 
@@ -339,6 +341,7 @@ class PrivateChatController extends Controller
             'sticker_url' => ['nullable', 'string', 'max:500'],
             'reply_to_id' => ['nullable', 'integer', 'exists:private_chat_messages,id'],
             'is_forwarded' => ['nullable', 'boolean'],
+            'view_once' => ['nullable', 'boolean'],
         ]);
 
         $cleanBody = trim(strip_tags((string) ($validated['body'] ?? '')));
@@ -411,6 +414,7 @@ class PrivateChatController extends Controller
             'sticker_url' => $stickerUrl,
             'reply_to_id' => $validated['reply_to_id'] ?? null,
             'is_forwarded' => (bool) ($validated['is_forwarded'] ?? false),
+            'view_once' => in_array($messageType, ['image', 'video'], true) && (bool) ($validated['view_once'] ?? false),
             'reactions' => [],
         ]);
 
@@ -1119,23 +1123,30 @@ class PrivateChatController extends Controller
             ];
         }
 
+        $isViewOnce = (bool) $msg->view_once && ! $isDeleted;
+        $isViewOnceConsumed = $isViewOnce && $msg->viewed_by_recipient_at !== null;
+        $hideMedia = $isDeleted || $isViewOnceConsumed;
+
         return [
             'id' => $msg->id,
             'sender_role' => $msg->sender_role,
             'sender_name' => $msg->sender_name,
             'message_type' => $type,
             'body' => $isDeleted ? null : $msg->body,
-            'media_url' => $isDeleted ? null : $msg->media_url,
-            'media_mime' => $isDeleted ? null : $msg->media_mime,
-            'media_duration' => $isDeleted ? null : $msg->media_duration,
+            'media_url' => $hideMedia ? null : $msg->media_url,
+            'media_mime' => $hideMedia ? null : $msg->media_mime,
+            'media_duration' => $hideMedia ? null : $msg->media_duration,
             'sticker_url' => $isDeleted ? null : $msg->sticker_url,
             'reply_to_id' => $msg->reply_to_id,
             'reply_to' => $replyPayload,
             'is_forwarded' => (bool) $msg->is_forwarded && ! $isDeleted,
+            'is_pinned' => (bool) $msg->is_pinned && ! $isDeleted,
+            'view_once' => $isViewOnce,
+            'view_once_consumed' => $isViewOnceConsumed,
             'reactions' => $isDeleted ? [] : $reactionCounts,
             'user_reactions' => $isDeleted ? [] : $userReactions,
             'is_own' => $isOwn,
-            'can_edit' => ! $isDeleted && ($isOwn || $viewerRole === 'admin') && $type !== 'sticker',
+            'can_edit' => ! $isDeleted && ($isOwn || $viewerRole === 'admin') && $type !== 'sticker' && ! $isViewOnce,
             'can_delete' => ! $isDeleted && ($isOwn || $viewerRole === 'admin'),
             'is_edited' => ! $isDeleted && $msg->edited_at !== null,
             'is_deleted' => $isDeleted,
@@ -1143,6 +1154,181 @@ class PrivateChatController extends Controller
             'time_label' => $msg->time_label,
             'date_label' => $msg->created_at ? $msg->created_at->locale('es')->isoFormat('D MMM YYYY') : '',
         ];
+    }
+
+    private function pinnedMessagePayload(string $viewerRole): ?array
+    {
+        $pinned = PrivateChatMessage::query()
+            ->where('is_pinned', true)
+            ->whereNull('deleted_for_everyone_at')
+            ->latest('updated_at')
+            ->first();
+
+        return $pinned ? $this->serializeMessage($pinned, $viewerRole) : null;
+    }
+
+    /**
+     * Fijar o desfijar un mensaje en la cabecera del chat privado.
+     */
+    public function togglePin(Request $request, PrivateChatMessage $privateChatMessage): JsonResponse
+    {
+        $paired = self::resolvePairedSession($request);
+        if (! $paired) {
+            return $this->unpairedResponse();
+        }
+        if ($privateChatMessage->deleted_for_everyone_at !== null) {
+            return response()->json(['success' => false, 'message' => 'No se puede fijar un mensaje eliminado.'], 422);
+        }
+
+        $nextPinned = ! (bool) $privateChatMessage->is_pinned;
+        if ($nextPinned) {
+            PrivateChatMessage::query()->where('is_pinned', true)->where('id', '!=', $privateChatMessage->id)->update(['is_pinned' => false]);
+        }
+        $privateChatMessage->is_pinned = $nextPinned;
+        $privateChatMessage->save();
+
+        return response()->json([
+            'success' => true,
+            'message' => $this->serializeMessage($privateChatMessage, $paired['role']),
+            'pinned_message' => $this->pinnedMessagePayload($paired['role']),
+        ]);
+    }
+
+    /**
+     * Consumir foto/video "Ver una sola vez" al abrirlo el destinatario.
+     */
+    public function consumeViewOnce(Request $request, PrivateChatMessage $privateChatMessage): JsonResponse
+    {
+        $paired = self::resolvePairedSession($request);
+        if (! $paired) {
+            return $this->unpairedResponse();
+        }
+        if (! $privateChatMessage->view_once) {
+            return response()->json(['success' => true, 'message' => $this->serializeMessage($privateChatMessage, $paired['role'])]);
+        }
+
+        if ($privateChatMessage->sender_role !== $paired['role'] && $privateChatMessage->viewed_by_recipient_at === null) {
+            $privateChatMessage->viewed_by_recipient_at = now();
+            $oldPath = $privateChatMessage->media_path;
+            $privateChatMessage->media_path = null;
+            $privateChatMessage->save();
+
+            if ($oldPath) {
+                Storage::disk('public')->delete($oldPath);
+            }
+        }
+
+        return response()->json([
+            'success' => true,
+            'message' => $this->serializeMessage($privateChatMessage, $paired['role']),
+        ]);
+    }
+
+    /**
+     * Buscar texto en los últimos mensajes cifrados del chat privado.
+     */
+    public function search(Request $request): JsonResponse
+    {
+        $paired = self::resolvePairedSession($request);
+        if (! $paired) {
+            return $this->unpairedResponse();
+        }
+
+        $q = trim((string) $request->query('q', ''));
+        if (mb_strlen($q) < 2) {
+            return response()->json(['success' => true, 'results' => []]);
+        }
+
+        $needle = mb_strtolower($q);
+        $myRole = $paired['role'];
+
+        $matches = PrivateChatMessage::query()
+            ->whereNull('deleted_for_everyone_at')
+            ->orderByDesc('id')
+            ->limit(500)
+            ->get()
+            ->filter(function (PrivateChatMessage $m) use ($needle) {
+                $body = mb_strtolower((string) ($m->body ?? ''));
+                return $body !== '' && str_contains($body, $needle);
+            })
+            ->take(25)
+            ->values()
+            ->map(fn (PrivateChatMessage $m) => $this->serializeMessage($m, $myRole));
+
+        return response()->json([
+            'success' => true,
+            'results' => $matches,
+        ]);
+    }
+
+    /**
+     * Stream ligero SSE (máx. ~12 s por ráfaga sin bloquear sesión) para baja latencia en cPanel.
+     */
+    public function stream(Request $request)
+    {
+        $paired = self::resolvePairedSession($request);
+        if (! $paired) {
+            return $this->unpairedResponse();
+        }
+
+        if ($request->hasSession()) {
+            $request->session()->save();
+        }
+        if (function_exists('session_write_close')) {
+            @session_write_close();
+        }
+
+        $computeFingerprint = static function (): string {
+            $msgSig = PrivateChatMessage::query()->selectRaw('COALESCE(MAX(id), 0) as max_id, MAX(updated_at) as max_upd')->first();
+            $presSig = PrivateChatPresence::query()->selectRaw('MAX(updated_at) as max_upd')->first();
+            $thSig = PrivateChatTheaterState::query()->where('id', 1)->select('version', 'updated_at', 'voice_status', 'voice_admin_muted', 'voice_guest_muted')->first();
+
+            return implode('|', [
+                (string) ($msgSig->max_id ?? 0),
+                (string) ($msgSig->max_upd ?? ''),
+                (string) ($presSig->max_upd ?? ''),
+                (string) ($thSig->version ?? 0),
+                (string) ($thSig->updated_at ?? ''),
+                (string) ($thSig->voice_status ?? ''),
+                (string) ($thSig->voice_admin_muted ?? 0),
+                (string) ($thSig->voice_guest_muted ?? 0),
+            ]);
+        };
+
+        return response()->stream(function () use ($computeFingerprint) {
+            @ini_set('output_buffering', 'off');
+            @ini_set('zlib.output_compression', '0');
+
+            $lastFp = $computeFingerprint();
+            $startedAt = microtime(true);
+
+            echo "retry: 1200\n";
+            echo "event: ready\ndata: {\"ok\":true}\n\n";
+            if (ob_get_level() > 0) {
+                @ob_flush();
+            }
+            @flush();
+
+            while ((microtime(true) - $startedAt) < 12.0) {
+                if (connection_aborted()) {
+                    break;
+                }
+                usleep(450000);
+                $fp = $computeFingerprint();
+                if ($fp !== $lastFp) {
+                    $lastFp = $fp;
+                    echo "event: sync\ndata: {\"ts\":" . (int) round(microtime(true) * 1000) . "}\n\n";
+                    if (ob_get_level() > 0) {
+                        @ob_flush();
+                    }
+                    @flush();
+                }
+            }
+        }, 200, [
+            'Content-Type' => 'text/event-stream',
+            'Cache-Control' => 'no-cache, no-store, must-revalidate',
+            'X-Accel-Buffering' => 'no',
+        ]);
     }
 
     private function unpairedResponse(): JsonResponse

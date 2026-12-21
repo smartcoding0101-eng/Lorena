@@ -279,12 +279,22 @@ Route::prefix('private-chat')->name('private-chat.')->group(function () {
         ->name('pair');
     Route::post('/unpair', [\App\Http\Controllers\PrivateChatController::class, 'unpair'])->name('unpair');
     Route::get('/messages', [\App\Http\Controllers\PrivateChatController::class, 'index'])->name('messages.index');
+    Route::get('/messages/search', [\App\Http\Controllers\PrivateChatController::class, 'search'])
+        ->middleware('throttle:45,1')
+        ->name('messages.search');
+    Route::get('/stream', [\App\Http\Controllers\PrivateChatController::class, 'stream'])->name('stream');
     Route::post('/messages', [\App\Http\Controllers\PrivateChatController::class, 'store'])
         ->middleware('throttle:45,1')
         ->name('messages.store');
     Route::match(['patch', 'post'], '/messages/{privateChatMessage}', [\App\Http\Controllers\PrivateChatController::class, 'update'])
         ->middleware('throttle:30,1')
         ->name('messages.update');
+    Route::post('/messages/{privateChatMessage}/pin', [\App\Http\Controllers\PrivateChatController::class, 'togglePin'])
+        ->middleware('throttle:30,1')
+        ->name('messages.pin');
+    Route::post('/messages/{privateChatMessage}/consume-view-once', [\App\Http\Controllers\PrivateChatController::class, 'consumeViewOnce'])
+        ->middleware('throttle:45,1')
+        ->name('messages.consume-view-once');
     Route::post('/messages/{privateChatMessage}/forward', [\App\Http\Controllers\PrivateChatController::class, 'forward'])
         ->middleware('throttle:30,1')
         ->name('messages.forward');
@@ -321,6 +331,15 @@ Route::prefix('private-chat')->name('private-chat.')->group(function () {
     Route::post('/theater/sync', [\App\Http\Controllers\PrivateChatTheaterController::class, 'syncWatchParty'])
         ->middleware('throttle:90,1')
         ->name('theater.sync');
+    Route::post('/theater/queue', [\App\Http\Controllers\PrivateChatTheaterController::class, 'addToQueue'])
+        ->middleware('throttle:45,1')
+        ->name('theater.queue.add');
+    Route::post('/theater/queue/advance', [\App\Http\Controllers\PrivateChatTheaterController::class, 'advanceQueue'])
+        ->middleware('throttle:30,1')
+        ->name('theater.queue.advance');
+    Route::delete('/theater/queue/{itemId}', [\App\Http\Controllers\PrivateChatTheaterController::class, 'removeFromQueue'])
+        ->middleware('throttle:30,1')
+        ->name('theater.queue.remove');
     Route::post('/theater/screen-share', [\App\Http\Controllers\PrivateChatTheaterController::class, 'startScreenShare'])
         ->middleware('throttle:20,1')
         ->name('theater.screen-share');

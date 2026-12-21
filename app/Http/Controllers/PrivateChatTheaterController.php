@@ -103,6 +103,7 @@ class PrivateChatTheaterController extends Controller
             'playback_rate' => (float) ($state->playback_rate ?? 1.0),
             'version' => (int) ($state->version ?? 1),
             'server_time_ms' => $nowMs,
+            'queue' => array_values(is_array($state->queue_json ?? null) ? $state->queue_json : []),
         ];
     }
 
@@ -344,6 +345,137 @@ class PrivateChatTheaterController extends Controller
             $title,
             'pchat-wp-' . $state->version
         );
+
+        return response()->json([
+            'success' => true,
+            'theater' => self::theaterPayload(),
+        ]);
+    }
+
+    /**
+     * Añadir un video de YouTube o URL directa a la cola compartida de Cine Sincronizado.
+     */
+    public function addToQueue(Request $request): JsonResponse
+    {
+        $paired = PrivateChatController::resolvePairedSession($request);
+        if (! $paired) {
+            return $this->unpairedResponse();
+        }
+
+        $validated = $request->validate([
+            'url' => ['required', 'string', 'max:1000'],
+            'title' => ['nullable', 'string', 'max:200'],
+        ]);
+
+        $rawUrl = trim($validated['url']);
+        $isRelativeStorage = str_starts_with($rawUrl, '/storage/') || str_starts_with($rawUrl, '/audio/');
+        $isHttpUrl = (bool) filter_var($rawUrl, FILTER_VALIDATE_URL)
+            && preg_match('/^https?:\/\//i', $rawUrl);
+
+        if (! $isRelativeStorage && ! $isHttpUrl) {
+            return response()->json([
+                'success' => false,
+                'message' => 'Enlace no válido para agregar a la cola.',
+            ], 422);
+        }
+
+        $ytId = self::extractYoutubeId($rawUrl);
+        $title = trim(strip_tags((string) ($validated['title'] ?? ''))) ?: ($ytId ? 'Video de YouTube' : 'Video en cola');
+
+        $state = PrivateChatTheaterState::singleton();
+        $queue = array_values(is_array($state->queue_json ?? null) ? $state->queue_json : []);
+        if (count($queue) >= 25) {
+            return response()->json([
+                'success' => false,
+                'message' => 'La cola ya tiene el máximo de 25 elementos.',
+            ], 422);
+        }
+
+        $queue[] = [
+            'id' => Str::random(10),
+            'url' => $rawUrl,
+            'title' => $title,
+            'youtube_id' => $ytId,
+            'added_by' => $paired['name'],
+        ];
+
+        $state->forceFill([
+            'queue_json' => $queue,
+            'version' => (int) $state->version + 1,
+        ])->save();
+
+        return response()->json([
+            'success' => true,
+            'theater' => self::theaterPayload(),
+        ]);
+    }
+
+    /**
+     * Avanzar al siguiente elemento de la cola compartida y reproducirlo para ambos.
+     */
+    public function advanceQueue(Request $request): JsonResponse
+    {
+        $paired = PrivateChatController::resolvePairedSession($request);
+        if (! $paired) {
+            return $this->unpairedResponse();
+        }
+
+        $state = PrivateChatTheaterState::singleton();
+        $queue = array_values(is_array($state->queue_json ?? null) ? $state->queue_json : []);
+        if (empty($queue)) {
+            return response()->json([
+                'success' => true,
+                'advanced' => false,
+                'theater' => self::theaterPayload(),
+            ]);
+        }
+
+        $next = array_shift($queue);
+        $rawUrl = (string) ($next['url'] ?? '');
+        $ytId = self::extractYoutubeId($rawUrl);
+
+        $state->forceFill([
+            'mode' => 'watch_party',
+            'host_role' => $paired['role'],
+            'media_kind' => $ytId ? 'youtube' : 'video_url',
+            'media_url' => $rawUrl,
+            'media_title' => (string) ($next['title'] ?? 'Video en cola'),
+            'rtc_session_token' => null,
+            'is_playing' => true,
+            'playback_position' => 0,
+            'playback_rate' => 1.0,
+            'queue_json' => $queue,
+            ...self::timeAnchorFields(),
+            'version' => (int) $state->version + 1,
+        ])->save();
+
+        return response()->json([
+            'success' => true,
+            'advanced' => true,
+            'theater' => self::theaterPayload(),
+        ]);
+    }
+
+    /**
+     * Quitar un elemento de la cola compartida.
+     */
+    public function removeFromQueue(Request $request, string $itemId): JsonResponse
+    {
+        $paired = PrivateChatController::resolvePairedSession($request);
+        if (! $paired) {
+            return $this->unpairedResponse();
+        }
+
+        $state = PrivateChatTheaterState::singleton();
+        $queue = array_values(array_filter(
+            is_array($state->queue_json ?? null) ? $state->queue_json : [],
+            fn ($item) => (string) ($item['id'] ?? '') !== $itemId
+        ));
+
+        $state->forceFill([
+            'queue_json' => $queue,
+            'version' => (int) $state->version + 1,
+        ])->save();
 
         return response()->json([
             'success' => true,

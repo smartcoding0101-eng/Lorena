@@ -326,4 +326,40 @@ class PrivateChatTheaterTest extends TestCase
             ->assertJsonPath('results.0.video_id', 'AbCdEf12345')
             ->assertJsonPath('results.0.title', 'Reik - Yo Quisiera (Oficial)');
     }
+
+    public function test_shared_watch_party_queue_add_advance_and_remove(): void
+    {
+        $this->postJson('/private-chat/pair', [
+            'password' => 'Admin12345',
+            'role' => 'admin',
+        ])->assertOk();
+
+        $add1 = $this->postJson('/private-chat/theater/queue', [
+            'url' => 'https://youtu.be/dQw4w9WgXcQ',
+            'title' => 'Cancion Uno',
+        ])->assertOk()
+            ->assertJsonCount(1, 'theater.queue')
+            ->assertJsonPath('theater.queue.0.title', 'Cancion Uno');
+
+        $add2 = $this->postJson('/private-chat/theater/queue', [
+            'url' => 'https://youtu.be/AbCdEf12345',
+            'title' => 'Cancion Dos',
+        ])->assertOk()
+            ->assertJsonCount(2, 'theater.queue');
+        $secondId = $add2->json('theater.queue.1.id');
+
+        // Quitar el segundo elemento
+        $this->deleteJson("/private-chat/theater/queue/{$secondId}")
+            ->assertOk()
+            ->assertJsonCount(1, 'theater.queue');
+
+        // Avanzar cola -> reproduce Cancion Uno en watch_party y deja cola vacía
+        $this->postJson('/private-chat/theater/queue/advance')
+            ->assertOk()
+            ->assertJsonPath('advanced', true)
+            ->assertJsonPath('theater.mode', 'watch_party')
+            ->assertJsonPath('theater.youtube_id', 'dQw4w9WgXcQ')
+            ->assertJsonPath('theater.media_title', 'Cancion Uno')
+            ->assertJsonCount(0, 'theater.queue');
+    }
 }

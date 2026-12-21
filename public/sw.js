@@ -38,6 +38,12 @@ self.addEventListener('push', (event) => {
         },
     };
 
+    if (data.open_private_chat) {
+        options.actions = [
+            { action: 'reply', type: 'text', title: 'Responder', placeholder: 'Escribe tu respuesta...' },
+        ];
+    }
+
     event.waitUntil(self.registration.showNotification(title, options));
 });
 
@@ -47,6 +53,9 @@ self.addEventListener('notificationclick', (event) => {
     const targetUrl = payload.url || '/#inicio';
     const statusId = payload.status_id || null;
     const openPrivateChat = Boolean(payload.open_private_chat);
+    const inlineReply = event.action === 'reply' && typeof event.reply === 'string'
+        ? event.reply.trim()
+        : '';
 
     event.waitUntil(
         self.clients.matchAll({ type: 'window', includeUncontrolled: true }).then((windowClients) => {
@@ -54,7 +63,7 @@ self.addEventListener('notificationclick', (event) => {
                 if (client.url.startsWith(self.location.origin) && 'focus' in client) {
                     client.focus();
                     if (openPrivateChat) {
-                        client.postMessage({ type: 'CARLA_OPEN_PRIVATE_CHAT' });
+                        client.postMessage({ type: 'CARLA_OPEN_PRIVATE_CHAT', inlineReply });
                     } else if (statusId) {
                         client.postMessage({ type: 'CARLA_OPEN_STATUS_CHAT', statusId });
                     }
@@ -62,7 +71,10 @@ self.addEventListener('notificationclick', (event) => {
                 }
             }
             if (self.clients.openWindow) {
-                return self.clients.openWindow(targetUrl);
+                const urlWithReply = inlineReply
+                    ? `${targetUrl}${targetUrl.includes('?') ? '&' : '?'}quick_reply=${encodeURIComponent(inlineReply)}`
+                    : targetUrl;
+                return self.clients.openWindow(urlWithReply);
             }
         })
     );

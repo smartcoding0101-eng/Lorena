@@ -3,7 +3,7 @@
 //  Funciona de forma simultánea con YouTube / MP4 Watch Party y Modo Minimizado
 // ═══════════════════════════════════════════════════════════════════════════
 
-export function createPrivateChatVoiceController({ getCsrf, getMyRole, setFeedback, onVoiceStateChange }) {
+export function createPrivateChatVoiceController({ getCsrf, getMyRole, setFeedback, onVoiceStateChange, onSpeakingChange }) {
     const headerVoiceBtn = document.getElementById('pchat-voice-call-btn');
     const barEl = document.getElementById('pchat-voice-call-bar');
     const statusTextEl = document.getElementById('pchat-vcall-status');
@@ -12,6 +12,7 @@ export function createPrivateChatVoiceController({ getCsrf, getMyRole, setFeedba
     const joinBtn = document.getElementById('pchat-vcall-join-btn');
     const muteBtn = document.getElementById('pchat-vcall-mute-btn');
     const modeBtn = document.getElementById('pchat-vcall-mode-btn');
+    const duckBtn = document.getElementById('pchat-vcall-duck-btn');
     const unblockAudioBtn = document.getElementById('pchat-vcall-unblock-btn');
     const volumeWrapEl = document.getElementById('pchat-vcall-vol-wrap');
     const volumeSliderEl = document.getElementById('pchat-vcall-volume');
@@ -24,6 +25,9 @@ export function createPrivateChatVoiceController({ getCsrf, getMyRole, setFeedba
     let isJoined = false;
     let isMuted = false;
     let isSingingMode = false;
+    let isDuckingEnabled = true;
+    let lastLocalSpeaking = false;
+    let speakingHoldUntil = 0;
     let isBusy = false;
 
     let localMicStream = null;
@@ -91,6 +95,12 @@ export function createPrivateChatVoiceController({ getCsrf, getMyRole, setFeedba
                 : 'Modo Voz (anti-eco y ruido) · Clic para cambiar a Canto';
         }
 
+        if (duckBtn) {
+            duckBtn.hidden = !isJoined;
+            duckBtn.classList.toggle('is-duck-on', isDuckingEnabled);
+            duckBtn.textContent = isDuckingEnabled ? '🎚️ Ducking' : '🎚️ Sin ducking';
+        }
+
         if (joinBtn) {
             joinBtn.hidden = isJoined || currentVoice?.status !== 'active';
         }
@@ -137,6 +147,11 @@ export function createPrivateChatVoiceController({ getCsrf, getMyRole, setFeedba
             audioCtx = null;
         }
         if (meterFillEl) meterFillEl.style.width = '0%';
+        barEl?.classList.remove('is-speaking');
+        if (lastLocalSpeaking) {
+            lastLocalSpeaking = false;
+            onSpeakingChange?.({ speaking: false, duckingEnabled: isDuckingEnabled });
+        }
     }
 
     function startMicMeter(stream) {
@@ -155,6 +170,11 @@ export function createPrivateChatVoiceController({ getCsrf, getMyRole, setFeedba
             meterTimer = setInterval(() => {
                 if (!isJoined || isMuted) {
                     if (meterFillEl) meterFillEl.style.width = '0%';
+                    barEl?.classList.remove('is-speaking');
+                    if (lastLocalSpeaking) {
+                        lastLocalSpeaking = false;
+                        onSpeakingChange?.({ speaking: false, duckingEnabled: isDuckingEnabled });
+                    }
                     return;
                 }
                 analyser.getByteFrequencyData(bins);
@@ -163,9 +183,24 @@ export function createPrivateChatVoiceController({ getCsrf, getMyRole, setFeedba
                 const avg = sum / Math.max(1, bins.length);
                 const pct = Math.min(100, Math.round((avg / 95) * 100));
                 if (meterFillEl) meterFillEl.style.width = `${pct}%`;
+
+                const now = Date.now();
+                if (pct > 15) speakingHoldUntil = now + 750;
+                const speaking = now < speakingHoldUntil;
+                if (speaking !== lastLocalSpeaking) {
+                    lastLocalSpeaking = speaking;
+                    barEl?.classList.toggle('is-speaking', speaking);
+                    onSpeakingChange?.({ speaking, duckingEnabled: isDuckingEnabled });
+                }
             }, 90);
         } catch (_) {}
     }
+
+    duckBtn?.addEventListener('click', () => {
+        isDuckingEnabled = !isDuckingEnabled;
+        syncControlsUI();
+        onSpeakingChange?.({ speaking: lastLocalSpeaking, duckingEnabled: isDuckingEnabled });
+    });
 
     function stopSignalPolling() {
         if (signalPollTimer) {
