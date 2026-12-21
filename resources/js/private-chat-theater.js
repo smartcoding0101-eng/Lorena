@@ -233,10 +233,29 @@ export function createPrivateChatTheaterController({ getCsrf, getMyRole, setFeed
                 playsinline: 1,
                 rel: 0,
                 modestbranding: 1,
+                origin: window.location.origin,
+                enablejsapi: 1,
             },
             events: {
+                onError: (ev) => {
+                    ytMountingVideoId = null;
+                    const code = Number(ev?.data || 0);
+                    const msg = (code === 101 || code === 150)
+                        ? '⚠️ Este video no permite reproducirse fuera de YouTube. Elige otro.'
+                        : (code === 153 || code === 152)
+                            ? '⚠️ YouTube bloqueó la reproducción (configuración). Recarga la página.'
+                            : '⚠️ No se pudo cargar el video de YouTube. Prueba otro.';
+                    setStatusLabel(msg);
+                },
                 onReady: () => {
                     ytMountingVideoId = null;
+                    try {
+                        const ifr = ytPlayerInstance?.getIframe?.();
+                        if (ifr) {
+                            ifr.setAttribute('referrerpolicy', 'strict-origin-when-cross-origin');
+                            ifr.setAttribute('allow', 'autoplay; encrypted-media; picture-in-picture; fullscreen');
+                        }
+                    } catch (_) {}
                     startYtWatchdog();
                     syncYouTubePlayback(currentTheater, { force: true });
                     scheduleAutoplayCheck();
