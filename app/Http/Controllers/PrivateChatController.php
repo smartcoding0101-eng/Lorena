@@ -237,6 +237,8 @@ class PrivateChatController extends Controller
                 'has_more' => false,
                 'peer_presence' => self::presencePayload($peerRole),
                 'wallpaper' => self::wallpaperPayload(),
+                'theme' => self::themePayload($myRole),
+                'theater' => PrivateChatTheaterController::theaterPayload(),
             ]);
         }
 
@@ -263,6 +265,8 @@ class PrivateChatController extends Controller
             'has_more' => $hasMore,
             'peer_presence' => self::presencePayload($peerRole),
             'wallpaper' => self::wallpaperPayload(),
+            'theme' => self::themePayload($myRole),
+            'theater' => PrivateChatTheaterController::theaterPayload(),
         ]);
     }
 
@@ -716,6 +720,112 @@ class PrivateChatController extends Controller
     }
 
     /**
+     * Guardar tema personal de colores del chat (independiente por participante: admin o guest).
+     */
+    public function updateTheme(Request $request): JsonResponse
+    {
+        $paired = self::resolvePairedSession($request);
+        if (! $paired) {
+            return $this->unpairedResponse();
+        }
+
+        $validated = $request->validate([
+            'own_bg' => ['required', 'regex:/^#[0-9a-fA-F]{6}$/'],
+            'own_text' => ['nullable', 'regex:/^#[0-9a-fA-F]{6}$/'],
+            'other_bg' => ['required', 'regex:/^#[0-9a-fA-F]{6}$/'],
+            'other_text' => ['nullable', 'regex:/^#[0-9a-fA-F]{6}$/'],
+            'header_bg' => ['required', 'regex:/^#[0-9a-fA-F]{6}$/'],
+            'bubble_alpha' => ['nullable', 'numeric', 'min:0.55', 'max:1'],
+        ]);
+
+        $payload = [
+            'own_bg' => strtolower($validated['own_bg']),
+            'own_text' => ! empty($validated['own_text']) ? strtolower($validated['own_text']) : null,
+            'other_bg' => strtolower($validated['other_bg']),
+            'other_text' => ! empty($validated['other_text']) ? strtolower($validated['other_text']) : null,
+            'header_bg' => strtolower($validated['header_bg']),
+            'bubble_alpha' => isset($validated['bubble_alpha']) ? round((float) $validated['bubble_alpha'], 2) : 1.0,
+        ];
+
+        $roleKey = 'private_chat_theme_' . ($paired['role'] === 'admin' ? 'admin' : 'guest');
+        GardenSetting::setValue($roleKey, json_encode($payload));
+
+        return response()->json([
+            'success' => true,
+            'message' => 'Tus colores personales del chat han sido guardados.',
+            'theme' => self::themePayload($paired['role']),
+        ]);
+    }
+
+    /**
+     * Restaurar los colores personales del chat a los valores predeterminados.
+     */
+    public function destroyTheme(Request $request): JsonResponse
+    {
+        $paired = self::resolvePairedSession($request);
+        if (! $paired) {
+            return $this->unpairedResponse();
+        }
+
+        $roleKey = 'private_chat_theme_' . ($paired['role'] === 'admin' ? 'admin' : 'guest');
+        GardenSetting::setValue($roleKey, null);
+
+        return response()->json([
+            'success' => true,
+            'message' => 'Colores personales restaurados por defecto.',
+            'theme' => self::themePayload($paired['role']),
+        ]);
+    }
+
+    public static function defaultThemePayload(): array
+    {
+        return [
+            'own_bg' => '#be185d',
+            'own_text' => null,
+            'other_bg' => '#ffffff',
+            'other_text' => null,
+            'header_bg' => '#be185d',
+            'bubble_alpha' => 1.0,
+            'is_custom' => false,
+        ];
+    }
+
+    public static function themePayload(string $role): array
+    {
+        $defaults = self::defaultThemePayload();
+        $roleKey = 'private_chat_theme_' . ($role === 'admin' ? 'admin' : 'guest');
+        $raw = trim((string) (GardenSetting::getValue($roleKey) ?? ''));
+        if ($raw === '') {
+            return $defaults;
+        }
+
+        $decoded = json_decode($raw, true);
+        if (! is_array($decoded)) {
+            return $defaults;
+        }
+
+        $hexOrDefault = static function ($val, ?string $fallback) {
+            if (is_string($val) && preg_match('/^#[0-9a-fA-F]{6}$/', $val)) {
+                return strtolower($val);
+            }
+            return $fallback;
+        };
+
+        $alpha = isset($decoded['bubble_alpha']) ? (float) $decoded['bubble_alpha'] : $defaults['bubble_alpha'];
+        $alpha = max(0.55, min(1.0, round($alpha, 2)));
+
+        return [
+            'own_bg' => $hexOrDefault($decoded['own_bg'] ?? null, $defaults['own_bg']),
+            'own_text' => $hexOrDefault($decoded['own_text'] ?? null, null),
+            'other_bg' => $hexOrDefault($decoded['other_bg'] ?? null, $defaults['other_bg']),
+            'other_text' => $hexOrDefault($decoded['other_text'] ?? null, null),
+            'header_bg' => $hexOrDefault($decoded['header_bg'] ?? null, $defaults['header_bg']),
+            'bubble_alpha' => $alpha,
+            'is_custom' => true,
+        ];
+    }
+
+    /**
      * Heartbeat de presencia y estado "escribiendo..." / "grabando audio...".
      */
     public function typing(Request $request): JsonResponse
@@ -746,7 +856,7 @@ class PrivateChatController extends Controller
         ]);
     }
 
-    private static function resolvePairedSession(Request $request): ?array
+    public static function resolvePairedSession(Request $request): ?array
     {
         if (! $request->hasSession()) {
             return null;

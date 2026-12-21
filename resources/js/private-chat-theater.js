@@ -1,0 +1,680 @@
+// ═══════════════════════════════════════════════════════════════════════════
+//  CINE SINCRONIZADO (WATCH PARTY) + COMPARTIR PANTALLA / STREAM WEBRTC P2P
+//  Compatible con PC (getDisplayMedia + audio), Móvil (YouTube/MP4 + captureStream)
+// ═══════════════════════════════════════════════════════════════════════════
+
+export function createPrivateChatTheaterController({ getCsrf, getMyRole, setFeedback }) {
+    const toggleBtn = document.getElementById('pchat-theater-btn');
+    const panelEl = document.getElementById('pchat-theater-panel');
+    const panelCloseBtn = document.getElementById('pchat-theater-panel-close');
+    const wpForm = document.getElementById('pchat-theater-wp-form');
+    const wpUrlInput = document.getElementById('pchat-theater-url-input');
+    const wpTitleInput = document.getElementById('pchat-theater-title-input');
+    const btnShareScreen = document.getElementById('pchat-btn-share-screen');
+    const localVideoStreamInput = document.getElementById('pchat-local-stream-input');
+
+    // Dock integrado sobre la conversación
+    const dockEl = document.getElementById('pchat-theater-dock');
+    const dockTitleEl = document.getElementById('pchat-theater-dock-title');
+    const dockStatusEl = document.getElementById('pchat-theater-dock-status');
+    const dockFullscreenBtn = document.getElementById('pchat-theater-fullscreen-btn');
+    const dockStopBtn = document.getElementById('pchat-theater-stop-btn');
+    const dockViewport = document.getElementById('pchat-theater-viewport');
+
+    const ytWrapper = document.getElementById('pchat-theater-yt-wrap');
+    const wpVideoEl = document.getElementById('pchat-theater-wp-video');
+    const rtcVideoEl = document.getElementById('pchat-theater-rtc-video');
+    const rtcJoinBanner = document.getElementById('pchat-theater-rtc-join');
+    const rtcJoinBtn = document.getElementById('pchat-theater-rtc-join-btn');
+    const localSourceVideoEl = document.getElementById('pchat-theater-local-src');
+
+    let currentTheater = { mode: 'idle', version: 0 };
+    let iceServers = [{ urls: ['stun:stun.l.google.com:19302', 'stun:stun1.l.google.com:19302'] }];
+
+    // Estado YouTube Watch Party
+    let ytIframe = null;
+    let ytCurrentVideoId = null;
+    let ytKnownTime = 0;
+    let ytKnownState = -1; // 1=playing, 2=paused
+    let ytApiReadyPromise = null;
+    let ytPlayerInstance = null;
+    let suppressRemoteSyncEventsUntil = 0;
+    let lastSyncSentAt = 0;
+
+    // Estado WebRTC P2P
+    let peerConnection = null;
+    let localStream = null;
+    let activeRtcSessionToken = null;
+    let signalPollTimer = null;
+    let lastSignalId = 0;
+    let pendingIceCandidates = [];
+    let isRtcPresenter = false;
+    let hasJoinedRtcSession = false;
+
+    function headersJson() {
+        return {
+            'Content-Type': 'application/json',
+            'X-CSRF-TOKEN': getCsrf(),
+            'Accept': 'application/json',
+        };
+    }
+
+    function togglePanel(forceState = null) {
+        if (!panelEl) return;
+        const nextHidden = forceState === null ? !panelEl.hidden : !forceState;
+        panelEl.hidden = nextHidden;
+    }
+
+    toggleBtn?.addEventListener('click', () => togglePanel());
+    panelCloseBtn?.addEventListener('click', () => togglePanel(false));
+
+    dockFullscreenBtn?.addEventListener('click', () => {
+        if (!dockViewport) return;
+        if (document.fullscreenElement) {
+            document.exitFullscreen?.().catch(() => {});
+        } else {
+            dockViewport.requestFullscreen?.().catch(() => {
+                rtcVideoEl?.requestFullscreen?.().catch(() => {});
+                wpVideoEl?.requestFullscreen?.().catch(() => {});
+            });
+        }
+    });
+
+    // ── CARGA DE YOUTUBE IFRAME API PARA SYNC PRECISO ────────────────────────
+    function ensureYouTubeIframeApi() {
+        if (window.YT && window.YT.Player) {
+            return Promise.resolve(window.YT);
+        }
+        if (ytApiReadyPromise) return ytApiReadyPromise;
+
+        ytApiReadyPromise = new Promise((resolve) => {
+            const prevReady = window.onYouTubeIframeAPIReady;
+            window.onYouTubeIframeAPIReady = () => {
+                if (typeof prevReady === 'function') prevReady();
+                resolve(window.YT);
+            };
+            if (!document.querySelector('script[src*="youtube.com/iframe_api"]')) {
+                const tag = document.createElement('script');
+                tag.src = 'https://www.youtube.com/iframe_api';
+                document.head.appendChild(tag);
+            }
+            // Fallback por si YT ya cargó antes
+            const checkTimer = setInterval(() => {
+                if (window.YT && window.YT.Player) {
+                    clearInterval(checkTimer);
+                    resolve(window.YT);
+                }
+            }, 300);
+        });
+        return ytApiReadyPromise;
+    }
+
+    async function mountYouTubeWatchParty(videoId, theater) {
+        if (!ytWrapper || !videoId) return;
+        ytWrapper.hidden = false;
+        if (wpVideoEl) { wpVideoEl.pause(); wpVideoEl.hidden = true; wpVideoEl.src = ''; }
+        if (rtcVideoEl) rtcVideoEl.hidden = true;
+        if (rtcJoinBanner) rtcJoinBanner.hidden = true;
+
+        if (ytCurrentVideoId === videoId && ytPlayerInstance) {
+            syncYouTubePlayback(theater);
+            return;
+        }
+
+        ytCurrentVideoId = videoId;
+        if (ytPlayerInstance && typeof ytPlayerInstance.destroy === 'function') {
+            try { ytPlayerInstance.destroy(); } catch (_) {}
+            ytPlayerInstance = null;
+        }
+        ytWrapper.innerHTML = '<div id="pchat-yt-player-mount"></div>';
+
+        const YT = await ensureYouTubeIframeApi();
+        ytPlayerInstance = new YT.Player('pchat-yt-player-mount', {
+            videoId,
+            playerVars: {
+                autoplay: theater.is_playing ? 1 : 0,
+                start: Math.floor(theater.playback_position || 0),
+                playsinline: 1,
+                rel: 0,
+                modestbranding: 1,
+            },
+            events: {
+                onReady: () => {
+                    syncYouTubePlayback(theater);
+                },
+                onStateChange: (ev) => {
+                    if (Date.now() < suppressRemoteSyncEventsUntil) return;
+                    if (currentTheater.mode !== 'watch_party') return;
+
+                    const stateCode = ev.data;
+                    ytKnownState = stateCode;
+                    const pos = typeof ytPlayerInstance?.getCurrentTime === 'function'
+                        ? ytPlayerInstance.getCurrentTime()
+                        : 0;
+
+                    if (stateCode === YT.PlayerState.PLAYING) {
+                        sendWatchPartySync(true, pos);
+                    } else if (stateCode === YT.PlayerState.PAUSED) {
+                        sendWatchPartySync(false, pos);
+                    }
+                },
+            },
+        });
+    }
+
+    function syncYouTubePlayback(theater) {
+        if (!ytPlayerInstance || typeof ytPlayerInstance.getPlayerState !== 'function') return;
+
+        suppressRemoteSyncEventsUntil = Date.now() + 1800;
+        const targetPos = Number(theater.playback_position || 0);
+        const curPos = typeof ytPlayerInstance.getCurrentTime === 'function'
+            ? ytPlayerInstance.getCurrentTime()
+            : 0;
+
+        if (Math.abs(curPos - targetPos) > 2.2) {
+            ytPlayerInstance.seekTo?.(targetPos, true);
+        }
+
+        const st = ytPlayerInstance.getPlayerState();
+        if (theater.is_playing && st !== 1 && st !== 3) {
+            ytPlayerInstance.playVideo?.();
+        } else if (!theater.is_playing && st === 1) {
+            ytPlayerInstance.pauseVideo?.();
+        }
+    }
+
+    // ── REPRODUCTOR HTML5 MP4 / WEBM WATCH PARTY ─────────────────────────────
+    function mountDirectVideoWatchParty(url, theater) {
+        if (!wpVideoEl || !url) return;
+        if (ytWrapper) {
+            if (ytPlayerInstance?.destroy) {
+                try { ytPlayerInstance.destroy(); } catch (_) {}
+                ytPlayerInstance = null;
+            }
+            ytCurrentVideoId = null;
+            ytWrapper.hidden = true;
+            ytWrapper.innerHTML = '';
+        }
+        if (rtcVideoEl) rtcVideoEl.hidden = true;
+        if (rtcJoinBanner) rtcJoinBanner.hidden = true;
+
+        wpVideoEl.hidden = false;
+        if (wpVideoEl.getAttribute('data-src-url') !== url) {
+            wpVideoEl.setAttribute('data-src-url', url);
+            wpVideoEl.src = url;
+        }
+
+        suppressRemoteSyncEventsUntil = Date.now() + 1800;
+        const targetPos = Number(theater.playback_position || 0);
+        if (wpVideoEl.readyState >= 1 && Math.abs(wpVideoEl.currentTime - targetPos) > 2.0) {
+            wpVideoEl.currentTime = targetPos;
+        }
+        if (theater.is_playing && wpVideoEl.paused) {
+            wpVideoEl.play().catch(() => {
+                setStatusLabel('Toca ▶ en el video para sincronizar sonido');
+            });
+        } else if (!theater.is_playing && !wpVideoEl.paused) {
+            wpVideoEl.pause();
+        }
+    }
+
+    wpVideoEl?.addEventListener('play', () => {
+        if (Date.now() < suppressRemoteSyncEventsUntil || currentTheater.mode !== 'watch_party') return;
+        sendWatchPartySync(true, wpVideoEl.currentTime || 0);
+    });
+    wpVideoEl?.addEventListener('pause', () => {
+        if (Date.now() < suppressRemoteSyncEventsUntil || currentTheater.mode !== 'watch_party') return;
+        sendWatchPartySync(false, wpVideoEl.currentTime || 0);
+    });
+    wpVideoEl?.addEventListener('seeked', () => {
+        if (Date.now() < suppressRemoteSyncEventsUntil || currentTheater.mode !== 'watch_party') return;
+        sendWatchPartySync(!wpVideoEl.paused, wpVideoEl.currentTime || 0);
+    });
+
+    async function sendWatchPartySync(isPlaying, position) {
+        const now = Date.now();
+        if (now - lastSyncSentAt < 650) return;
+        lastSyncSentAt = now;
+
+        try {
+            const res = await fetch('/private-chat/theater/sync', {
+                method: 'POST',
+                headers: headersJson(),
+                body: JSON.stringify({
+                    is_playing: Boolean(isPlaying),
+                    playback_position: Math.max(0, Number(position) || 0),
+                }),
+            });
+            if (res.ok) {
+                const data = await res.json();
+                if (data.theater) currentTheater = data.theater;
+            }
+        } catch (_) {}
+    }
+
+    // ── INICIAR WATCH PARTY DESDE EL PANEL ───────────────────────────────────
+    wpForm?.addEventListener('submit', async (e) => {
+        e.preventDefault();
+        const url = (wpUrlInput?.value || '').trim();
+        if (!url) return;
+
+        try {
+            const res = await fetch('/private-chat/theater/watch-party', {
+                method: 'POST',
+                headers: headersJson(),
+                body: JSON.stringify({
+                    url,
+                    title: (wpTitleInput?.value || '').trim() || undefined,
+                    position: 0,
+                    is_playing: true,
+                }),
+            });
+            const data = await res.json();
+            if (!res.ok || !data.success) {
+                setFeedback?.(data.message || 'No se pudo iniciar el Cine Sincronizado.', true);
+                return;
+            }
+            togglePanel(false);
+            if (wpUrlInput) wpUrlInput.value = '';
+            if (wpTitleInput) wpTitleInput.value = '';
+            applyTheaterState(data.theater, { force: true });
+        } catch (_) {
+            setFeedback?.('Error de conexión al iniciar Cine Sincronizado.', true);
+        }
+    });
+
+    // ── MOTOR WEBRTC P2P (COMPARTIR PANTALLA PC + STREAM VIDEO LOCAL MÓVIL/PC) ──
+    function setStatusLabel(text) {
+        if (dockStatusEl) dockStatusEl.textContent = text;
+    }
+
+    function cleanupRtcPeerOnly() {
+        stopSignalPolling();
+        pendingIceCandidates = [];
+        if (peerConnection) {
+            try { peerConnection.close(); } catch (_) {}
+            peerConnection = null;
+        }
+        if (rtcVideoEl) {
+            rtcVideoEl.srcObject = null;
+            rtcVideoEl.hidden = true;
+        }
+        hasJoinedRtcSession = false;
+    }
+
+    function cleanupAllMedia() {
+        cleanupRtcPeerOnly();
+        if (localStream) {
+            localStream.getTracks().forEach((t) => t.stop());
+            localStream = null;
+        }
+        if (localSourceVideoEl) {
+            localSourceVideoEl.pause();
+            localSourceVideoEl.src = '';
+            localSourceVideoEl.hidden = true;
+        }
+        isRtcPresenter = false;
+        activeRtcSessionToken = null;
+    }
+
+    function resetWatchPartyPlayers() {
+        if (ytWrapper) {
+            if (ytPlayerInstance?.destroy) {
+                try { ytPlayerInstance.destroy(); } catch (_) {}
+                ytPlayerInstance = null;
+            }
+            ytCurrentVideoId = null;
+            ytWrapper.hidden = true;
+            ytWrapper.innerHTML = '';
+        }
+        if (wpVideoEl) {
+            wpVideoEl.pause();
+            wpVideoEl.src = '';
+            wpVideoEl.removeAttribute('data-src-url');
+            wpVideoEl.hidden = true;
+        }
+    }
+
+    function stopSignalPolling() {
+        if (signalPollTimer) {
+            clearInterval(signalPollTimer);
+            signalPollTimer = null;
+        }
+    }
+
+    async function sendRtcSignal(sessionToken, signalType, payloadObj) {
+        try {
+            await fetch('/private-chat/rtc/signal', {
+                method: 'POST',
+                headers: headersJson(),
+                body: JSON.stringify({
+                    session_token: sessionToken,
+                    signal_type: signalType,
+                    payload: payloadObj ? JSON.stringify(payloadObj) : null,
+                }),
+            });
+        } catch (_) {}
+    }
+
+    async function ensureIceServers() {
+        try {
+            const res = await fetch('/private-chat/theater/state', { headers: { 'Accept': 'application/json' } });
+            if (res.ok) {
+                const data = await res.json();
+                if (Array.isArray(data.ice_servers) && data.ice_servers.length > 0) {
+                    iceServers = data.ice_servers;
+                }
+            }
+        } catch (_) {}
+    }
+
+    function createPeerConnection(sessionToken, presenterMode) {
+        cleanupRtcPeerOnly();
+        activeRtcSessionToken = sessionToken;
+        hasJoinedRtcSession = true;
+
+        const pc = new RTCPeerConnection({ iceServers });
+        peerConnection = pc;
+
+        pc.onicecandidate = (ev) => {
+            if (ev.candidate) {
+                sendRtcSignal(sessionToken, 'ice', ev.candidate.toJSON());
+            }
+        };
+
+        pc.onconnectionstatechange = () => {
+            const st = pc.connectionState;
+            if (st === 'connected') {
+                setStatusLabel('🟢 En vivo · Conectado P2P');
+            } else if (st === 'connecting') {
+                setStatusLabel('🟡 Conectando transmisión...');
+            } else if (st === 'failed') {
+                setStatusLabel('⚠️ Red estricta bloqueó P2P (usa Cine Sincronizado o configura TURN en Admin)');
+            } else if (st === 'disconnected') {
+                setStatusLabel('🟠 Reconectando...');
+            }
+        };
+
+        if (presenterMode && localStream) {
+            localStream.getTracks().forEach((track) => pc.addTrack(track, localStream));
+        } else {
+            pc.addTransceiver('video', { direction: 'recvonly' });
+            pc.addTransceiver('audio', { direction: 'recvonly' });
+            pc.ontrack = (ev) => {
+                if (!rtcVideoEl) return;
+                const [remoteStream] = ev.streams;
+                if (remoteStream) {
+                    rtcVideoEl.srcObject = remoteStream;
+                    rtcVideoEl.hidden = false;
+                    rtcVideoEl.muted = false;
+                    rtcVideoEl.play().catch(() => {
+                        rtcVideoEl.muted = true;
+                        rtcVideoEl.play().catch(() => {});
+                        setStatusLabel('🔇 Toca el reproductor para activar sonido');
+                    });
+                }
+                if (rtcJoinBanner) rtcJoinBanner.hidden = true;
+            };
+        }
+
+        return pc;
+    }
+
+    function startSignalPolling(sessionToken) {
+        stopSignalPolling();
+        lastSignalId = 0;
+
+        signalPollTimer = setInterval(async () => {
+            if (!activeRtcSessionToken || activeRtcSessionToken !== sessionToken) {
+                stopSignalPolling();
+                return;
+            }
+            try {
+                const res = await fetch(`/private-chat/rtc/poll?session_token=${encodeURIComponent(sessionToken)}&after_id=${lastSignalId}`, {
+                    headers: { 'Accept': 'application/json' },
+                });
+                if (!res.ok) return;
+                const data = await res.json();
+                const list = Array.isArray(data.signals) ? data.signals : [];
+
+                for (const sig of list) {
+                    if (sig.id > lastSignalId) lastSignalId = sig.id;
+                    await handleIncomingSignal(sessionToken, sig);
+                }
+            } catch (_) {}
+        }, 900);
+    }
+
+    async function handleIncomingSignal(sessionToken, sig) {
+        const type = sig.signal_type;
+        let parsed = null;
+        try { parsed = sig.payload ? JSON.parse(sig.payload) : null; } catch (_) {}
+
+        if (type === 'hangup') {
+            cleanupAllMedia();
+            if (dockEl) dockEl.hidden = true;
+            return;
+        }
+
+        if (!peerConnection) return;
+
+        if (type === 'offer' && !isRtcPresenter && parsed) {
+            await peerConnection.setRemoteDescription(new RTCSessionDescription(parsed));
+            for (const cand of pendingIceCandidates) {
+                await peerConnection.addIceCandidate(new RTCIceCandidate(cand)).catch(() => {});
+            }
+            pendingIceCandidates = [];
+
+            const answer = await peerConnection.createAnswer();
+            await peerConnection.setLocalDescription(answer);
+            await sendRtcSignal(sessionToken, 'answer', peerConnection.localDescription.toJSON());
+        } else if (type === 'answer' && isRtcPresenter && parsed) {
+            await peerConnection.setRemoteDescription(new RTCSessionDescription(parsed));
+            for (const cand of pendingIceCandidates) {
+                await peerConnection.addIceCandidate(new RTCIceCandidate(cand)).catch(() => {});
+            }
+            pendingIceCandidates = [];
+        } else if (type === 'ice' && parsed) {
+            if (peerConnection.remoteDescription) {
+                await peerConnection.addIceCandidate(new RTCIceCandidate(parsed)).catch(() => {});
+            } else {
+                pendingIceCandidates.push(parsed);
+            }
+        }
+    }
+
+    async function startBroadcastStream(stream, title) {
+        if (!stream) return;
+        cleanupAllMedia();
+        resetWatchPartyPlayers();
+        await ensureIceServers();
+
+        localStream = stream;
+        isRtcPresenter = true;
+
+        // Si el usuario detiene compartir pantalla desde la barra del navegador
+        const vTrack = stream.getVideoTracks()[0];
+        if (vTrack) {
+            vTrack.addEventListener('ended', () => {
+                stopTheaterForBoth();
+            });
+        }
+
+        try {
+            const res = await fetch('/private-chat/theater/screen-share', {
+                method: 'POST',
+                headers: headersJson(),
+                body: JSON.stringify({ title }),
+            });
+            const data = await res.json();
+            if (!res.ok || !data.success) {
+                cleanupAllMedia();
+                setFeedback?.(data.message || 'No se pudo iniciar la transmisión.', true);
+                return;
+            }
+            if (Array.isArray(data.ice_servers)) iceServers = data.ice_servers;
+            currentTheater = data.theater;
+            const token = data.theater.rtc_session_token;
+
+            togglePanel(false);
+            if (dockEl) dockEl.hidden = false;
+            if (dockTitleEl) dockTitleEl.textContent = `📡 ${title}`;
+            setStatusLabel('🟡 Esperando que se conecte...');
+
+            const pc = createPeerConnection(token, true);
+            if (rtcVideoEl) {
+                rtcVideoEl.srcObject = stream;
+                rtcVideoEl.muted = true; // Evitar eco local al presentador
+                rtcVideoEl.hidden = false;
+                rtcVideoEl.play().catch(() => {});
+            }
+            if (rtcJoinBanner) rtcJoinBanner.hidden = true;
+
+            const offer = await pc.createOffer();
+            await pc.setLocalDescription(offer);
+            await sendRtcSignal(token, 'offer', pc.localDescription.toJSON());
+            startSignalPolling(token);
+        } catch (_) {
+            cleanupAllMedia();
+            setFeedback?.('Error de conexión al iniciar pantalla compartida.', true);
+        }
+    }
+
+    // Botón Compartir Pantalla (PC/Laptop Chrome/Edge)
+    btnShareScreen?.addEventListener('click', async () => {
+        if (!navigator.mediaDevices || typeof navigator.mediaDevices.getDisplayMedia !== 'function') {
+            setFeedback?.('Tu navegador móvil no permite capturar pantalla externa. Usa "📱 Transmitir video local" o "🍿 Cine Sincronizado".', true);
+            return;
+        }
+        try {
+            const stream = await navigator.mediaDevices.getDisplayMedia({
+                video: { frameRate: { ideal: 30, max: 60 } },
+                audio: true,
+            });
+            await startBroadcastStream(stream, 'Pantalla compartida en vivo');
+        } catch (err) {
+            if (err?.name !== 'AbortError' && err?.name !== 'NotAllowedError') {
+                setFeedback?.('No se pudo capturar la pantalla.', true);
+            }
+        }
+    });
+
+    // Botón Transmitir Video Local en Vivo por WebRTC (funciona en PC y Móvil Android/Chrome)
+    localVideoStreamInput?.addEventListener('change', async () => {
+        const file = localVideoStreamInput.files?.[0];
+        if (!file || !localSourceVideoEl) return;
+
+        const objectUrl = URL.createObjectURL(file);
+        localSourceVideoEl.src = objectUrl;
+        localSourceVideoEl.muted = false;
+        localSourceVideoEl.loop = false;
+
+        try {
+            await localSourceVideoEl.play();
+            const capFn = localSourceVideoEl.captureStream || localSourceVideoEl.mozCaptureStream;
+            if (typeof capFn !== 'function') {
+                localSourceVideoEl.pause();
+                setFeedback?.('Este navegador no soporta captura directa de video local; sube un enlace en Cine Sincronizado.', true);
+                localVideoStreamInput.value = '';
+                return;
+            }
+            const stream = capFn.call(localSourceVideoEl);
+            await startBroadcastStream(stream, `🎬 ${file.name}`);
+        } catch (_) {
+            setFeedback?.('No se pudo iniciar la transmisión del video.', true);
+        } finally {
+            localVideoStreamInput.value = '';
+        }
+    });
+
+    // Receptor toca "▶ Unirse y ver con audio"
+    rtcJoinBtn?.addEventListener('click', async () => {
+        const token = currentTheater?.rtc_session_token;
+        if (!token) return;
+
+        await ensureIceServers();
+        createPeerConnection(token, false);
+        setStatusLabel('🟡 Conectando señal en vivo...');
+        startSignalPolling(token);
+    });
+
+    async function stopTheaterForBoth() {
+        cleanupAllMedia();
+        resetWatchPartyPlayers();
+        if (dockEl) dockEl.hidden = true;
+        try {
+            const res = await fetch('/private-chat/theater/stop', {
+                method: 'POST',
+                headers: headersJson(),
+            });
+            if (res.ok) {
+                const data = await res.json();
+                if (data.theater) currentTheater = data.theater;
+            }
+        } catch (_) {}
+    }
+
+    dockStopBtn?.addEventListener('click', stopTheaterForBoth);
+
+    // ── SINCRONIZACIÓN PASIVA RECIBIDA DESDE EL POLL DEL CHAT PRIVADO ──────────
+    function applyTheaterState(theater, { force = false } = {}) {
+        if (!theater) return;
+        const prev = currentTheater || {};
+        currentTheater = theater;
+
+        if (theater.mode === 'idle') {
+            if (prev.mode !== 'idle' || force) {
+                cleanupAllMedia();
+                resetWatchPartyPlayers();
+                if (dockEl) dockEl.hidden = true;
+            }
+            return;
+        }
+
+        if (dockEl) dockEl.hidden = false;
+
+        if (theater.mode === 'watch_party') {
+            cleanupAllMedia();
+            if (dockTitleEl) dockTitleEl.textContent = `🍿 ${theater.media_title || 'Cine Sincronizado'}`;
+            setStatusLabel(theater.is_playing ? '▶ Reproduciendo juntos' : '⏸ En pausa');
+
+            if (theater.media_kind === 'youtube' && theater.youtube_id) {
+                mountYouTubeWatchParty(theater.youtube_id, theater);
+            } else if (theater.media_url) {
+                mountDirectVideoWatchParty(theater.media_url, theater);
+            }
+            return;
+        }
+
+        if (theater.mode === 'screen_share') {
+            resetWatchPartyPlayers();
+            if (dockTitleEl) dockTitleEl.textContent = `📡 ${theater.media_title || 'Transmisión en vivo'}`;
+
+            const myRole = getMyRole?.();
+            const isHost = myRole && theater.host_role === myRole;
+
+            if (isHost && isRtcPresenter) {
+                // El presentador ya está conectado enviando su stream
+                return;
+            }
+
+            if (!hasJoinedRtcSession || activeRtcSessionToken !== theater.rtc_session_token) {
+                if (rtcVideoEl) rtcVideoEl.hidden = true;
+                if (rtcJoinBanner) rtcJoinBanner.hidden = false;
+                setStatusLabel('📡 Transmisión lista para unirse');
+            }
+        }
+    }
+
+    return {
+        applyTheaterState,
+        cleanupOnClose: () => {
+            if (isRtcPresenter) {
+                stopTheaterForBoth();
+            } else {
+                cleanupRtcPeerOnly();
+                resetWatchPartyPlayers();
+            }
+        },
+    };
+}

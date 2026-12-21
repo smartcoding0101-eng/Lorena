@@ -6,6 +6,7 @@
 
 import { openStickerPicker, closeStickerPicker, positionReactionPalette } from './stickers-catalog.js';
 import { createVoiceRecorderController, buildWhatsAppAudioBubble, formatAudioSeconds } from './voice-recorder.js';
+import { createPrivateChatTheaterController } from './private-chat-theater.js';
 
 const QUICK_REACTIONS = ['❤️', '😂', '😭', '🤔', '👏', '🔥', '😍', '😢'];
 const ALLOWED_MIME_PREFIXES = ['image/', 'video/', 'audio/'];
@@ -28,6 +29,8 @@ export function initPrivateChatSystem() {
     const togglePwdBtn = document.getElementById('pchat-toggle-pwd');
     const pairError = document.getElementById('pchat-pair-error');
     const pairSubmitBtn = document.getElementById('pchat-pair-submit');
+    const minimizePairBtn = document.getElementById('pchat-minimize-pair-btn');
+    const maximizePairBtn = document.getElementById('pchat-maximize-pair-btn');
     const closePairBtn = document.getElementById('pchat-close-pair-btn');
 
     // Vista sala de chat
@@ -36,18 +39,50 @@ export function initPrivateChatSystem() {
     const peerNameEl = document.getElementById('pchat-peer-name');
     const peerStatusEl = document.getElementById('pchat-peer-status');
     const myRoleChip = document.getElementById('pchat-my-role-chip');
+    const themeBtn = document.getElementById('pchat-theme-btn');
+    const themePanel = document.getElementById('pchat-theme-panel');
+    const themeCloseBtn = document.getElementById('pchat-theme-close');
+    const themeOwnBgInput = document.getElementById('pchat-theme-own-bg');
+    const themeOwnTextInput = document.getElementById('pchat-theme-own-text');
+    const themeOwnAutoBtn = document.getElementById('pchat-theme-own-auto');
+    const themeOtherBgInput = document.getElementById('pchat-theme-other-bg');
+    const themeOtherTextInput = document.getElementById('pchat-theme-other-text');
+    const themeOtherAutoBtn = document.getElementById('pchat-theme-other-auto');
+    const themeHeaderBgInput = document.getElementById('pchat-theme-header-bg');
+    const themeAlphaInput = document.getElementById('pchat-theme-alpha');
+    const themeResetBtn = document.getElementById('pchat-theme-reset-btn');
+    const themeApplyBar = document.getElementById('pchat-theme-apply-bar');
+    const themeCancelBtn = document.getElementById('pchat-theme-cancel-btn');
+    const themeApplyBtn = document.getElementById('pchat-theme-apply-btn');
+    const themePresetBtns = document.querySelectorAll('.pchat-theme-preset-btn');
+
     const wallpaperBtn = document.getElementById('pchat-wallpaper-btn');
     const wallpaperPanel = document.getElementById('pchat-wallpaper-panel');
     const wallpaperCloseBtn = document.getElementById('pchat-wallpaper-close');
     const wallpaperInput = document.getElementById('pchat-wallpaper-input');
     const wallpaperDimInput = document.getElementById('pchat-wallpaper-dim');
     const wallpaperClearBtn = document.getElementById('pchat-wallpaper-clear');
+    const wallpaperApplyBar = document.getElementById('pchat-wallpaper-apply-bar');
+    const wallpaperCancelBtn = document.getElementById('pchat-wallpaper-cancel-btn');
+    const wallpaperApplyBtn = document.getElementById('pchat-wallpaper-apply-btn');
     const wallpaperBlurEl = document.getElementById('pchat-wallpaper-blur');
     const wallpaperBgEl = document.getElementById('pchat-wallpaper-bg');
     const wallpaperScrimEl = document.getElementById('pchat-wallpaper-scrim');
     const wallpaperFitBtns = document.querySelectorAll('[data-wp-fit]');
     const unpairBtn = document.getElementById('pchat-unpair-btn');
+    const minimizeRoomBtn = document.getElementById('pchat-minimize-room-btn');
+    const maximizeRoomBtn = document.getElementById('pchat-maximize-room-btn');
     const closeRoomBtn = document.getElementById('pchat-close-room-btn');
+
+    // Píldora minimizada
+    const minimizedPill = document.getElementById('pchat-minimized-pill');
+    const miniRestoreTrigger = document.getElementById('pchat-mini-restore-trigger');
+    const miniAvatarEl = document.getElementById('pchat-mini-avatar');
+    const miniTitleEl = document.getElementById('pchat-mini-title');
+    const miniSubtitleEl = document.getElementById('pchat-mini-subtitle');
+    const miniBadgeEl = document.getElementById('pchat-mini-badge');
+    const miniExpandBtn = document.getElementById('pchat-mini-expand-btn');
+    const miniCloseBtn = document.getElementById('pchat-mini-close-btn');
     const historyBar = document.getElementById('pchat-history-bar');
     const loadOlderBtn = document.getElementById('pchat-load-older-btn');
     const messagesList = document.getElementById('pchat-messages-list');
@@ -90,6 +125,11 @@ export function initPrivateChatSystem() {
     let csrfToken = document.querySelector('meta[name="csrf-token"]')?.getAttribute('content') || '';
     let isPaired = openBtn.dataset.paired === '1';
     let myRole = openBtn.dataset.role || '';
+    let isMaximized = (() => {
+        try { return localStorage.getItem('garden_pchat_maximized') === '1'; } catch (_) { return false; }
+    })();
+    let isMinimized = false;
+    let lastUnreadCount = Number(headerUnread?.textContent || 0) || 0;
     let messagesMap = new Map();
     let lastMessageId = 0;
     let firstMessageId = 0;
@@ -116,8 +156,15 @@ export function initPrivateChatSystem() {
         feedbackEl.classList.toggle('is-error', isError);
     }
 
+    const theaterCtrl = createPrivateChatTheaterController({
+        getCsrf,
+        getMyRole: () => myRole,
+        setFeedback,
+    });
+
     function updateHeaderBadge(statusData) {
         const unread = Number(statusData?.unread_count || 0);
+        lastUnreadCount = unread;
         const online = Boolean(statusData?.peer_presence?.is_online || statusData?.peer_presence?.is_typing);
         if (headerUnread) {
             headerUnread.textContent = String(unread);
@@ -127,8 +174,35 @@ export function initPrivateChatSystem() {
             headerDot.classList.toggle('is-online', online);
             headerDot.classList.toggle('is-paired', Boolean(statusData?.paired));
         }
+        if (miniBadgeEl) {
+            miniBadgeEl.textContent = String(unread);
+            miniBadgeEl.hidden = unread <= 0;
+        }
+        if (statusData?.peer_presence) {
+            updateMinimizedSubtitle(statusData.peer_presence);
+        }
         if (statusData?.auto_admin_hint && roleAdminRadio && !isPaired) {
             roleAdminRadio.checked = true;
+        }
+    }
+
+    function updateMinimizedSubtitle(presence = null) {
+        if (miniAvatarEl) {
+            miniAvatarEl.textContent = isPaired ? (peerAvatar?.textContent || '🌹') : '💬';
+        }
+        if (miniTitleEl) {
+            miniTitleEl.textContent = isPaired ? (peerNameEl?.textContent || 'Chat Privado') : 'Chat Privado';
+        }
+        if (miniSubtitleEl) {
+            if (!isPaired) {
+                miniSubtitleEl.textContent = 'Bloqueado · Toca para abrir';
+            } else if (presence?.label) {
+                miniSubtitleEl.textContent = presence.label;
+            } else if (peerStatusEl?.textContent) {
+                miniSubtitleEl.textContent = peerStatusEl.textContent;
+            } else {
+                miniSubtitleEl.textContent = 'Minimizado · Toca para abrir';
+            }
         }
     }
 
@@ -137,6 +211,7 @@ export function initPrivateChatSystem() {
         peerStatusEl.textContent = presence.label || 'Desconectado';
         peerStatusEl.classList.toggle('is-online', Boolean(presence.is_online));
         peerStatusEl.classList.toggle('is-typing', Boolean(presence.is_typing));
+        updateMinimizedSubtitle(presence);
     }
 
     function updateSendMicButtons() {
@@ -174,6 +249,8 @@ export function initPrivateChatSystem() {
                 const data = await res.json();
                 if (data.peer_presence) updatePeerPresenceUI(data.peer_presence);
             if (data.wallpaper) applyWallpaper(data.wallpaper);
+            if (data.theme) applyPersonalTheme(data.theme);
+            if (data.theater) theaterCtrl.applyTheaterState(data.theater);
             }
         } catch (_) {}
     }
@@ -635,6 +712,8 @@ export function initPrivateChatSystem() {
             myRole = data.role || myRole;
             updateRoomHeader(data);
             if (data.wallpaper) applyWallpaper(data.wallpaper);
+            if (data.theme) applyPersonalTheme(data.theme);
+            if (data.theater) theaterCtrl.applyTheaterState(data.theater, { force: true });
 
             const msgs = Array.isArray(data.messages) ? data.messages : [];
             if (msgs.length === 0) {
@@ -662,6 +741,8 @@ export function initPrivateChatSystem() {
 
             if (data.peer_presence) updatePeerPresenceUI(data.peer_presence);
             if (data.wallpaper) applyWallpaper(data.wallpaper);
+            if (data.theme) applyPersonalTheme(data.theme);
+            if (data.theater) theaterCtrl.applyTheaterState(data.theater);
             if (Array.isArray(data.updates) && data.updates.length > 0) {
                 upsertRenderedMessages(data.updates);
             }
@@ -689,7 +770,24 @@ export function initPrivateChatSystem() {
         }
     });
 
-    function applyWallpaper(wp) {
+    let savedWallpaper = { url: null, dim: 0.25, fit: 'contain' };
+    let draftWallpaper = null; // { file, objectUrl, url, dim, fit }
+
+    function hasPendingWallpaperChanges() {
+        if (!draftWallpaper) return false;
+        return Boolean(
+            draftWallpaper.file
+            || Math.abs(draftWallpaper.dim - savedWallpaper.dim) > 0.001
+            || draftWallpaper.fit !== savedWallpaper.fit
+        );
+    }
+
+    function syncWallpaperDraftActions() {
+        const pending = hasPendingWallpaperChanges();
+        if (wallpaperApplyBar) wallpaperApplyBar.hidden = !pending;
+    }
+
+    function renderWallpaperVisual(wp) {
         if (!wallpaperBgEl || !wp) return;
         const url = wp.url || null;
         const dim = typeof wp.dim === 'number' ? wp.dim : 0.25;
@@ -724,40 +822,72 @@ export function initPrivateChatSystem() {
         }
     }
 
+    function ensureWallpaperDraft() {
+        if (!draftWallpaper) {
+            draftWallpaper = {
+                file: null,
+                objectUrl: null,
+                url: savedWallpaper.url,
+                dim: savedWallpaper.dim,
+                fit: savedWallpaper.fit,
+            };
+        }
+        return draftWallpaper;
+    }
+
+    function discardWallpaperDraft() {
+        if (draftWallpaper?.objectUrl) {
+            try { URL.revokeObjectURL(draftWallpaper.objectUrl); } catch (_) {}
+        }
+        draftWallpaper = null;
+        if (wallpaperInput) wallpaperInput.value = '';
+        renderWallpaperVisual(savedWallpaper);
+        syncWallpaperDraftActions();
+    }
+
+    function applyWallpaper(wp) {
+        if (!wallpaperBgEl || !wp) return;
+        savedWallpaper = {
+            url: wp.url || null,
+            dim: typeof wp.dim === 'number' ? wp.dim : 0.25,
+            fit: wp.fit === 'cover' ? 'cover' : 'contain',
+        };
+        if (hasPendingWallpaperChanges()) {
+            return;
+        }
+        renderWallpaperVisual(savedWallpaper);
+        syncWallpaperDraftActions();
+    }
+
     wallpaperFitBtns.forEach((btn) => {
-        btn.addEventListener('click', async () => {
+        btn.addEventListener('click', () => {
             const fit = btn.dataset.wpFit === 'cover' ? 'cover' : 'contain';
-            wallpaperFitBtns.forEach((b) => b.classList.toggle('is-active', b.dataset.wpFit === fit));
-            if (wallpaperBgEl) wallpaperBgEl.classList.toggle('is-cover', fit === 'cover');
-            if (wallpaperBlurEl && wallpaperBgEl?.classList.contains('has-custom-wallpaper')) {
-                wallpaperBlurEl.classList.toggle('is-visible', fit !== 'cover');
-            }
-            try {
-                const res = await fetch('/private-chat/wallpaper', {
-                    method: 'POST',
-                    headers: {
-                        'Content-Type': 'application/json',
-                        'X-CSRF-TOKEN': getCsrf(),
-                        'Accept': 'application/json',
-                    },
-                    body: JSON.stringify({ fit }),
-                });
-                const data = await res.json();
-                if (res.ok && data.wallpaper) applyWallpaper(data.wallpaper);
-            } catch (_) {}
+            const draft = ensureWallpaperDraft();
+            draft.fit = fit;
+            renderWallpaperVisual(draft);
+            syncWallpaperDraftActions();
         });
     });
 
     wallpaperBtn?.addEventListener('click', () => {
         if (!wallpaperPanel) return;
-        wallpaperPanel.hidden = !wallpaperPanel.hidden;
+        const willOpen = wallpaperPanel.hidden;
+        if (willOpen && themePanel && !themePanel.hidden) {
+            discardThemeDraft();
+            themePanel.hidden = true;
+        }
+        if (!willOpen) {
+            discardWallpaperDraft();
+        }
+        wallpaperPanel.hidden = !willOpen;
     });
 
     wallpaperCloseBtn?.addEventListener('click', () => {
+        discardWallpaperDraft();
         if (wallpaperPanel) wallpaperPanel.hidden = true;
     });
 
-    wallpaperInput?.addEventListener('change', async () => {
+    wallpaperInput?.addEventListener('change', () => {
         const file = wallpaperInput.files?.[0];
         if (!file) return;
 
@@ -768,9 +898,48 @@ export function initPrivateChatSystem() {
             return;
         }
 
+        const draft = ensureWallpaperDraft();
+        if (draft.objectUrl) {
+            try { URL.revokeObjectURL(draft.objectUrl); } catch (_) {}
+        }
+        const previewUrl = URL.createObjectURL(file);
+        draft.file = file;
+        draft.objectUrl = previewUrl;
+        draft.url = previewUrl;
+
+        renderWallpaperVisual(draft);
+        syncWallpaperDraftActions();
+        wallpaperInput.value = '';
+    });
+
+    wallpaperDimInput?.addEventListener('input', () => {
+        const draft = ensureWallpaperDraft();
+        draft.dim = Number(wallpaperDimInput.value);
+        if (wallpaperScrimEl && wallpaperBgEl?.classList.contains('has-custom-wallpaper')) {
+            wallpaperScrimEl.style.opacity = String(draft.dim);
+        }
+        syncWallpaperDraftActions();
+    });
+
+    wallpaperCancelBtn?.addEventListener('click', () => {
+        discardWallpaperDraft();
+        setFeedback('Cambios de fondo descartados');
+        setTimeout(() => setFeedback(''), 1600);
+    });
+
+    wallpaperApplyBtn?.addEventListener('click', async () => {
+        if (!draftWallpaper) return;
+        const prevText = wallpaperApplyBtn.textContent;
+        wallpaperApplyBtn.disabled = true;
+        if (wallpaperCancelBtn) wallpaperCancelBtn.disabled = true;
+        wallpaperApplyBtn.textContent = 'Aplicando...';
+
         const fd = new FormData();
-        fd.append('wallpaper', file);
-        if (wallpaperDimInput) fd.append('dim', wallpaperDimInput.value);
+        if (draftWallpaper.file) {
+            fd.append('wallpaper', draftWallpaper.file);
+        }
+        fd.append('dim', String(draftWallpaper.dim));
+        fd.append('fit', draftWallpaper.fit);
 
         try {
             const res = await fetch('/private-chat/wallpaper', {
@@ -780,43 +949,27 @@ export function initPrivateChatSystem() {
             });
             const data = await res.json();
             if (!res.ok || !data.success) {
-                setFeedback(data.message || 'No se pudo subir la imagen de fondo.', true);
+                setFeedback(data.message || 'No se pudo aplicar el cambio de fondo.', true);
                 return;
             }
+            discardWallpaperDraft();
             applyWallpaper(data.wallpaper);
-            setFeedback('Fondo del chat actualizado 🖼️');
-            setTimeout(() => setFeedback(''), 2000);
+            setFeedback('Cambios de fondo aplicados para ambos 🖼️');
+            setTimeout(() => setFeedback(''), 2200);
         } catch (_) {
             setFeedback('Error de conexión al guardar fondo.', true);
         } finally {
-            wallpaperInput.value = '';
+            wallpaperApplyBtn.disabled = false;
+            if (wallpaperCancelBtn) wallpaperCancelBtn.disabled = false;
+            wallpaperApplyBtn.textContent = prevText || '✔ Aplicar cambios de fondo';
         }
-    });
-
-    let dimDebounce = null;
-    wallpaperDimInput?.addEventListener('input', () => {
-        if (wallpaperScrimEl && wallpaperBgEl?.classList.contains('has-custom-wallpaper')) {
-            wallpaperScrimEl.style.opacity = wallpaperDimInput.value;
-        }
-        clearTimeout(dimDebounce);
-        dimDebounce = setTimeout(async () => {
-            try {
-                const res = await fetch('/private-chat/wallpaper', {
-                    method: 'POST',
-                    headers: {
-                        'Content-Type': 'application/json',
-                        'X-CSRF-TOKEN': getCsrf(),
-                        'Accept': 'application/json',
-                    },
-                    body: JSON.stringify({ dim: Number(wallpaperDimInput.value) }),
-                });
-                const data = await res.json();
-                if (res.ok && data.wallpaper) applyWallpaper(data.wallpaper);
-            } catch (_) {}
-        }, 350);
     });
 
     wallpaperClearBtn?.addEventListener('click', async () => {
+        if (draftWallpaper?.file && !savedWallpaper.url) {
+            discardWallpaperDraft();
+            return;
+        }
         wallpaperClearBtn.disabled = true;
         try {
             const res = await fetch('/private-chat/wallpaper', {
@@ -825,12 +978,301 @@ export function initPrivateChatSystem() {
             });
             const data = await res.json();
             if (res.ok && data.wallpaper) {
+                discardWallpaperDraft();
                 applyWallpaper(data.wallpaper);
                 setFeedback('Fondo restaurado');
                 setTimeout(() => setFeedback(''), 1800);
             }
         } finally {
             wallpaperClearBtn.disabled = false;
+        }
+    });
+
+    // ── Colores Personales del Chat (Cabecera + Burbujas + Texto + Opacidad) ──
+    const DEFAULT_PERSONAL_THEME = {
+        own_bg: '#be185d',
+        own_text: null,
+        other_bg: '#ffffff',
+        other_text: null,
+        header_bg: '#be185d',
+        bubble_alpha: 1,
+        is_custom: false,
+    };
+
+    let savedTheme = { ...DEFAULT_PERSONAL_THEME };
+    let draftTheme = null;
+
+    function hexToRgb(hex) {
+        const m = String(hex || '').match(/^#?([0-9a-f]{2})([0-9a-f]{2})([0-9a-f]{2})$/i);
+        if (!m) return { r: 190, g: 24, b: 93 };
+        return { r: parseInt(m[1], 16), g: parseInt(m[2], 16), b: parseInt(m[3], 16) };
+    }
+
+    function isLightHex(hex) {
+        const { r, g, b } = hexToRgb(hex);
+        const yiq = ((r * 299) + (g * 587) + (b * 114)) / 1000;
+        return yiq >= 155;
+    }
+
+    function shadeHex(hex, factor = -0.18) {
+        const { r, g, b } = hexToRgb(hex);
+        const adjust = (ch) => {
+            const v = factor >= 0 ? ch + (255 - ch) * factor : ch * (1 + factor);
+            return Math.max(0, Math.min(255, Math.round(v)));
+        };
+        const toHex = (n) => n.toString(16).padStart(2, '0');
+        return `#${toHex(adjust(r))}${toHex(adjust(g))}${toHex(adjust(b))}`;
+    }
+
+    function rgbaFromHex(hex, alpha = 1) {
+        const { r, g, b } = hexToRgb(hex);
+        return `rgba(${r}, ${g}, ${b}, ${Math.max(0.4, Math.min(1, Number(alpha) || 1))})`;
+    }
+
+    function hasPendingThemeChanges() {
+        if (!draftTheme) return false;
+        return (
+            draftTheme.own_bg !== savedTheme.own_bg
+            || draftTheme.own_text !== savedTheme.own_text
+            || draftTheme.other_bg !== savedTheme.other_bg
+            || draftTheme.other_text !== savedTheme.other_text
+            || draftTheme.header_bg !== savedTheme.header_bg
+            || Math.abs(draftTheme.bubble_alpha - savedTheme.bubble_alpha) > 0.001
+        );
+    }
+
+    function syncThemeDraftActions() {
+        if (themeApplyBar) themeApplyBar.hidden = !hasPendingThemeChanges();
+    }
+
+    function renderThemeVisual(t) {
+        const theme = { ...DEFAULT_PERSONAL_THEME, ...(t || {}) };
+        const alpha = Math.max(0.55, Math.min(1, Number(theme.bubble_alpha) || 1));
+        const useCustom = Boolean(theme.is_custom || draftTheme);
+
+        dialog.classList.toggle('has-personal-theme', useCustom);
+
+        const ownText = theme.own_text || (isLightHex(theme.own_bg) ? '#1f2937' : '#ffffff');
+        const otherText = theme.other_text || (isLightHex(theme.other_bg) ? '#1f2937' : '#ffffff');
+        const headerLight = isLightHex(theme.header_bg);
+        const headerText = headerLight ? '#1f2937' : '#ffffff';
+        const headerSub = headerLight ? 'rgba(31, 41, 55, 0.78)' : 'rgba(255, 241, 242, 0.88)';
+
+        const ownGrad = `linear-gradient(135deg, ${rgbaFromHex(theme.own_bg, alpha)} 0%, ${rgbaFromHex(shadeHex(theme.own_bg, -0.18), alpha)} 100%)`;
+        const headerGrad = `linear-gradient(135deg, ${shadeHex(theme.header_bg, -0.18)} 0%, ${theme.header_bg} 60%, ${shadeHex(theme.header_bg, 0.14)} 100%)`;
+        const otherBorder = isLightHex(theme.other_bg) ? 'rgba(148, 163, 184, 0.35)' : 'rgba(255, 255, 255, 0.18)';
+
+        dialog.style.setProperty('--pchat-own-bg', ownGrad);
+        dialog.style.setProperty('--pchat-own-text', ownText);
+        dialog.style.setProperty('--pchat-other-bg', rgbaFromHex(theme.other_bg, alpha));
+        dialog.style.setProperty('--pchat-other-text', otherText);
+        dialog.style.setProperty('--pchat-other-border', otherBorder);
+        dialog.style.setProperty('--pchat-header-bg', headerGrad);
+        dialog.style.setProperty('--pchat-header-text', headerText);
+        dialog.style.setProperty('--pchat-header-sub', headerSub);
+        dialog.style.setProperty('--pchat-accent-bg', headerGrad);
+        dialog.style.setProperty('--pchat-accent-solid', theme.header_bg);
+
+        if (themeOwnBgInput && document.activeElement !== themeOwnBgInput) themeOwnBgInput.value = theme.own_bg;
+        if (themeOwnTextInput && document.activeElement !== themeOwnTextInput) themeOwnTextInput.value = ownText;
+        if (themeOwnAutoBtn) themeOwnAutoBtn.classList.toggle('is-active', !theme.own_text);
+
+        if (themeOtherBgInput && document.activeElement !== themeOtherBgInput) themeOtherBgInput.value = theme.other_bg;
+        if (themeOtherTextInput && document.activeElement !== themeOtherTextInput) themeOtherTextInput.value = otherText;
+        if (themeOtherAutoBtn) themeOtherAutoBtn.classList.toggle('is-active', !theme.other_text);
+
+        if (themeHeaderBgInput && document.activeElement !== themeHeaderBgInput) themeHeaderBgInput.value = theme.header_bg;
+        if (themeAlphaInput && document.activeElement !== themeAlphaInput) themeAlphaInput.value = String(alpha);
+
+        themePresetBtns.forEach((btn) => {
+            const matches = btn.dataset.presetOwn === theme.own_bg
+                && btn.dataset.presetOther === theme.other_bg
+                && btn.dataset.presetHeader === theme.header_bg;
+            btn.classList.toggle('is-active', matches);
+        });
+    }
+
+    function ensureThemeDraft() {
+        if (!draftTheme) {
+            draftTheme = { ...savedTheme };
+        }
+        return draftTheme;
+    }
+
+    function discardThemeDraft() {
+        draftTheme = null;
+        renderThemeVisual(savedTheme);
+        syncThemeDraftActions();
+    }
+
+    function applyPersonalTheme(t) {
+        if (!t) return;
+        savedTheme = {
+            own_bg: t.own_bg || DEFAULT_PERSONAL_THEME.own_bg,
+            own_text: t.own_text || null,
+            other_bg: t.other_bg || DEFAULT_PERSONAL_THEME.other_bg,
+            other_text: t.other_text || null,
+            header_bg: t.header_bg || DEFAULT_PERSONAL_THEME.header_bg,
+            bubble_alpha: typeof t.bubble_alpha === 'number' ? t.bubble_alpha : 1,
+            is_custom: Boolean(t.is_custom),
+        };
+        if (hasPendingThemeChanges()) return;
+        renderThemeVisual(savedTheme);
+        syncThemeDraftActions();
+    }
+
+    themeBtn?.addEventListener('click', () => {
+        if (!themePanel) return;
+        const willOpen = themePanel.hidden;
+        if (willOpen && wallpaperPanel && !wallpaperPanel.hidden) {
+            discardWallpaperDraft();
+            wallpaperPanel.hidden = true;
+        }
+        if (!willOpen) {
+            discardThemeDraft();
+        }
+        themePanel.hidden = !willOpen;
+    });
+
+    themeCloseBtn?.addEventListener('click', () => {
+        discardThemeDraft();
+        if (themePanel) themePanel.hidden = true;
+    });
+
+    themePresetBtns.forEach((btn) => {
+        btn.addEventListener('click', () => {
+            const d = ensureThemeDraft();
+            d.own_bg = btn.dataset.presetOwn || DEFAULT_PERSONAL_THEME.own_bg;
+            d.own_text = null;
+            d.other_bg = btn.dataset.presetOther || DEFAULT_PERSONAL_THEME.other_bg;
+            d.other_text = null;
+            d.header_bg = btn.dataset.presetHeader || DEFAULT_PERSONAL_THEME.header_bg;
+            d.bubble_alpha = Number(btn.dataset.presetAlpha || 1);
+            renderThemeVisual(d);
+            syncThemeDraftActions();
+        });
+    });
+
+    themeOwnBgInput?.addEventListener('input', () => {
+        const d = ensureThemeDraft();
+        d.own_bg = themeOwnBgInput.value;
+        renderThemeVisual(d);
+        syncThemeDraftActions();
+    });
+
+    themeOwnTextInput?.addEventListener('input', () => {
+        const d = ensureThemeDraft();
+        d.own_text = themeOwnTextInput.value;
+        renderThemeVisual(d);
+        syncThemeDraftActions();
+    });
+
+    themeOwnAutoBtn?.addEventListener('click', () => {
+        const d = ensureThemeDraft();
+        d.own_text = null;
+        renderThemeVisual(d);
+        syncThemeDraftActions();
+    });
+
+    themeOtherBgInput?.addEventListener('input', () => {
+        const d = ensureThemeDraft();
+        d.other_bg = themeOtherBgInput.value;
+        renderThemeVisual(d);
+        syncThemeDraftActions();
+    });
+
+    themeOtherTextInput?.addEventListener('input', () => {
+        const d = ensureThemeDraft();
+        d.other_text = themeOtherTextInput.value;
+        renderThemeVisual(d);
+        syncThemeDraftActions();
+    });
+
+    themeOtherAutoBtn?.addEventListener('click', () => {
+        const d = ensureThemeDraft();
+        d.other_text = null;
+        renderThemeVisual(d);
+        syncThemeDraftActions();
+    });
+
+    themeHeaderBgInput?.addEventListener('input', () => {
+        const d = ensureThemeDraft();
+        d.header_bg = themeHeaderBgInput.value;
+        renderThemeVisual(d);
+        syncThemeDraftActions();
+    });
+
+    themeAlphaInput?.addEventListener('input', () => {
+        const d = ensureThemeDraft();
+        d.bubble_alpha = Number(themeAlphaInput.value);
+        renderThemeVisual(d);
+        syncThemeDraftActions();
+    });
+
+    themeCancelBtn?.addEventListener('click', () => {
+        discardThemeDraft();
+        setFeedback('Cambios de color descartados');
+        setTimeout(() => setFeedback(''), 1600);
+    });
+
+    themeApplyBtn?.addEventListener('click', async () => {
+        if (!draftTheme) return;
+        const prevText = themeApplyBtn.textContent;
+        themeApplyBtn.disabled = true;
+        if (themeCancelBtn) themeCancelBtn.disabled = true;
+        themeApplyBtn.textContent = 'Aplicando...';
+
+        try {
+            const res = await fetch('/private-chat/theme', {
+                method: 'POST',
+                headers: {
+                    'Content-Type': 'application/json',
+                    'X-CSRF-TOKEN': getCsrf(),
+                    'Accept': 'application/json',
+                },
+                body: JSON.stringify({
+                    own_bg: draftTheme.own_bg,
+                    own_text: draftTheme.own_text,
+                    other_bg: draftTheme.other_bg,
+                    other_text: draftTheme.other_text,
+                    header_bg: draftTheme.header_bg,
+                    bubble_alpha: draftTheme.bubble_alpha,
+                }),
+            });
+            const data = await res.json();
+            if (!res.ok || !data.success) {
+                setFeedback(data.message || 'No se pudieron guardar los colores.', true);
+                return;
+            }
+            discardThemeDraft();
+            applyPersonalTheme(data.theme);
+            setFeedback('Tus colores personales se guardaron 🎨');
+            setTimeout(() => setFeedback(''), 2200);
+        } catch (_) {
+            setFeedback('Error de conexión al guardar tus colores.', true);
+        } finally {
+            themeApplyBtn.disabled = false;
+            if (themeCancelBtn) themeCancelBtn.disabled = false;
+            themeApplyBtn.textContent = prevText || '✔ Aplicar mis colores';
+        }
+    });
+
+    themeResetBtn?.addEventListener('click', async () => {
+        themeResetBtn.disabled = true;
+        try {
+            const res = await fetch('/private-chat/theme', {
+                method: 'DELETE',
+                headers: { 'X-CSRF-TOKEN': getCsrf(), 'Accept': 'application/json' },
+            });
+            const data = await res.json();
+            if (res.ok && data.theme) {
+                discardThemeDraft();
+                applyPersonalTheme(data.theme);
+                setFeedback('Colores originales restaurados');
+                setTimeout(() => setFeedback(''), 1800);
+            }
+        } finally {
+            themeResetBtn.disabled = false;
         }
     });
 
@@ -1106,6 +1548,8 @@ export function initPrivateChatSystem() {
     });
 
     unpairBtn?.addEventListener('click', async () => {
+        discardWallpaperDraft();
+        discardThemeDraft();
         await fetch('/private-chat/unpair', {
             method: 'POST',
             headers: { 'X-CSRF-TOKEN': getCsrf(), 'Accept': 'application/json' },
@@ -1115,19 +1559,76 @@ export function initPrivateChatSystem() {
         showPairingView();
     });
 
-    function closeDialog() {
+    function closePickersInChat() {
         closeStickerPicker();
-        stopRoomPolling();
+        const ep = document.getElementById('garden-emoji-picker');
+        if (ep) ep.hidden = true;
+    }
+
+    function syncMaximizeUI() {
+        dialog.classList.toggle('is-maximized', isMaximized);
+        [maximizePairBtn, maximizeRoomBtn].forEach((btn) => {
+            if (!btn) return;
+            btn.textContent = isMaximized ? '🗗' : '⛶';
+            btn.title = isMaximized ? 'Restaurar tamaño' : 'Maximizar chat';
+            btn.setAttribute('aria-label', isMaximized ? 'Restaurar tamaño del chat' : 'Maximizar chat');
+            btn.setAttribute('aria-pressed', isMaximized ? 'true' : 'false');
+        });
+    }
+
+    function toggleMaximize(forceState = null) {
+        const wasNearBottom = messagesList
+            ? (messagesList.scrollHeight - messagesList.scrollTop - messagesList.clientHeight) < 80
+            : false;
+        isMaximized = typeof forceState === 'boolean' ? forceState : !isMaximized;
+        try { localStorage.setItem('garden_pchat_maximized', isMaximized ? '1' : '0'); } catch (_) {}
+        closePickersInChat();
+        syncMaximizeUI();
+        if (wasNearBottom && messagesList) {
+            requestAnimationFrame(() => {
+                messagesList.scrollTop = messagesList.scrollHeight;
+            });
+        }
+    }
+
+    function minimizeDialog() {
+        closePickersInChat();
         if (recorder.isRecording()) recorder.cancel();
         if (isPaired) sendTypingHeartbeat(false, 'text');
-        if (typeof dialog.close === 'function') dialog.close();
+        isMinimized = true;
+        if (typeof dialog.close === 'function' && dialog.open) dialog.close();
+        else dialog.removeAttribute('open');
+        updateMinimizedSubtitle();
+        if (miniBadgeEl) {
+            miniBadgeEl.textContent = String(lastUnreadCount);
+            miniBadgeEl.hidden = lastUnreadCount <= 0;
+        }
+        if (minimizedPill) minimizedPill.hidden = false;
+    }
+
+    function closeDialog() {
+        isMinimized = false;
+        if (minimizedPill) minimizedPill.hidden = true;
+        discardWallpaperDraft();
+        discardThemeDraft();
+        closePickersInChat();
+        stopRoomPolling();
+        theaterCtrl.cleanupOnClose();
+        if (recorder.isRecording()) recorder.cancel();
+        if (isPaired) sendTypingHeartbeat(false, 'text');
+        if (typeof dialog.close === 'function' && dialog.open) dialog.close();
         else dialog.removeAttribute('open');
     }
 
-    closePairBtn?.addEventListener('click', closeDialog);
-    closeRoomBtn?.addEventListener('click', closeDialog);
+    async function openOrRestoreDialog({ maximize = null } = {}) {
+        isMinimized = false;
+        if (minimizedPill) minimizedPill.hidden = true;
+        if (typeof maximize === 'boolean') {
+            isMaximized = maximize;
+            try { localStorage.setItem('garden_pchat_maximized', isMaximized ? '1' : '0'); } catch (_) {}
+        }
+        syncMaximizeUI();
 
-    openBtn.addEventListener('click', async () => {
         if (!dialog.open) {
             if (typeof dialog.showModal === 'function') dialog.showModal();
             else dialog.setAttribute('open', '');
@@ -1147,13 +1648,33 @@ export function initPrivateChatSystem() {
         } else {
             showPairingView();
         }
+    }
+
+    syncMaximizeUI();
+
+    minimizePairBtn?.addEventListener('click', minimizeDialog);
+    minimizeRoomBtn?.addEventListener('click', minimizeDialog);
+    maximizePairBtn?.addEventListener('click', () => toggleMaximize());
+    maximizeRoomBtn?.addEventListener('click', () => toggleMaximize());
+    closePairBtn?.addEventListener('click', closeDialog);
+    closeRoomBtn?.addEventListener('click', closeDialog);
+
+    miniRestoreTrigger?.addEventListener('click', () => openOrRestoreDialog());
+    miniExpandBtn?.addEventListener('click', () => openOrRestoreDialog({ maximize: true }));
+    miniCloseBtn?.addEventListener('click', closeDialog);
+
+    dialog.addEventListener('cancel', (e) => {
+        e.preventDefault();
+        closeDialog();
     });
+
+    openBtn.addEventListener('click', () => openOrRestoreDialog());
 
     // Polling suave de fondo para mostrar badge de no leídos e indicador en línea junto a Estados
     bgStatusTimer = setInterval(async () => {
         if (dialog.open) return;
         const inicioVisible = !openBtn.closest('.screen')?.hidden;
-        if (!inicioVisible) return;
+        if (!inicioVisible && !isMinimized) return;
         try {
             const res = await fetch('/private-chat/status', { headers: { 'Accept': 'application/json' } });
             if (res.ok) {

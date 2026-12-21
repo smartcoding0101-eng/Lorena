@@ -22,7 +22,7 @@ import { initGamesHub } from './games-hub.js';
 import { initDedicationExperience } from './dedication-experience.js';
 import { initMaskedHeading } from './masked-heading.js';
 import { initHeroMotion } from './hero-motion.js';
-import { openStickerPicker, closeStickerPicker, positionReactionPalette } from './stickers-catalog.js';
+import { openStickerPicker, closeStickerPicker, positionReactionPalette, positionFloatingPickerInHost } from './stickers-catalog.js';
 import { createVoiceRecorderController, buildWhatsAppAudioBubble, formatAudioSeconds } from './voice-recorder.js';
 import { initPrivateChatSystem } from './private-chat.js';
 import '../css/private-chat-wallpaper.css';
@@ -5412,6 +5412,8 @@ function initGardenStatuses24h() {
 
     function closeStatusViewer() {
         closeCommentsDrawer({ resume: false });
+        if (emojiPickerEl) emojiPickerEl.hidden = true;
+        closeStickerPicker();
         const prevAudio = viewerAudioPlayerMount?.querySelector('.wa-voice-player')?._audioElement;
         if (prevAudio) prevAudio.pause();
         if (viewerVideo) {
@@ -5615,6 +5617,8 @@ function initGardenStatuses24h() {
 
     function openEmojiPickerFor(triggerBtn, targetInput) {
         if (!emojiPickerEl || !triggerBtn || !targetInput) return;
+        closeStickerPicker();
+
         if (!emojiPickerEl.hidden && activeEmojiTargetInput === targetInput) {
             emojiPickerEl.hidden = true;
             return;
@@ -5631,15 +5635,7 @@ function initGardenStatuses24h() {
         renderEmojiPickerGrid();
         emojiPickerEl.hidden = false;
 
-        const rect = triggerBtn.getBoundingClientRect();
-        const pickerW = Math.min(330, window.innerWidth - 20);
-        const pickerH = emojiPickerEl.offsetHeight || 280;
-        const left = Math.max(10, Math.min(window.innerWidth - pickerW - 10, rect.left));
-        const preferTop = rect.top - pickerH - 10;
-        const top = preferTop >= 10 ? preferTop : Math.min(window.innerHeight - pickerH - 10, rect.bottom + 8);
-        emojiPickerEl.style.width = `${pickerW}px`;
-        emojiPickerEl.style.left = `${left}px`;
-        emojiPickerEl.style.top = `${top}px`;
+        positionFloatingPickerInHost(emojiPickerEl, triggerBtn, hostDialog, 330);
     }
 
     document.querySelectorAll('.btn-emoji-picker-trigger').forEach((btn) => {
@@ -6087,6 +6083,7 @@ function initGardenStatuses24h() {
         setReplyMode(null);
         setEditMode(null);
         if (emojiPickerEl) emojiPickerEl.hidden = true;
+        closeStickerPicker();
         commentsDrawer.hidden = true;
         btnToggleComments?.setAttribute('aria-expanded', 'false');
         setCommentFeedback('');
@@ -6191,16 +6188,23 @@ function initGardenStatuses24h() {
         e.stopPropagation();
         const activeCard = getActiveCards()[currentIndex];
         const statusId = activeCard?.dataset.statusId;
-        const authorName = commentAuthorInput?.value?.trim() || '';
-        if (!statusId || !authorName) {
-            setCommentFeedback('Escribe tu nombre antes de enviar un sticker.', true);
-            commentAuthorInput?.focus();
-            return;
-        }
+        if (!statusId) return;
 
         openStickerPicker({
             triggerBtn: btnStatusChatSticker,
             onSelect: async (sticker) => {
+                const currentCard = getActiveCards()[currentIndex];
+                const currentStatusId = currentCard?.dataset.statusId || statusId;
+                const authorName = commentAuthorInput?.value?.trim() || '';
+                if (!currentStatusId || !authorName) {
+                    if (guestChip && commentAuthorInput && commentAuthorInput.type !== 'hidden') {
+                        guestChip.hidden = true;
+                        commentAuthorInput.hidden = false;
+                    }
+                    setCommentFeedback('Escribe tu nombre antes de enviar un sticker.', true);
+                    commentAuthorInput?.focus();
+                    return;
+                }
                 if (commentAuthorInput && commentAuthorInput.type !== 'hidden') {
                     localStorage.setItem('garden_status_comment_author', authorName);
                     syncGuestIdentityUI();
@@ -6212,7 +6216,7 @@ function initGardenStatuses24h() {
                 if (replyingToCommentId) fd.append('reply_to_id', String(replyingToCommentId));
 
                 try {
-                    const res = await fetch(`/garden-statuses/${statusId}/comments`, {
+                    const res = await fetch(`/garden-statuses/${currentStatusId}/comments`, {
                         method: 'POST',
                         headers: { 'X-CSRF-TOKEN': csrfToken, 'Accept': 'application/json' },
                         body: fd,
@@ -6223,11 +6227,15 @@ function initGardenStatuses24h() {
                             saveStoredEditToken(data.comment.id, data.edit_token);
                         }
                         setReplyMode(null);
-                        updateStatusCommentsCount(statusId, data.comments_count ?? 1);
-                        await loadCommentsForStatus(statusId, { silent: true });
+                        updateStatusCommentsCount(currentStatusId, data.comments_count ?? 1);
+                        await loadCommentsForStatus(currentStatusId, { silent: true });
                         commentsList.scrollTop = commentsList.scrollHeight;
+                    } else if (data?.message) {
+                        setCommentFeedback(data.message, true);
                     }
-                } catch (_) {}
+                } catch (_) {
+                    setCommentFeedback('Error al enviar sticker.', true);
+                }
             },
         });
     });

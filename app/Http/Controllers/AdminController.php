@@ -620,6 +620,8 @@ class AdminController extends Controller
             'allow_guest_statuses' => GardenSetting::getBool('allow_guest_statuses', true),
             'private_chat_pairing_configured' => (bool) GardenSetting::getValue('private_chat_pairing_password_hash'),
             'private_chat_password_version' => GardenSetting::getValue('private_chat_password_version', '1'),
+            'webrtc_turn_urls' => GardenSetting::getValue('webrtc_turn_urls', ''),
+            'webrtc_turn_username' => GardenSetting::getValue('webrtc_turn_username', ''),
         ]);
     }
 
@@ -632,6 +634,9 @@ class AdminController extends Controller
             'max_upload_size_mb' => 'sometimes|integer|min:1|max:500',
             'allow_guest_statuses' => 'sometimes|boolean',
             'private_chat_pairing_password' => 'nullable|string|min:4|max:100',
+            'webrtc_turn_urls' => 'nullable|string|max:500',
+            'webrtc_turn_username' => 'nullable|string|max:120',
+            'webrtc_turn_credential' => 'nullable|string|max:200',
         ]);
 
         if (array_key_exists('allow_guest_statuses', $validated)) {
@@ -642,6 +647,16 @@ class AdminController extends Controller
             GardenSetting::setValue('private_chat_pairing_password_hash', Hash::make($validated['private_chat_pairing_password']));
             $nextVer = ((int) (GardenSetting::getValue('private_chat_password_version', '1') ?? '1')) + 1;
             GardenSetting::setValue('private_chat_password_version', (string) $nextVer);
+        }
+
+        if (array_key_exists('webrtc_turn_urls', $validated)) {
+            GardenSetting::setValue('webrtc_turn_urls', trim((string) $validated['webrtc_turn_urls']));
+        }
+        if (array_key_exists('webrtc_turn_username', $validated)) {
+            GardenSetting::setValue('webrtc_turn_username', trim((string) $validated['webrtc_turn_username']));
+        }
+        if (! empty($validated['webrtc_turn_credential'])) {
+            GardenSetting::setValue('webrtc_turn_credential', trim((string) $validated['webrtc_turn_credential']));
         }
 
         $configPath = config_path('garden.php');

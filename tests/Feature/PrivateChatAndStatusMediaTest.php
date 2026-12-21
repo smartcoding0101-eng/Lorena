@@ -240,6 +240,56 @@ class PrivateChatAndStatusMediaTest extends TestCase
         $this->deleteJson('/private-chat/wallpaper')
             ->assertOk()
             ->assertJsonPath('wallpaper.url', null);
+
+        // Colores personales independientes por participante (admin vs invitado)
+        $this->postJson('/private-chat/theme', [
+            'own_bg' => '#nothex',
+        ])->assertStatus(422);
+
+        $this->postJson('/private-chat/theme', [
+            'own_bg' => '#1d4ed8',
+            'own_text' => '#ffffff',
+            'other_bg' => '#111827',
+            'other_text' => null,
+            'header_bg' => '#0f766e',
+            'bubble_alpha' => 0.85,
+        ])->assertOk()
+            ->assertJsonPath('theme.own_bg', '#1d4ed8')
+            ->assertJsonPath('theme.other_bg', '#111827')
+            ->assertJsonPath('theme.header_bg', '#0f766e')
+            ->assertJsonPath('theme.bubble_alpha', 0.85)
+            ->assertJsonPath('theme.is_custom', true);
+
+        // Admin conserva sus colores en messages
+        $this->getJson('/private-chat/messages')
+            ->assertOk()
+            ->assertJsonPath('theme.own_bg', '#1d4ed8');
+
+        // Invitado mantiene sus colores propios por defecto sin verse afectado por Admin
+        $this->withSession([])->postJson('/private-chat/pair', [
+            'password' => 'NuevaClave99',
+            'role' => 'guest',
+        ])->assertOk();
+
+        $this->getJson('/private-chat/messages')
+            ->assertOk()
+            ->assertJsonPath('theme.own_bg', '#be185d')
+            ->assertJsonPath('theme.is_custom', false);
+
+        // Invitado guarda su propio tema personal
+        $this->postJson('/private-chat/theme', [
+            'own_bg' => '#6d28d9',
+            'other_bg' => '#fff1f5',
+            'header_bg' => '#4c1d95',
+            'bubble_alpha' => 0.9,
+        ])->assertOk()
+            ->assertJsonPath('theme.own_bg', '#6d28d9');
+
+        // Invitado restaura por defecto
+        $this->deleteJson('/private-chat/theme')
+            ->assertOk()
+            ->assertJsonPath('theme.own_bg', '#be185d')
+            ->assertJsonPath('theme.is_custom', false);
     }
 
     public function test_home_renders_private_chat_playlist_search_and_status_voice_sticker_controls(): void
@@ -252,7 +302,17 @@ class PrivateChatAndStatusMediaTest extends TestCase
             ->assertSee('id="fmp-playlist-search"', false)
             ->assertSee('id="btn-open-private-chat"', false)
             ->assertSee('id="private-chat-dialog"', false)
+            ->assertSee('id="pchat-minimize-room-btn"', false)
+            ->assertSee('id="pchat-maximize-room-btn"', false)
+            ->assertSee('id="pchat-minimize-pair-btn"', false)
+            ->assertSee('id="pchat-maximize-pair-btn"', false)
+            ->assertSee('id="pchat-minimized-pill"', false)
             ->assertSee('id="pchat-wallpaper-btn"', false)
+            ->assertSee('id="pchat-theme-btn"', false)
+            ->assertSee('id="pchat-theme-panel"', false)
+            ->assertSee('id="pchat-theme-apply-btn"', false)
+            ->assertSee('id="pchat-wallpaper-apply-btn"', false)
+            ->assertSee('id="pchat-wallpaper-cancel-btn"', false)
             ->assertSee('id="btn-status-upload-sticker"', false)
             ->assertSee('id="btn-status-chat-voice"', false)
             ->assertSee('id="btn-status-chat-sticker"', false)

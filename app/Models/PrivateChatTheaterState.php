@@ -1,0 +1,62 @@
+<?php
+
+namespace App\Models;
+
+use Illuminate\Database\Eloquent\Model;
+
+class PrivateChatTheaterState extends Model
+{
+    protected $table = 'private_chat_theater_states';
+
+    public $incrementing = false;
+
+    protected $fillable = [
+        'id',
+        'mode',
+        'host_role',
+        'media_kind',
+        'media_url',
+        'media_title',
+        'rtc_session_token',
+        'is_playing',
+        'playback_position',
+        'playback_rate',
+        'state_updated_at',
+        'version',
+    ];
+
+    protected $casts = [
+        'is_playing' => 'boolean',
+        'playback_position' => 'float',
+        'playback_rate' => 'float',
+        'state_updated_at' => 'datetime',
+        'version' => 'integer',
+    ];
+
+    public static function singleton(): self
+    {
+        return static::query()->firstOrCreate(
+            ['id' => 1],
+            [
+                'mode' => 'idle',
+                'is_playing' => false,
+                'playback_position' => 0,
+                'playback_rate' => 1.0,
+                'version' => 1,
+            ]
+        );
+    }
+
+    public function currentEstimatedPosition(): float
+    {
+        $pos = (float) ($this->playback_position ?? 0);
+        if (! $this->is_playing || ! $this->state_updated_at) {
+            return max(0.0, $pos);
+        }
+
+        $elapsed = max(0.0, $this->state_updated_at->diffInMilliseconds(now(), false) / 1000.0);
+        $rate = max(0.25, min(3.0, (float) ($this->playback_rate ?? 1.0)));
+
+        return max(0.0, $pos + ($elapsed * $rate));
+    }
+}

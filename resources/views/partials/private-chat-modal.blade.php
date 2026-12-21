@@ -8,7 +8,11 @@
                     <span class="pchat-lock-icon">🔐</span>
                     <span>CHAT PRIVADO 1-A-1 · EMPAREJAMIENTO</span>
                 </div>
-                <button type="button" class="pchat-close-btn" id="pchat-close-pair-btn" aria-label="Cerrar chat privado">✕</button>
+                <div class="pchat-pair-actions">
+                    <button type="button" class="pchat-ctrl-btn pchat-pair-ctrl-btn" id="pchat-minimize-pair-btn" title="Minimizar chat" aria-label="Minimizar chat">—</button>
+                    <button type="button" class="pchat-ctrl-btn pchat-pair-ctrl-btn" id="pchat-maximize-pair-btn" title="Maximizar chat" aria-label="Maximizar chat" aria-pressed="false">⛶</button>
+                    <button type="button" class="pchat-close-btn" id="pchat-close-pair-btn" aria-label="Cerrar chat privado">✕</button>
+                </div>
             </header>
 
             <div class="pchat-pair-body">
@@ -70,11 +74,64 @@
                 </div>
                 <div class="pchat-room-actions">
                     <span class="pchat-role-chip" id="pchat-my-role-chip">Admin</span>
+                    <button type="button" class="pchat-ctrl-btn" id="pchat-theater-btn" title="Ver película juntos / Compartir pantalla" aria-label="Cine y compartir pantalla">🎬</button>
+                    <button type="button" class="pchat-ctrl-btn" id="pchat-theme-btn" title="Mis colores del chat (personal)" aria-label="Personalizar colores del chat">🎨</button>
                     <button type="button" class="pchat-ctrl-btn" id="pchat-wallpaper-btn" title="Cambiar fondo del chat" aria-label="Cambiar imagen de fondo">🖼️</button>
                     <button type="button" class="pchat-ctrl-btn" id="pchat-unpair-btn" title="Bloquear chat / Cerrar sesión de emparejamiento" aria-label="Bloquear chat">🔒</button>
+                    <button type="button" class="pchat-ctrl-btn" id="pchat-minimize-room-btn" title="Minimizar chat" aria-label="Minimizar chat">—</button>
+                    <button type="button" class="pchat-ctrl-btn" id="pchat-maximize-room-btn" title="Maximizar chat" aria-label="Maximizar chat" aria-pressed="false">⛶</button>
                     <button type="button" class="pchat-ctrl-btn" id="pchat-close-room-btn" title="Cerrar ventana" aria-label="Cerrar ventana">✕</button>
                 </div>
             </header>
+
+            <!-- Panel Selector: Cine Sincronizado (Watch Party) y Compartir Pantalla -->
+            <div class="pchat-theater-panel" id="pchat-theater-panel" hidden>
+                <div class="pchat-wp-row">
+                    <div class="pchat-wp-info">
+                        <strong>🎬 Ver Película Juntos & Pantalla en Vivo</strong>
+                        <small>Cine sincronizado (PC y móvil) o pantalla compartida WebRTC</small>
+                    </div>
+                    <button type="button" class="pchat-ctx-close" id="pchat-theater-panel-close" aria-label="Cerrar panel de cine">✕</button>
+                </div>
+
+                <form id="pchat-theater-wp-form" class="pchat-theater-wp-form">
+                    <input type="url" id="pchat-theater-url-input" class="pchat-theater-input" placeholder="Pega enlace de YouTube o URL directa de video .mp4..." required>
+                    <input type="text" id="pchat-theater-title-input" class="pchat-theater-input is-title" maxlength="120" placeholder="Título (opcional)">
+                    <button type="submit" class="pchat-theater-primary-btn">🍿 Ver juntos</button>
+                </form>
+
+                <div class="pchat-theater-rtc-row">
+                    <button type="button" class="pchat-theater-rtc-btn" id="pchat-btn-share-screen" title="Capturar pantalla o pestaña con audio (PC/Laptop)">🖥️ Compartir Pantalla (PC)</button>
+                    <label class="pchat-theater-rtc-btn is-secondary" title="Transmitir un video guardado en tu dispositivo en vivo">
+                        <span>📱 Transmitir video local</span>
+                        <input type="file" id="pchat-local-stream-input" accept="video/mp4,video/webm,video/quicktime" hidden>
+                    </label>
+                </div>
+            </div>
+
+            <!-- Visor Integrado de Cine / Transmisión en Vivo encima del chat -->
+            <div class="pchat-theater-dock" id="pchat-theater-dock" hidden>
+                <div class="pchat-theater-dock-bar">
+                    <div class="pchat-theater-dock-meta">
+                        <strong id="pchat-theater-dock-title">🎬 Cine Compartido</strong>
+                        <small id="pchat-theater-dock-status">Listo</small>
+                    </div>
+                    <div class="pchat-theater-dock-actions">
+                        <button type="button" class="pchat-dock-btn" id="pchat-theater-fullscreen-btn" title="Pantalla completa">⛶</button>
+                        <button type="button" class="pchat-dock-btn is-stop" id="pchat-theater-stop-btn" title="Cerrar sala para ambos">✕ Terminar</button>
+                    </div>
+                </div>
+                <div class="pchat-theater-viewport" id="pchat-theater-viewport">
+                    <div id="pchat-theater-yt-wrap" class="pchat-theater-yt-wrap" hidden></div>
+                    <video id="pchat-theater-wp-video" class="pchat-theater-video" controls playsinline hidden></video>
+                    <video id="pchat-theater-rtc-video" class="pchat-theater-video" controls playsinline autoplay hidden></video>
+                    <video id="pchat-theater-local-src" hidden playsinline></video>
+                    <div class="pchat-theater-rtc-join" id="pchat-theater-rtc-join" hidden>
+                        <span>📡 Transmisión en vivo disponible</span>
+                        <button type="button" class="pchat-theater-primary-btn" id="pchat-theater-rtc-join-btn">▶ Unirse y ver con audio</button>
+                    </div>
+                </div>
+            </div>
 
             <!-- Panel Configurable de Fondo de Pantalla del Chat -->
             <div class="pchat-wallpaper-panel" id="pchat-wallpaper-panel" hidden>
@@ -99,6 +156,88 @@
                         <input type="range" id="pchat-wallpaper-dim" min="0" max="0.80" step="0.05" value="0.25">
                     </div>
                     <button type="button" class="pchat-wp-clear-btn" id="pchat-wallpaper-clear" hidden>🗑️ Quitar</button>
+                </div>
+                <div class="pchat-wp-apply-bar" id="pchat-wallpaper-apply-bar" hidden>
+                    <span class="pchat-wp-draft-note">Vista previa sin guardar</span>
+                    <div class="pchat-wp-apply-actions">
+                        <button type="button" class="pchat-wp-cancel-btn" id="pchat-wallpaper-cancel-btn">↩ Cancelar</button>
+                        <button type="button" class="pchat-wp-apply-btn" id="pchat-wallpaper-apply-btn">✔ Aplicar cambios de fondo</button>
+                    </div>
+                </div>
+            </div>
+
+            <!-- Panel Personal de Colores del Chat (Solo vista individual) -->
+            <div class="pchat-theme-panel" id="pchat-theme-panel" hidden>
+                <div class="pchat-wp-row">
+                    <div class="pchat-wp-info">
+                        <strong>🎨 Mis colores del chat</strong>
+                        <small>Personal: solo se aplica en tu vista, no cambia la del otro</small>
+                    </div>
+                    <button type="button" class="pchat-ctx-close" id="pchat-theme-close" aria-label="Cerrar panel de colores">✕</button>
+                </div>
+
+                <div class="pchat-theme-presets" role="group" aria-label="Paletas rápidas de colores">
+                    <button type="button" class="pchat-theme-preset-btn" data-preset-own="#be185d" data-preset-other="#ffffff" data-preset-header="#be185d" data-preset-alpha="1">🌹 Rosa</button>
+                    <button type="button" class="pchat-theme-preset-btn" data-preset-own="#0f766e" data-preset-other="#ffffff" data-preset-header="#065f46" data-preset-alpha="1">💚 WhatsApp</button>
+                    <button type="button" class="pchat-theme-preset-btn" data-preset-own="#6d28d9" data-preset-other="#1f1635" data-preset-header="#4c1d95" data-preset-alpha="0.95">💜 Noche</button>
+                    <button type="button" class="pchat-theme-preset-btn" data-preset-own="#1d4ed8" data-preset-other="#eff6ff" data-preset-header="#1e40af" data-preset-alpha="1">💙 Azul</button>
+                    <button type="button" class="pchat-theme-preset-btn" data-preset-own="#334155" data-preset-other="#111827" data-preset-header="#0f172a" data-preset-alpha="0.92">🖤 Oscuro</button>
+                    <button type="button" class="pchat-theme-preset-btn" data-preset-own="#f472b6" data-preset-other="#fff1f5" data-preset-header="#db2777" data-preset-alpha="0.92">🌸 Pastel</button>
+                </div>
+
+                <div class="pchat-theme-pickers-grid">
+                    <div class="pchat-theme-picker-card">
+                        <span class="pchat-theme-card-label">Mis textos</span>
+                        <div class="pchat-theme-inputs-row">
+                            <label class="pchat-color-chip" title="Color de fondo de tus mensajes">
+                                <span>Fondo</span>
+                                <input type="color" id="pchat-theme-own-bg" value="#be185d">
+                            </label>
+                            <label class="pchat-color-chip" title="Color de letra de tus mensajes">
+                                <span>Letra</span>
+                                <input type="color" id="pchat-theme-own-text" value="#ffffff">
+                            </label>
+                            <button type="button" class="pchat-text-auto-btn is-active" id="pchat-theme-own-auto" title="Contraste automático legible">Auto</button>
+                        </div>
+                    </div>
+
+                    <div class="pchat-theme-picker-card">
+                        <span class="pchat-theme-card-label">Recibidos</span>
+                        <div class="pchat-theme-inputs-row">
+                            <label class="pchat-color-chip" title="Color de fondo de mensajes recibidos">
+                                <span>Fondo</span>
+                                <input type="color" id="pchat-theme-other-bg" value="#ffffff">
+                            </label>
+                            <label class="pchat-color-chip" title="Color de letra de mensajes recibidos">
+                                <span>Letra</span>
+                                <input type="color" id="pchat-theme-other-text" value="#1f2937">
+                            </label>
+                            <button type="button" class="pchat-text-auto-btn is-active" id="pchat-theme-other-auto" title="Contraste automático legible">Auto</button>
+                        </div>
+                    </div>
+
+                    <div class="pchat-theme-picker-card is-wide">
+                        <span class="pchat-theme-card-label">Cabecera y opacidad</span>
+                        <div class="pchat-theme-inputs-row">
+                            <label class="pchat-color-chip" title="Color de cabecera y botón enviar">
+                                <span>Cabecera</span>
+                                <input type="color" id="pchat-theme-header-bg" value="#be185d">
+                            </label>
+                            <div class="pchat-wp-dim-wrap">
+                                <label for="pchat-theme-alpha">Opacidad</label>
+                                <input type="range" id="pchat-theme-alpha" min="0.55" max="1" step="0.05" value="1">
+                            </div>
+                            <button type="button" class="pchat-wp-clear-btn" id="pchat-theme-reset-btn" title="Volver a colores originales">↺ Original</button>
+                        </div>
+                    </div>
+                </div>
+
+                <div class="pchat-wp-apply-bar" id="pchat-theme-apply-bar" hidden>
+                    <span class="pchat-wp-draft-note">Vista previa personal sin guardar</span>
+                    <div class="pchat-wp-apply-actions">
+                        <button type="button" class="pchat-wp-cancel-btn" id="pchat-theme-cancel-btn">↩ Cancelar</button>
+                        <button type="button" class="pchat-wp-apply-btn" id="pchat-theme-apply-btn">✔ Aplicar mis colores</button>
+                    </div>
                 </div>
             </div>
 
@@ -177,3 +316,19 @@
         </div>
     </div>
 </dialog>
+
+<!-- Píldora flotante cuando el Chat Privado está minimizado -->
+<div class="pchat-minimized-pill" id="pchat-minimized-pill" hidden role="region" aria-label="Chat privado minimizado">
+    <button type="button" class="pchat-mini-restore-trigger" id="pchat-mini-restore-trigger" title="Restaurar chat privado">
+        <span class="pchat-mini-avatar" id="pchat-mini-avatar">💬</span>
+        <span class="pchat-mini-info">
+            <strong id="pchat-mini-title">Chat Privado</strong>
+            <small id="pchat-mini-subtitle">Toca para abrir</small>
+        </span>
+        <span class="pchat-mini-badge" id="pchat-mini-badge" hidden>0</span>
+    </button>
+    <div class="pchat-mini-controls">
+        <button type="button" class="pchat-mini-btn" id="pchat-mini-expand-btn" title="Maximizar chat" aria-label="Maximizar chat">⛶</button>
+        <button type="button" class="pchat-mini-btn is-close" id="pchat-mini-close-btn" title="Cerrar chat" aria-label="Cerrar chat">✕</button>
+    </div>
+</div>

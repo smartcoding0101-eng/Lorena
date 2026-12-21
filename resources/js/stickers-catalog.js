@@ -181,9 +181,51 @@ function renderStickerGrid(picker) {
     });
 }
 
+export function positionFloatingPickerInHost(picker, triggerBtn, hostEl = document.body, preferredWidth = 340) {
+    if (!picker || !triggerBtn) return;
+
+    const trigRect = triggerBtn.getBoundingClientRect();
+    const useHostBounds = hostEl && hostEl !== document.body && typeof hostEl.getBoundingClientRect === 'function';
+    const hostRect = useHostBounds ? hostEl.getBoundingClientRect() : null;
+
+    const minBoundLeft = hostRect && hostRect.width > 0 ? Math.max(8, hostRect.left + 8) : 8;
+    const maxBoundRight = hostRect && hostRect.width > 0
+        ? Math.min(window.innerWidth - 8, hostRect.right - 8)
+        : window.innerWidth - 8;
+    const minBoundTop = hostRect && hostRect.height > 0 ? Math.max(8, hostRect.top + 8) : 8;
+    const maxBoundBottom = hostRect && hostRect.height > 0
+        ? Math.min(window.innerHeight - 8, hostRect.bottom - 8)
+        : window.innerHeight - 8;
+
+    const availW = Math.max(220, maxBoundRight - minBoundLeft);
+    const width = Math.min(preferredWidth, availW);
+    picker.style.width = `${Math.round(width)}px`;
+
+    const height = picker.offsetHeight || 300;
+    const desiredLeft = Math.max(minBoundLeft, Math.min(maxBoundRight - width, trigRect.left));
+    const preferTop = trigRect.top - height - 10;
+    const desiredTop = preferTop >= minBoundTop
+        ? preferTop
+        : Math.max(minBoundTop, Math.min(maxBoundBottom - height, trigRect.bottom + 8));
+
+    // Normalizar respecto al bloque contenedor real de position:fixed (por si <dialog> tiene transform o backdrop-filter)
+    picker.style.position = 'fixed';
+    picker.style.left = '0px';
+    picker.style.top = '0px';
+    picker.style.right = 'auto';
+    picker.style.bottom = 'auto';
+    const originRect = picker.getBoundingClientRect();
+
+    picker.style.left = `${Math.round(desiredLeft - originRect.left)}px`;
+    picker.style.top = `${Math.round(desiredTop - originRect.top)}px`;
+}
+
 export function openStickerPicker({ triggerBtn, onSelect }) {
     const picker = ensureStickerPickerDOM();
     if (!picker || !triggerBtn) return;
+
+    const emojiPicker = document.getElementById('garden-emoji-picker');
+    if (emojiPicker) emojiPicker.hidden = true;
 
     if (!picker.hidden && sharedActiveAnchorBtn === triggerBtn) {
         picker.hidden = true;
@@ -203,16 +245,7 @@ export function openStickerPicker({ triggerBtn, onSelect }) {
     renderStickerGrid(picker);
     picker.hidden = false;
 
-    const rect = triggerBtn.getBoundingClientRect();
-    const width = Math.min(340, window.innerWidth - 20);
-    const height = picker.offsetHeight || 320;
-    const left = Math.max(10, Math.min(window.innerWidth - width - 10, rect.left));
-    const preferTop = rect.top - height - 10;
-    const top = preferTop >= 10 ? preferTop : Math.min(window.innerHeight - height - 10, rect.bottom + 8);
-
-    picker.style.width = `${width}px`;
-    picker.style.left = `${left}px`;
-    picker.style.top = `${top}px`;
+    positionFloatingPickerInHost(picker, triggerBtn, hostDialog, 340);
 }
 
 export function closeStickerPicker() {

@@ -1310,6 +1310,29 @@
                                 </div>
                             </div>
 
+                            <div class="ap-divider"><span>✿</span></div>
+
+                            <div class="ap-form-section">
+                                <div class="ap-section-label">
+                                    <span class="ap-section-icon">📡</span>
+                                    <span>Compartir Pantalla WebRTC · Servidor TURN Opcional (4G/5G)</span>
+                                </div>
+                                <div class="ap-field-group">
+                                    <div class="ap-field ap-field-full">
+                                        <label class="ap-label" for="setting-webrtc-turn-urls">URLs TURN (opcional, ej. turn:global.relay.metered.ca:80)</label>
+                                        <input class="ap-input" type="text" id="setting-webrtc-turn-urls" name="webrtc_turn_urls" maxlength="500" placeholder="Opcional: solo si usan datos móviles estrictos donde P2P no conecte">
+                                    </div>
+                                    <div class="ap-field">
+                                        <label class="ap-label" for="setting-webrtc-turn-username">Usuario TURN</label>
+                                        <input class="ap-input" type="text" id="setting-webrtc-turn-username" name="webrtc_turn_username" maxlength="120" autocomplete="off">
+                                    </div>
+                                    <div class="ap-field">
+                                        <label class="ap-label" for="setting-webrtc-turn-credential">Contraseña / Credencial TURN</label>
+                                        <input class="ap-input" type="password" id="setting-webrtc-turn-credential" name="webrtc_turn_credential" maxlength="200" placeholder="Déjalo vacío para mantener actual" autocomplete="new-password">
+                                    </div>
+                                </div>
+                            </div>
+
                             <div class="ap-actions">
                                 <button class="ap-btn-primary" type="submit">🌸 Guardar configuración</button>
                             </div>

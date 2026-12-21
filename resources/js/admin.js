@@ -1022,6 +1022,10 @@ export function initializeAdminSystem() {
             form.quiz_rate_limit_window.value = data.quiz_rate_limit_window || 1;
             form.quiz_questions_required.value = data.quiz_questions_required || 10;
             form.max_upload_size_mb.value = data.max_upload_size_mb || 100;
+            const turnUrlsEl = form.querySelector('#setting-webrtc-turn-urls');
+            if (turnUrlsEl) turnUrlsEl.value = data.webrtc_turn_urls || '';
+            const turnUserEl = form.querySelector('#setting-webrtc-turn-username');
+            if (turnUserEl) turnUserEl.value = data.webrtc_turn_username || '';
             const guestToggle = form.querySelector('#setting-allow-guest-statuses');
             if (guestToggle) {
                 guestToggle.checked = data.allow_guest_statuses !== false;
@@ -1047,9 +1051,17 @@ export function initializeAdminSystem() {
                 if (newChatPwd) {
                     payload.private_chat_pairing_password = newChatPwd;
                 }
+                payload.webrtc_turn_urls = String(formData.get('webrtc_turn_urls') || '').trim();
+                payload.webrtc_turn_username = String(formData.get('webrtc_turn_username') || '').trim();
+                const turnCred = String(formData.get('webrtc_turn_credential') || '').trim();
+                if (turnCred) {
+                    payload.webrtc_turn_credential = turnCred;
+                }
                 await apiRequest('/admin/settings', 'PUT', payload);
                 const pwdEl = settingsForm.querySelector('#setting-private-chat-password');
                 if (pwdEl) pwdEl.value = '';
+                const turnCredEl = settingsForm.querySelector('#setting-webrtc-turn-credential');
+                if (turnCredEl) turnCredEl.value = '';
                 notify('Configuración global del jardín guardada 🌸');
             } catch (_) {}
         };

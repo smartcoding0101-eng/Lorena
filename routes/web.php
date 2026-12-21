@@ -303,5 +303,32 @@ Route::prefix('private-chat')->name('private-chat.')->group(function () {
     Route::delete('/wallpaper', [\App\Http\Controllers\PrivateChatController::class, 'destroyWallpaper'])
         ->middleware('throttle:20,1')
         ->name('wallpaper.destroy');
+    Route::post('/theme', [\App\Http\Controllers\PrivateChatController::class, 'updateTheme'])
+        ->middleware('throttle:30,1')
+        ->name('theme.update');
+    Route::delete('/theme', [\App\Http\Controllers\PrivateChatController::class, 'destroyTheme'])
+        ->middleware('throttle:20,1')
+        ->name('theme.destroy');
+
+    // ── Cine Sincronizado (Watch Party) y Compartir Pantalla WebRTC ──
+    Route::get('/theater/state', [\App\Http\Controllers\PrivateChatTheaterController::class, 'state'])->name('theater.state');
+    Route::post('/theater/watch-party', [\App\Http\Controllers\PrivateChatTheaterController::class, 'startWatchParty'])
+        ->middleware('throttle:30,1')
+        ->name('theater.watch-party');
+    Route::post('/theater/sync', [\App\Http\Controllers\PrivateChatTheaterController::class, 'syncWatchParty'])
+        ->middleware('throttle:90,1')
+        ->name('theater.sync');
+    Route::post('/theater/screen-share', [\App\Http\Controllers\PrivateChatTheaterController::class, 'startScreenShare'])
+        ->middleware('throttle:20,1')
+        ->name('theater.screen-share');
+    Route::post('/theater/stop', [\App\Http\Controllers\PrivateChatTheaterController::class, 'stopTheater'])
+        ->middleware('throttle:30,1')
+        ->name('theater.stop');
+    Route::post('/rtc/signal', [\App\Http\Controllers\PrivateChatTheaterController::class, 'sendSignal'])
+        ->middleware('throttle:180,1')
+        ->name('rtc.signal');
+    Route::get('/rtc/poll', [\App\Http\Controllers\PrivateChatTheaterController::class, 'pollSignals'])
+        ->middleware('throttle:180,1')
+        ->name('rtc.poll');
 });
 
