@@ -349,6 +349,19 @@
             </footer>
         </div>
     </div>
+
+    <!-- Confirmación al intentar salir con el botón Atrás del celular -->
+    <div class="pchat-exit-confirm-overlay" id="pchat-exit-confirm-overlay" hidden role="alertdialog" aria-modal="true" aria-labelledby="pchat-exit-confirm-title">
+        <div class="pchat-exit-confirm-card">
+            <div class="pchat-exit-confirm-icon" aria-hidden="true">💬</div>
+            <h4 id="pchat-exit-confirm-title">¿Desea salir del chat?</h4>
+            <p id="pchat-exit-confirm-desc">Si sales ahora, se cerrará la ventana del chat privado.</p>
+            <div class="pchat-exit-confirm-actions">
+                <button type="button" class="pchat-exit-btn-no" id="pchat-exit-confirm-no">No, quedarme</button>
+                <button type="button" class="pchat-exit-btn-yes" id="pchat-exit-confirm-yes">Sí, salir</button>
+            </div>
+        </div>
+    </div>
 </dialog>
 
 <!-- Píldora flotante cuando el Chat Privado está minimizado -->

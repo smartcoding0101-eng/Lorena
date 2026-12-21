@@ -86,6 +86,13 @@ export function initPrivateChatSystem() {
     const miniBadgeEl = document.getElementById('pchat-mini-badge');
     const miniExpandBtn = document.getElementById('pchat-mini-expand-btn');
     const miniCloseBtn = document.getElementById('pchat-mini-close-btn');
+    const exitConfirmOverlay = document.getElementById('pchat-exit-confirm-overlay');
+    const exitConfirmDesc = document.getElementById('pchat-exit-confirm-desc');
+    const exitConfirmNoBtn = document.getElementById('pchat-exit-confirm-no');
+    const exitConfirmYesBtn = document.getElementById('pchat-exit-confirm-yes');
+    const theaterPanelEl = document.getElementById('pchat-theater-panel');
+    const theaterDockEl = document.getElementById('pchat-theater-dock');
+    const voiceCallBarEl = document.getElementById('pchat-voice-call-bar');
     const historyBar = document.getElementById('pchat-history-bar');
     const loadOlderBtn = document.getElementById('pchat-load-older-btn');
     const messagesList = document.getElementById('pchat-messages-list');
@@ -1756,12 +1763,14 @@ export function initPrivateChatSystem() {
     }
 
     function minimizeDialog() {
+        closeExitConfirm();
         closePickersInChat();
         if (recorder.isRecording()) recorder.cancel();
         if (isPaired) sendTypingHeartbeat(false, 'text');
         isMinimized = true;
         if (typeof dialog.close === 'function' && dialog.open) dialog.close();
         else dialog.removeAttribute('open');
+        releaseChatHistoryGuard();
         updateMinimizedSubtitle();
         if (miniBadgeEl) {
             miniBadgeEl.textContent = String(lastUnreadCount);
@@ -1771,6 +1780,7 @@ export function initPrivateChatSystem() {
     }
 
     function closeDialog() {
+        closeExitConfirm();
         isMinimized = false;
         if (minimizedPill) minimizedPill.hidden = true;
         discardWallpaperDraft();
@@ -1783,9 +1793,11 @@ export function initPrivateChatSystem() {
         if (isPaired) sendTypingHeartbeat(false, 'text');
         if (typeof dialog.close === 'function' && dialog.open) dialog.close();
         else dialog.removeAttribute('open');
+        releaseChatHistoryGuard();
     }
 
     async function openOrRestoreDialog({ maximize = null } = {}) {
+        closeExitConfirm();
         isMinimized = false;
         if (minimizedPill) minimizedPill.hidden = true;
         if (typeof maximize === 'boolean') {
@@ -1798,6 +1810,7 @@ export function initPrivateChatSystem() {
             if (typeof dialog.showModal === 'function') dialog.showModal();
             else dialog.setAttribute('open', '');
         }
+        pushChatHistoryGuard();
         try {
             const res = await fetch('/private-chat/status', { headers: { 'Accept': 'application/json' } });
             if (res.ok) {
@@ -1973,14 +1986,122 @@ export function initPrivateChatSystem() {
     miniExpandBtn?.addEventListener('click', () => openOrRestoreDialog({ maximize: true }));
     miniCloseBtn?.addEventListener('click', closeDialog);
 
-    dialog.addEventListener('cancel', (e) => {
-        e.preventDefault();
-        // En móvil, si el usuario toca Atrás mientras escribe, solo ocultar teclado sin sacarlo del chat
-        if (document.activeElement && dialog.contains(document.activeElement) && document.activeElement.matches('input, textarea')) {
-            document.activeElement.blur();
+    // ── Protección del botón Atrás del celular (evitar cierre accidental) ──────
+    let hasHistoryGuard = false;
+    let ignoringNextPopstate = false;
+
+    function pushChatHistoryGuard() {
+        if (hasHistoryGuard) return;
+        try {
+            const baseState = (window.history.state && typeof window.history.state === 'object')
+                ? { ...window.history.state }
+                : {};
+            baseState.pchatGuard = true;
+            window.history.pushState(baseState, '', window.location.href);
+            hasHistoryGuard = true;
+        } catch (_) {}
+    }
+
+    function releaseChatHistoryGuard() {
+        if (!hasHistoryGuard) return;
+        hasHistoryGuard = false;
+        ignoringNextPopstate = true;
+        try {
+            window.history.back();
+        } catch (_) {
+            ignoringNextPopstate = false;
+        }
+    }
+
+    function closeExitConfirm() {
+        if (exitConfirmOverlay) exitConfirmOverlay.hidden = true;
+    }
+
+    function openExitConfirm() {
+        if (!exitConfirmOverlay) {
+            closeDialog();
             return;
         }
-        closeDialog();
+        const hasLiveActivity = (voiceCallBarEl && !voiceCallBarEl.hidden)
+            || (theaterDockEl && !theaterDockEl.hidden);
+        if (exitConfirmDesc) {
+            exitConfirmDesc.textContent = hasLiveActivity
+                ? 'Hay una llamada o transmisión activa; si sales ahora, se detendrá.'
+                : 'Si sales ahora, se cerrará la ventana del chat privado.';
+        }
+        exitConfirmOverlay.hidden = false;
+        exitConfirmNoBtn?.focus();
+    }
+
+    function closeTopSubpanelIfAny() {
+        if (exitConfirmOverlay && !exitConfirmOverlay.hidden) {
+            closeExitConfirm();
+            return true;
+        }
+        if (document.activeElement && dialog.contains(document.activeElement) && document.activeElement.matches('input, textarea')) {
+            document.activeElement.blur();
+            return true;
+        }
+        const stickerPop = document.getElementById('garden-sticker-picker');
+        const emojiPop = document.getElementById('garden-emoji-picker');
+        const reactPalette = document.getElementById('garden-reaction-palette');
+        if ((stickerPop && !stickerPop.hidden) || (emojiPop && !emojiPop.hidden) || (reactPalette && !reactPalette.hidden)) {
+            closePickersInChat();
+            if (reactPalette) reactPalette.hidden = true;
+            return true;
+        }
+        if (theaterPanelEl && !theaterPanelEl.hidden) {
+            theaterPanelEl.hidden = true;
+            return true;
+        }
+        if (wallpaperPanel && !wallpaperPanel.hidden) {
+            discardWallpaperDraft();
+            wallpaperPanel.hidden = true;
+            return true;
+        }
+        if (themePanel && !themePanel.hidden) {
+            discardThemeDraft();
+            themePanel.hidden = true;
+            return true;
+        }
+        if (editBanner && !editBanner.hidden) {
+            clearEdit();
+            return true;
+        }
+        if (replyBanner && !replyBanner.hidden) {
+            clearReply();
+            return true;
+        }
+        return false;
+    }
+
+    function handleMobileBackAttempt() {
+        if (!dialog.open) return;
+        pushChatHistoryGuard();
+        if (closeTopSubpanelIfAny()) return;
+        openExitConfirm();
+    }
+
+    exitConfirmNoBtn?.addEventListener('click', closeExitConfirm);
+    exitConfirmYesBtn?.addEventListener('click', closeDialog);
+    exitConfirmOverlay?.addEventListener('click', (e) => {
+        if (e.target === exitConfirmOverlay) closeExitConfirm();
+    });
+
+    dialog.addEventListener('cancel', (e) => {
+        e.preventDefault();
+        handleMobileBackAttempt();
+    });
+
+    window.addEventListener('popstate', () => {
+        if (ignoringNextPopstate) {
+            ignoringNextPopstate = false;
+            return;
+        }
+        if (dialog.open && hasHistoryGuard) {
+            hasHistoryGuard = false;
+            handleMobileBackAttempt();
+        }
     });
 
     openBtn.addEventListener('click', () => openOrRestoreDialog());

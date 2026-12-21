@@ -1410,3 +1410,92 @@
 .statuses-install-app-btn[hidden] {
     display: none !important;
 }
+
+/* ── Confirmación al salir del chat con botón Atrás ───────────────────────── */
+.pchat-exit-confirm-overlay {
+    position: absolute;
+    inset: 0;
+    z-index: 60;
+    background: rgba(15, 6, 12, 0.62);
+    backdrop-filter: blur(4px);
+    -webkit-backdrop-filter: blur(4px);
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    padding: 18px;
+}
+
+.pchat-exit-confirm-overlay[hidden] {
+    display: none !important;
+}
+
+.pchat-exit-confirm-card {
+    width: min(320px, 100%);
+    background: #ffffff;
+    color: #1f2937;
+    border: 1.5px solid rgba(219, 39, 119, 0.25);
+    border-radius: 18px;
+    padding: 20px 18px 16px;
+    text-align: center;
+    box-shadow: 0 18px 42px rgba(0, 0, 0, 0.34);
+}
+
+.pchat-exit-confirm-icon {
+    width: 44px;
+    height: 44px;
+    margin: 0 auto 10px;
+    border-radius: 999px;
+    background: linear-gradient(135deg, #fce7f3, #fbcfe8);
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    font-size: 22px;
+}
+
+.pchat-exit-confirm-card h4 {
+    margin: 0 0 6px;
+    font-size: 16px;
+    font-weight: 800;
+    color: #831843;
+}
+
+.pchat-exit-confirm-card p {
+    margin: 0 0 16px;
+    font-size: 12.5px;
+    line-height: 1.45;
+    color: #4b5563;
+}
+
+.pchat-exit-confirm-actions {
+    display: flex;
+    gap: 10px;
+    justify-content: center;
+}
+
+.pchat-exit-btn-no,
+.pchat-exit-btn-yes {
+    flex: 1;
+    border-radius: 999px;
+    padding: 9px 12px;
+    font-size: 13px;
+    font-weight: 800;
+    cursor: pointer;
+    border: none;
+    transition: transform 0.12s ease, opacity 0.12s ease;
+}
+
+.pchat-exit-btn-no {
+    background: #fdf2f8;
+    color: #9d174d;
+    border: 1.5px solid rgba(219, 39, 119, 0.32);
+}
+
+.pchat-exit-btn-yes {
+    background: linear-gradient(135deg, #db2777, #be185d);
+    color: #ffffff;
+}
+
+.pchat-exit-btn-no:active,
+.pchat-exit-btn-yes:active {
+    transform: scale(0.97);
+}

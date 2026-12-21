@@ -25,7 +25,7 @@
     "src": "resources/images/floral-puzzle.svg"
   },
   "resources/js/app.js": {
-    "file": "assets/app-CgdVDjzx.js",
+    "file": "assets/app-Bv0CoTb1.js",
     "name": "app",
     "src": "resources/js/app.js",
     "isEntry": true,
@@ -38,7 +38,7 @@
       "resources/js/sultana-platformer.js"
     ],
     "css": [
-      "assets/app-CYCCIgm4.css"
+      "assets/app-DGKJbQnE.css"
     ]
   },
   "resources/js/sultana-garden.js": {
