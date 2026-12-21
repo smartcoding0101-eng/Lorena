@@ -50,6 +50,20 @@ class PrivateChatTheaterTest extends TestCase
             ->assertJsonPath('theater.playback_position', 142.5)
             ->assertJsonPath('theater.playback_rate', 1.25);
 
+        // Al finalizar el video vuelve a 0:00 en pausa sin seguir sumando segundos infinitos
+        $this->postJson('/private-chat/theater/sync', [
+            'is_playing' => false,
+            'playback_position' => 0,
+            'playback_rate' => 1.0,
+        ])->assertOk()
+            ->assertJsonPath('theater.is_playing', false)
+            ->assertJsonPath('theater.playback_position', 0);
+
+        $this->getJson('/private-chat/theater/state')
+            ->assertOk()
+            ->assertJsonPath('theater.is_playing', false)
+            ->assertJsonPath('theater.playback_position', 0);
+
         // Se refleja automáticamente en el poll de mensajes del chat
         $this->getJson('/private-chat/messages')
             ->assertOk()
