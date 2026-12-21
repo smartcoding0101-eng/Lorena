@@ -39,6 +39,7 @@ export function createPrivateChatTheaterController({ getCsrf, getMyRole, setFeed
     let ytCurrentVideoId = null;
     let ytMountingVideoId = null;
     let ytAutoplayCheckTimer = null;
+    let ytAutoplayMutedFallback = false;
     let ytKnownState = -1; // 0=ended, 1=playing, 2=paused, 3=buffering
     let ytApiReadyPromise = null;
     let ytPlayerInstance = null;
@@ -46,14 +47,42 @@ export function createPrivateChatTheaterController({ getCsrf, getMyRole, setFeed
     let ytLastSampleTime = 0;
     let ytLastSampleTs = 0;
     let ytPendingSeekAfterBuffer = null;
-    let ytSuppressedTargetPos = null;
+    let ytLastProgPlayAt = 0;
+    let ytPlayingSinceProgPlay = false;
+    let ytSeekLeadSec = 0.35; // adelanto adaptativo al buscar (compensa el buffering tras el seek)
+    let pendingLeadCalibration = null;
     let lastSyncedVersion = 0;
-    let localSyncCooldownUntil = 0;
     let suppressRemoteSyncEventsUntil = 0;
     let lastSyncSentAt = 0;
     let trailingSyncTimer = null;
     let pendingSyncPayload = null;
+    let inFlightSyncPayload = null;
     let isSyncInFlight = false;
+
+    // Control de versiones: descartar respuestas viejas/fuera de orden (causaban saltos hacia atrás)
+    let highestSeenVersion = 0;
+    let lastAcceptedServerMs = 0;
+
+    // Reloj compartido estilo NTP: offset entre el reloj local y el del servidor
+    const clockSamples = [];
+    let clockOffsetMs = null;
+    let bestRttMs = 250;
+
+    // Ancla del timeline compartido: posición exacta en server_time_ms
+    let anchorPos = 0;
+    let anchorServerMs = 0;
+    let anchorLocalRecvMs = 0;
+
+    // Seeks programáticos (para no confundirlos con acciones del usuario)
+    let lastProgSeekTarget = null;
+    let lastProgSeekAt = 0;
+    let lastDriftCorrectionAt = 0;
+    let driftStrikeCount = 0;
+
+    // HTML5 MP4/WebM
+    let html5DriftTimer = null;
+    let html5AppliedRate = 1;
+    let html5PendingApply = null;
 
     // Estado WebRTC P2P
     let peerConnection = null;
@@ -77,6 +106,9 @@ export function createPrivateChatTheaterController({ getCsrf, getMyRole, setFeed
         if (!panelEl) return;
         const nextHidden = forceState === null ? !panelEl.hidden : !forceState;
         panelEl.hidden = nextHidden;
+        if (!nextHidden) {
+            ensureYouTubeIframeApi();
+        }
     }
 
     toggleBtn?.addEventListener('click', () => togglePanel());
@@ -102,25 +134,133 @@ export function createPrivateChatTheaterController({ getCsrf, getMyRole, setFeed
         if (ytApiReadyPromise) return ytApiReadyPromise;
 
         ytApiReadyPromise = new Promise((resolve) => {
+            let settled = false;
+            const finish = (yt) => {
+                if (settled) return;
+                settled = true;
+                resolve(yt || null);
+            };
             const prevReady = window.onYouTubeIframeAPIReady;
             window.onYouTubeIframeAPIReady = () => {
                 if (typeof prevReady === 'function') prevReady();
-                resolve(window.YT);
+                finish(window.YT);
             };
             if (!document.querySelector('script[src*="youtube.com/iframe_api"]')) {
                 const tag = document.createElement('script');
                 tag.src = 'https://www.youtube.com/iframe_api';
+                tag.onerror = () => finish(null);
                 document.head.appendChild(tag);
             }
-            // Fallback por si YT ya cargó antes
             const checkTimer = setInterval(() => {
                 if (window.YT && window.YT.Player) {
                     clearInterval(checkTimer);
-                    resolve(window.YT);
+                    finish(window.YT);
                 }
-            }, 300);
+            }, 250);
+            setTimeout(() => {
+                clearInterval(checkTimer);
+                if (!(window.YT && window.YT.Player)) {
+                    ytApiReadyPromise = null;
+                    finish(null);
+                }
+            }, 6500);
         });
         return ytApiReadyPromise;
+    }
+
+    // ── RELOJ COMPARTIDO Y TIMELINE ÚNICO PARA AMBOS PARTICIPANTES ───────────
+    // Cada respuesta del servidor trae server_time_ms. Midiendo el tiempo de ida y vuelta (RTT)
+    // estimamos el desfase entre el reloj del celular y el del servidor (como NTP). Así ambos
+    // calculan exactamente la misma posición del video, sin depender de que sus relojes coincidan.
+    function noteServerClock(serverMs, t0, t1) {
+        const s = Number(serverMs || 0);
+        if (!s || !t0 || !t1 || t1 < t0) return;
+        const rtt = t1 - t0;
+        if (rtt > 8000) return;
+        clockSamples.push({ offset: s - ((t0 + t1) / 2), rtt, at: t1 });
+        while (clockSamples.length > 16) clockSamples.shift();
+        const fresh = clockSamples.filter((c) => t1 - c.at < 180000);
+        if (fresh.length === 0) return;
+        const best = fresh.reduce((a, b) => (b.rtt < a.rtt ? b : a), fresh[0]);
+        clockOffsetMs = best.offset;
+        bestRttMs = best.rtt;
+    }
+
+    function serverNowMs() {
+        return clockOffsetMs === null ? null : Date.now() + clockOffsetMs;
+    }
+
+    function sharedRate() {
+        return Math.max(0.25, Math.min(2.5, Number(currentTheater?.playback_rate || 1)));
+    }
+
+    function sharedTargetPosition() {
+        if (!currentTheater?.is_playing) return Math.max(0, anchorPos);
+        const sNow = serverNowMs();
+        let elapsedMs;
+        if (sNow !== null && anchorServerMs) {
+            elapsedMs = sNow - anchorServerMs;
+        } else {
+            // Respaldo sin muestra de reloj: tiempo local desde que llegó la respuesta + media latencia
+            elapsedMs = (Date.now() - anchorLocalRecvMs) + Math.min(400, bestRttMs / 2);
+        }
+        elapsedMs = Math.max(0, Math.min(6 * 3600 * 1000, elapsedMs));
+        return Math.max(0, anchorPos + (elapsedMs / 1000) * sharedRate());
+    }
+
+    function acceptTheaterPayload(theater, timing = null) {
+        if (!theater) return false;
+        if (timing && timing.t0 && timing.t1) {
+            noteServerClock(theater.server_time_ms, timing.t0, timing.t1);
+        }
+        const v = Number(theater.version || 0);
+        const sMs = Number(theater.server_time_ms || 0);
+
+        if (v < highestSeenVersion) {
+            // Respuesta vieja que llegó tarde (poll en vuelo): NO aplicar o el video retrocede
+            const looksLikeServerReset = sMs && lastAcceptedServerMs && (sMs - lastAcceptedServerMs) > 20000;
+            if (!looksLikeServerReset) return false;
+        } else if (v === highestSeenVersion && sMs && lastAcceptedServerMs && sMs < lastAcceptedServerMs) {
+            return false;
+        }
+
+        highestSeenVersion = v;
+        if (sMs) lastAcceptedServerMs = sMs;
+        currentTheater = theater;
+        anchorPos = Math.max(0, Number(theater.playback_position || 0));
+        anchorServerMs = sMs;
+        anchorLocalRecvMs = (timing && timing.t1) || Date.now();
+        return true;
+    }
+
+    function sharedIntentPlaying() {
+        if (pendingSyncPayload) return pendingSyncPayload.is_playing;
+        if (inFlightSyncPayload) return inFlightSyncPayload.is_playing;
+        return Boolean(currentTheater?.is_playing);
+    }
+
+    function intendedSharedRate() {
+        if (pendingSyncPayload) return pendingSyncPayload.playback_rate;
+        if (inFlightSyncPayload) return inFlightSyncPayload.playback_rate;
+        return sharedRate();
+    }
+
+    function hasLocalSyncPending() {
+        return Boolean(pendingSyncPayload || inFlightSyncPayload);
+    }
+
+    function markProgrammaticSeek(target) {
+        lastProgSeekTarget = Math.max(0, Number(target) || 0);
+        lastProgSeekAt = Date.now();
+    }
+
+    function isNearProgrammaticSeek(pos) {
+        if (lastProgSeekTarget === null) return false;
+        const ageSec = (Date.now() - lastProgSeekAt) / 1000;
+        if (ageSec > 8) return false;
+        const lo = lastProgSeekTarget - 2.5;
+        const hi = lastProgSeekTarget + 2.5 + (ageSec * sharedRate());
+        return pos >= lo && pos <= hi;
     }
 
     function stopYtWatchdog() {
@@ -129,6 +269,8 @@ export function createPrivateChatTheaterController({ getCsrf, getMyRole, setFeed
             ytWatchdogTimer = null;
         }
         ytPendingSeekAfterBuffer = null;
+        driftStrikeCount = 0;
+        pendingLeadCalibration = null;
     }
 
     function clearPendingSyncTimers() {
@@ -137,6 +279,17 @@ export function createPrivateChatTheaterController({ getCsrf, getMyRole, setFeed
             trailingSyncTimer = null;
         }
         pendingSyncPayload = null;
+    }
+
+    function ytProgrammaticSeek(target) {
+        if (!ytPlayerInstance || typeof ytPlayerInstance.seekTo !== 'function') return;
+        const t = Math.max(0, Number(target) || 0);
+        markProgrammaticSeek(t);
+        suppressRemoteSyncEventsUntil = Math.max(suppressRemoteSyncEventsUntil, Date.now() + 1200);
+        ytPendingSeekAfterBuffer = null;
+        try { ytPlayerInstance.seekTo(t, true); } catch (_) {}
+        ytLastSampleTime = t;
+        ytLastSampleTs = Date.now();
     }
 
     function startYtWatchdog() {
@@ -157,46 +310,88 @@ export function createPrivateChatTheaterController({ getCsrf, getMyRole, setFeed
                 ? Number(ytPlayerInstance.getPlaybackRate() || 1)
                 : 1;
 
-            if (now < suppressRemoteSyncEventsUntil) {
-                const isNearSuppressedSeek = ytSuppressedTargetPos === null || Math.abs(curTime - ytSuppressedTargetPos) <= 2.5;
-                if (isNearSuppressedSeek) {
-                    ytLastSampleTime = curTime;
-                    ytLastSampleTs = now;
-                    ytPendingSeekAfterBuffer = null;
-                    return;
-                }
-                // El usuario movió manualmente el tiempo lejos del objetivo remoto: sincronizar de inmediato
-                suppressRemoteSyncEventsUntil = 0;
-                ytSuppressedTargetPos = null;
-            }
-
             const dt = (now - ytLastSampleTs) / 1000;
             const expected = state === 1
                 ? ytLastSampleTime + (Math.max(0, dt) * rate)
                 : ytLastSampleTime;
+            const jumped = dt > 0 && dt < 3.0 && Math.abs(curTime - expected) > 1.8;
 
-            if (state === 3 && Math.abs(curTime - ytLastSampleTime) > 1.8) {
-                ytPendingSeekAfterBuffer = curTime;
-            }
-
-            // Detectar adelanto o atraso manual en la barra de YouTube (playing o paused)
-            if ((state === 1 || state === 2) && dt > 0 && dt < 3.0 && Math.abs(curTime - expected) > 1.8) {
-                ytLastSampleTime = curTime;
-                ytLastSampleTs = now;
-                ytPendingSeekAfterBuffer = null;
-                scheduleWatchPartySync(state === 1, curTime, rate, { immediate: true });
-                return;
+            // Salto manual en la barra de YouTube (no provocado por nuestra sincronización)
+            if (jumped && !isNearProgrammaticSeek(curTime)) {
+                if (state === 3) {
+                    ytPendingSeekAfterBuffer = curTime;
+                } else if (state === 1 || state === 2) {
+                    ytPendingSeekAfterBuffer = null;
+                    ytLastSampleTime = curTime;
+                    ytLastSampleTs = now;
+                    scheduleWatchPartySync(state === 1, curTime, intendedSharedRate(), { immediate: true });
+                    return;
+                }
             }
 
             ytLastSampleTime = curTime;
             ytLastSampleTs = now;
+            if (ytAutoplayMutedFallback && typeof ytPlayerInstance.isMuted === 'function' && !ytPlayerInstance.isMuted()) {
+                ytAutoplayMutedFallback = false;
+                if (syncTapBtn) {
+                    syncTapBtn.hidden = true;
+                    syncTapBtn.textContent = '🔊 Toca aquí para sincronizar audio/video con tu pareja';
+                }
+            }
+            maybeCorrectYouTubeDrift(state, curTime, now);
         }, 400);
+    }
+
+    // Corrección continua: si este dispositivo se atrasó (buffering, red lenta) se ADELANTA al
+    // timeline compartido, en lugar de arrastrar a la pareja hacia atrás.
+    function maybeCorrectYouTubeDrift(state, curTime, now) {
+        if (state !== 1 || !currentTheater.is_playing || hasLocalSyncPending()) {
+            driftStrikeCount = 0;
+            return;
+        }
+        if (now < suppressRemoteSyncEventsUntil) return;
+        if (syncTapBtn && !syncTapBtn.hidden && !ytAutoplayMutedFallback) return;
+
+        const target = sharedTargetPosition();
+        const duration = typeof ytPlayerInstance.getDuration === 'function'
+            ? Number(ytPlayerInstance.getDuration() || 0)
+            : 0;
+        if (duration > 2 && target >= duration - 1.5) return;
+
+        const drift = curTime - target; // + adelantado / - atrasado
+
+        if (pendingLeadCalibration && now - pendingLeadCalibration.at > 1800) {
+            if (Math.abs(drift) < 3) {
+                ytSeekLeadSec = Math.max(0, Math.min(2.5, ytSeekLeadSec - (drift * 0.6)));
+            }
+            pendingLeadCalibration = null;
+        }
+
+        if (Math.abs(drift) < 0.8) {
+            driftStrikeCount = 0;
+            return;
+        }
+        driftStrikeCount += 1;
+        if (driftStrikeCount < 2) return;
+        if (now - lastDriftCorrectionAt < 3500) return;
+
+        driftStrikeCount = 0;
+        lastDriftCorrectionAt = now;
+        ytProgrammaticSeek(target + (ytSeekLeadSec * sharedRate()));
+        pendingLeadCalibration = { at: now };
     }
 
     async function mountYouTubeWatchParty(videoId, theater, { force = false } = {}) {
         if (!ytWrapper || !videoId) return;
+        stopHtml5DriftLoop();
         ytWrapper.hidden = false;
-        if (wpVideoEl) { wpVideoEl.pause(); wpVideoEl.hidden = true; wpVideoEl.src = ''; }
+        if (wpVideoEl && (!wpVideoEl.hidden || wpVideoEl.getAttribute('data-src-url'))) {
+            wpVideoEl.pause();
+            wpVideoEl.hidden = true;
+            wpVideoEl.removeAttribute('data-src-url');
+            wpVideoEl.removeAttribute('src');
+            try { wpVideoEl.load(); } catch (_) {}
+        }
         if (rtcVideoEl) rtcVideoEl.hidden = true;
         if (rtcJoinBanner) rtcJoinBanner.hidden = true;
 
@@ -211,6 +406,7 @@ export function createPrivateChatTheaterController({ getCsrf, getMyRole, setFeed
         stopYtWatchdog();
         ytCurrentVideoId = videoId;
         ytMountingVideoId = videoId;
+        ytAutoplayMutedFallback = false;
         lastSyncedVersion = Number(theater.version || 0);
         if (ytPlayerInstance && typeof ytPlayerInstance.destroy === 'function') {
             try { ytPlayerInstance.destroy(); } catch (_) {}
@@ -224,11 +420,29 @@ export function createPrivateChatTheaterController({ getCsrf, getMyRole, setFeed
             return;
         }
 
-        const initPos = Math.max(0, Number(theater.playback_position || 0));
+        const initPos = sharedTargetPosition();
+        const shouldAutoplay = Boolean(currentTheater.is_playing);
+        if (!YT || typeof YT.Player !== 'function') {
+            ytMountingVideoId = null;
+            const ifr = document.createElement('iframe');
+            ifr.id = 'pchat-yt-player-mount';
+            ifr.src = `https://www.youtube.com/embed/${encodeURIComponent(videoId)}?playsinline=1&rel=0&modestbranding=1&autoplay=${shouldAutoplay ? 1 : 0}&start=${Math.floor(initPos)}`;
+            ifr.setAttribute('referrerpolicy', 'strict-origin-when-cross-origin');
+            ifr.setAttribute('allow', 'autoplay; encrypted-media; picture-in-picture; fullscreen; web-share');
+            ifr.allowFullscreen = true;
+            ytWrapper.innerHTML = '';
+            ytWrapper.appendChild(ifr);
+            return;
+        }
+
+        if (shouldAutoplay) {
+            ytLastProgPlayAt = Date.now();
+            ytPlayingSinceProgPlay = false;
+        }
         ytPlayerInstance = new YT.Player('pchat-yt-player-mount', {
             videoId,
             playerVars: {
-                autoplay: theater.is_playing ? 1 : 0,
+                autoplay: shouldAutoplay ? 1 : 0,
                 start: Math.floor(initPos),
                 playsinline: 1,
                 rel: 0,
@@ -253,7 +467,7 @@ export function createPrivateChatTheaterController({ getCsrf, getMyRole, setFeed
                         const ifr = ytPlayerInstance?.getIframe?.();
                         if (ifr) {
                             ifr.setAttribute('referrerpolicy', 'strict-origin-when-cross-origin');
-                            ifr.setAttribute('allow', 'autoplay; encrypted-media; picture-in-picture; fullscreen');
+                            ifr.setAttribute('allow', 'autoplay; encrypted-media; picture-in-picture; fullscreen; web-share');
                         }
                     } catch (_) {}
                     startYtWatchdog();
@@ -261,174 +475,286 @@ export function createPrivateChatTheaterController({ getCsrf, getMyRole, setFeed
                     scheduleAutoplayCheck();
                 },
                 onPlaybackRateChange: (ev) => {
+                    if (currentTheater.mode !== 'watch_party' || !ytPlayerInstance) return;
+                    const newRate = Number(ev.data || 1);
+                    // Cambio aplicado por nuestra propia sincronización: ignorar
+                    if (Math.abs(newRate - intendedSharedRate()) < 0.01) return;
                     if (Date.now() < suppressRemoteSyncEventsUntil) return;
-                    if (currentTheater.mode !== 'watch_party') return;
-                    const pos = typeof ytPlayerInstance?.getCurrentTime === 'function'
+                    const pos = typeof ytPlayerInstance.getCurrentTime === 'function'
                         ? Number(ytPlayerInstance.getCurrentTime() || 0)
                         : 0;
-                    const state = typeof ytPlayerInstance?.getPlayerState === 'function'
+                    const state = typeof ytPlayerInstance.getPlayerState === 'function'
                         ? ytPlayerInstance.getPlayerState()
                         : ytKnownState;
-                    scheduleWatchPartySync(state === 1, pos, Number(ev.data || 1));
+                    scheduleWatchPartySync(state === 1 || (state === 3 && sharedIntentPlaying()), pos, newRate, { immediate: true });
                 },
-                onStateChange: (ev) => {
-                    if (Date.now() < suppressRemoteSyncEventsUntil) return;
-                    if (currentTheater.mode !== 'watch_party') return;
-
-                    const stateCode = ev.data;
-                    ytKnownState = stateCode;
-                    const rate = typeof ytPlayerInstance?.getPlaybackRate === 'function'
-                        ? Number(ytPlayerInstance.getPlaybackRate() || 1)
-                        : 1;
-                    let pos = typeof ytPlayerInstance?.getCurrentTime === 'function'
-                        ? Number(ytPlayerInstance.getCurrentTime() || 0)
-                        : 0;
-
-                    if (stateCode === YT.PlayerState.ENDED) {
-                        // Evitar bucle infinito: al terminar, pausar limpiamente en 0:00 y detener reloj remoto
-                        suppressRemoteSyncEventsUntil = Date.now() + 2200;
-                        localSyncCooldownUntil = Date.now() + 4000;
-                        ytPendingSeekAfterBuffer = null;
-                        ytLastSampleTime = 0;
-                        ytLastSampleTs = Date.now();
-                        try {
-                            ytPlayerInstance.seekTo?.(0, true);
-                            ytPlayerInstance.pauseVideo?.();
-                        } catch (_) {}
-                        setStatusLabel('⏸ Video finalizado · Pulsa ▶ para repetir');
-                        scheduleWatchPartySync(false, 0, rate, { immediate: true });
-                        return;
-                    }
-
-                    if (stateCode === YT.PlayerState.PLAYING) {
-                        if (syncTapBtn) syncTapBtn.hidden = true;
-                        if (ytPendingSeekAfterBuffer !== null && Math.abs(pos - ytPendingSeekAfterBuffer) < 3.0) {
-                            pos = ytPendingSeekAfterBuffer;
-                        }
-                        ytPendingSeekAfterBuffer = null;
-                        ytLastSampleTime = pos;
-                        ytLastSampleTs = Date.now();
-                        scheduleWatchPartySync(true, pos, rate);
-                    } else if (stateCode === YT.PlayerState.PAUSED) {
-                        if (syncTapBtn && !syncTapBtn.hidden) {
-                            return;
-                        }
-                        ytLastSampleTime = pos;
-                        ytLastSampleTs = Date.now();
-                        scheduleWatchPartySync(false, pos, rate);
-                    }
-                },
+                onStateChange: handleYtStateChange,
             },
         });
+        try {
+            const ifr = document.getElementById('pchat-yt-player-mount');
+            if (ifr && ifr.tagName === 'IFRAME') {
+                ifr.setAttribute('referrerpolicy', 'strict-origin-when-cross-origin');
+                ifr.setAttribute('allow', 'autoplay; encrypted-media; picture-in-picture; fullscreen; web-share');
+            }
+        } catch (_) {}
+    }
+
+    function handleYtStateChange(ev) {
+        if (currentTheater.mode !== 'watch_party' || !ytPlayerInstance) return;
+
+        const stateCode = Number(ev.data);
+        ytKnownState = stateCode;
+        const now = Date.now();
+        const rate = typeof ytPlayerInstance.getPlaybackRate === 'function'
+            ? Number(ytPlayerInstance.getPlaybackRate() || 1)
+            : 1;
+        const pos = typeof ytPlayerInstance.getCurrentTime === 'function'
+            ? Number(ytPlayerInstance.getCurrentTime() || 0)
+            : 0;
+
+        // 0 = ENDED: dejar ambos en 0:00 pausado (sin bucle infinito)
+        if (stateCode === 0) {
+            ytPendingSeekAfterBuffer = null;
+            ytProgrammaticSeek(0);
+            suppressRemoteSyncEventsUntil = now + 2200;
+            try { ytPlayerInstance.pauseVideo?.(); } catch (_) {}
+            setStatusLabel('⏸ Video finalizado · Pulsa ▶ para repetir');
+            if (sharedIntentPlaying()) {
+                scheduleWatchPartySync(false, 0, rate, { immediate: true });
+            }
+            return;
+        }
+
+        // 1 = PLAYING
+        if (stateCode === 1) {
+            ytPlayingSinceProgPlay = true;
+            if (ytAutoplayMutedFallback && typeof ytPlayerInstance.isMuted === 'function' && !ytPlayerInstance.isMuted()) {
+                ytAutoplayMutedFallback = false;
+            }
+            if (syncTapBtn && !ytAutoplayMutedFallback) {
+                syncTapBtn.hidden = true;
+                syncTapBtn.textContent = '🔊 Toca aquí para sincronizar audio/video con tu pareja';
+            }
+            const userSeekPos = ytPendingSeekAfterBuffer;
+            ytPendingSeekAfterBuffer = null;
+            ytLastSampleTime = pos;
+            ytLastSampleTs = now;
+
+            // El usuario arrastró la barra mientras cargaba: compartir la nueva posición
+            if (userSeekPos !== null && !isNearProgrammaticSeek(userSeekPos)) {
+                scheduleWatchPartySync(true, pos, rate, { immediate: true });
+                return;
+            }
+            if (now < suppressRemoteSyncEventsUntil) return;
+
+            if (!sharedIntentPlaying()) {
+                // Play real del usuario (estaba en pausa para ambos)
+                scheduleWatchPartySync(true, pos, rate);
+            } else {
+                // Recuperación tras buffering/autoplay: NO reenviar la posición (atrasaría a la pareja).
+                // El watchdog lo adelanta al timeline compartido.
+                setStatusLabel('▶ Reproduciendo juntos');
+            }
+            return;
+        }
+
+        // 2 = PAUSED
+        if (stateCode === 2) {
+            ytLastSampleTime = pos;
+            ytLastSampleTs = now;
+            if (syncTapBtn && !syncTapBtn.hidden) return;
+            if (now < suppressRemoteSyncEventsUntil) return;
+            // Al minimizar la app/pestaña el navegador pausa solo: no pausar a la pareja
+            if (document.hidden) return;
+            // Autoplay bloqueado por el navegador: pedir toque en vez de pausar a ambos
+            if (!ytPlayingSinceProgPlay && currentTheater.is_playing && now - ytLastProgPlayAt < 4000) {
+                if (syncTapBtn) syncTapBtn.hidden = false;
+                setStatusLabel('🔇 Toca "Sincronizar" para iniciar con audio');
+                return;
+            }
+            if (sharedIntentPlaying()) {
+                scheduleWatchPartySync(false, pos, rate);
+            }
+        }
     }
 
     function scheduleAutoplayCheck() {
         if (ytAutoplayCheckTimer) clearTimeout(ytAutoplayCheckTimer);
         ytAutoplayCheckTimer = setTimeout(() => {
             if (!ytPlayerInstance || currentTheater.mode !== 'watch_party' || !currentTheater.is_playing) {
-                if (syncTapBtn) syncTapBtn.hidden = true;
+                if (syncTapBtn && !ytAutoplayMutedFallback) syncTapBtn.hidden = true;
                 return;
             }
             const st = typeof ytPlayerInstance.getPlayerState === 'function' ? ytPlayerInstance.getPlayerState() : -1;
-            if (st !== 1 && st !== 3 && syncTapBtn) {
-                syncTapBtn.hidden = false;
+            if (st !== 1 && st !== 3) {
+                if (!ytAutoplayMutedFallback) {
+                    // Iniciar silenciado automáticamente si el móvil bloqueó autoplay con sonido,
+                    // para que ambos vean el video al mismo tiempo sin congelarse.
+                    ytAutoplayMutedFallback = true;
+                    suppressRemoteSyncEventsUntil = Math.max(suppressRemoteSyncEventsUntil, Date.now() + 1400);
+                    ytLastProgPlayAt = Date.now();
+                    try {
+                        ytPlayerInstance.mute?.();
+                        ytPlayerInstance.playVideo?.();
+                    } catch (_) {}
+                    if (syncTapBtn) {
+                        syncTapBtn.textContent = '🔇 Reproduciendo sin sonido · Toca para activar audio';
+                        syncTapBtn.hidden = false;
+                    }
+                    setStatusLabel('🔇 Toca el botón rosa para activar audio');
+                    ytAutoplayCheckTimer = setTimeout(() => {
+                        if (!ytPlayerInstance || currentTheater.mode !== 'watch_party' || !currentTheater.is_playing) return;
+                        const st2 = typeof ytPlayerInstance.getPlayerState === 'function' ? ytPlayerInstance.getPlayerState() : -1;
+                        if (st2 !== 1 && st2 !== 3 && syncTapBtn) {
+                            syncTapBtn.textContent = '🔊 Toca aquí para sincronizar audio/video con tu pareja';
+                            syncTapBtn.hidden = false;
+                        }
+                    }, 1200);
+                    return;
+                }
+                if (syncTapBtn) {
+                    syncTapBtn.textContent = '🔊 Toca aquí para sincronizar audio/video con tu pareja';
+                    syncTapBtn.hidden = false;
+                }
                 setStatusLabel('🔇 Toca "Sincronizar" para iniciar con audio');
-            } else if (syncTapBtn) {
+            } else if (syncTapBtn && !ytAutoplayMutedFallback) {
                 syncTapBtn.hidden = true;
             }
-        }, 1400);
+        }, 1150);
     }
 
-    function computeCompensatedPosition(theater) {
-        const base = Math.max(0, Number(theater.playback_position || 0));
-        if (!theater.is_playing || !theater.server_time_ms) return base;
-        const netLagSec = Math.max(0, Math.min(2.0, (Date.now() - Number(theater.server_time_ms)) / 1000));
-        const rate = Math.max(0.5, Math.min(2.5, Number(theater.playback_rate || 1)));
-        return base + (netLagSec * rate);
-    }
-
+    // Aplica un cambio NUEVO del timeline compartido (play/pausa/seek/velocidad de la pareja).
+    // Con la misma versión no se hace nada aquí: la deriva la corrige el watchdog con el reloj compartido.
     function syncYouTubePlayback(theater, { force = false } = {}) {
         if (!ytPlayerInstance || typeof ytPlayerInstance.getPlayerState !== 'function') return;
 
         const incomingVersion = Number(theater.version || 0);
-        const isNewVersion = incomingVersion !== lastSyncedVersion;
-        if (!force && !isNewVersion && Date.now() < localSyncCooldownUntil) {
-            return;
-        }
+        const isNewVersion = incomingVersion > lastSyncedVersion;
+        if (!force && !isNewVersion) return;
+        lastSyncedVersion = Math.max(lastSyncedVersion, incomingVersion);
+        // Si este usuario acaba de hacer una acción que aún se está enviando, la suya prevalece
+        if (!force && hasLocalSyncPending()) return;
 
         const st = ytPlayerInstance.getPlayerState();
-        if (!force && !isNewVersion && st === 0) {
-            return;
-        }
-
         const duration = typeof ytPlayerInstance.getDuration === 'function'
             ? Number(ytPlayerInstance.getDuration() || 0)
             : 0;
-        const rawTargetPos = computeCompensatedPosition(theater);
+        const target = sharedTargetPosition();
         const curPos = typeof ytPlayerInstance.getCurrentTime === 'function'
             ? Number(ytPlayerInstance.getCurrentTime() || 0)
             : 0;
 
-        // Si el tiempo estimado del servidor superó la duración real, normalizar a inicio pausado en lugar de ciclar al final
-        if (duration > 2 && rawTargetPos >= Math.max(0, duration - 1.0)) {
+        // El timeline compartido ya pasó el final: normalizar a 0:00 pausado en lugar de ciclar
+        if (theater.is_playing && duration > 2 && target >= Math.max(0, duration - 1.0)) {
+            ytProgrammaticSeek(0);
             suppressRemoteSyncEventsUntil = Date.now() + 2200;
-            lastSyncedVersion = incomingVersion;
-            ytLastSampleTime = 0;
-            ytLastSampleTs = Date.now();
-            ytPlayerInstance.seekTo?.(0, true);
-            ytPlayerInstance.pauseVideo?.();
-            if (theater.is_playing) {
-                scheduleWatchPartySync(false, 0, Number(theater.playback_rate || 1), { immediate: true });
-            }
+            try { ytPlayerInstance.pauseVideo?.(); } catch (_) {}
+            scheduleWatchPartySync(false, 0, sharedRate(), { immediate: true });
             return;
         }
 
-        const targetRate = Number(theater.playback_rate || 1);
+        const targetRate = sharedRate();
         if (typeof ytPlayerInstance.getPlaybackRate === 'function' && typeof ytPlayerInstance.setPlaybackRate === 'function') {
             const curRate = Number(ytPlayerInstance.getPlaybackRate() || 1);
             if (Math.abs(curRate - targetRate) > 0.05) {
-                suppressRemoteSyncEventsUntil = Date.now() + 700;
-                ytSuppressedTargetPos = rawTargetPos;
+                suppressRemoteSyncEventsUntil = Math.max(suppressRemoteSyncEventsUntil, Date.now() + 900);
                 ytPlayerInstance.setPlaybackRate(targetRate);
             }
         }
 
-        if (isNewVersion || force) {
-            lastSyncedVersion = incomingVersion;
-
-            if (Math.abs(curPos - rawTargetPos) > 1.4) {
-                suppressRemoteSyncEventsUntil = Date.now() + 900;
-                ytSuppressedTargetPos = rawTargetPos;
-                ytPlayerInstance.seekTo?.(rawTargetPos, true);
-                ytLastSampleTime = rawTargetPos;
-                ytLastSampleTs = Date.now();
+        if (theater.is_playing) {
+            if (Math.abs(curPos - target) > 0.8) {
+                ytProgrammaticSeek(target + (ytSeekLeadSec * targetRate));
+                pendingLeadCalibration = { at: Date.now() };
+                lastDriftCorrectionAt = Date.now();
             }
-
-            if (theater.is_playing && st !== 1 && st !== 3) {
-                suppressRemoteSyncEventsUntil = Date.now() + 900;
-                ytSuppressedTargetPos = rawTargetPos;
-                ytPlayerInstance.playVideo?.();
+            if (st !== 1 && st !== 3) {
+                suppressRemoteSyncEventsUntil = Math.max(suppressRemoteSyncEventsUntil, Date.now() + 1200);
+                ytLastProgPlayAt = Date.now();
+                ytPlayingSinceProgPlay = false;
+                try { ytPlayerInstance.playVideo?.(); } catch (_) {}
                 scheduleAutoplayCheck();
-            } else if (!theater.is_playing && (st === 1 || st === 3)) {
-                suppressRemoteSyncEventsUntil = Date.now() + 700;
-                ytSuppressedTargetPos = rawTargetPos;
-                ytPlayerInstance.pauseVideo?.();
-                if (syncTapBtn) syncTapBtn.hidden = true;
             }
-            return;
-        }
-
-        // Misma versión (polling pasivo): corregir deriva > 2.6 s mientras ambos están reproduciendo
-        if (theater.is_playing && st === 1 && Math.abs(curPos - rawTargetPos) > 2.6) {
-            suppressRemoteSyncEventsUntil = Date.now() + 900;
-            ytSuppressedTargetPos = rawTargetPos;
-            ytPlayerInstance.seekTo?.(rawTargetPos, true);
-            ytLastSampleTime = rawTargetPos;
-            ytLastSampleTs = Date.now();
+        } else {
+            if (st === 1 || st === 3) {
+                suppressRemoteSyncEventsUntil = Math.max(suppressRemoteSyncEventsUntil, Date.now() + 900);
+                try { ytPlayerInstance.pauseVideo?.(); } catch (_) {}
+            }
+            if (syncTapBtn) syncTapBtn.hidden = true;
+            // En pausa ambos quedan exactamente en el mismo segundo
+            if (Math.abs(curPos - target) > 0.35) {
+                ytProgrammaticSeek(target);
+            }
         }
     }
 
     // ── REPRODUCTOR HTML5 MP4 / WEBM WATCH PARTY ─────────────────────────────
+    function stopHtml5DriftLoop() {
+        if (html5DriftTimer) {
+            clearInterval(html5DriftTimer);
+            html5DriftTimer = null;
+        }
+    }
+
+    function applyHtml5Rate(rate) {
+        if (!wpVideoEl) return;
+        html5AppliedRate = rate;
+        if (Math.abs((wpVideoEl.playbackRate || 1) - rate) > 0.001) {
+            try { wpVideoEl.playbackRate = rate; } catch (_) {}
+        }
+    }
+
+    function html5ProgrammaticSeek(target) {
+        if (!wpVideoEl) return;
+        const t = Math.max(0, Number(target) || 0);
+        markProgrammaticSeek(t);
+        suppressRemoteSyncEventsUntil = Math.max(suppressRemoteSyncEventsUntil, Date.now() + 1200);
+        try { wpVideoEl.currentTime = t; } catch (_) {}
+    }
+
+    // Corrección suave: diferencias pequeñas se ajustan acelerando/frenando ±8 % (imperceptible);
+    // diferencias grandes con un salto puntual.
+    function startHtml5DriftLoop() {
+        stopHtml5DriftLoop();
+        html5DriftTimer = setInterval(() => {
+            if (!wpVideoEl || wpVideoEl.hidden || currentTheater.mode !== 'watch_party') return;
+            const base = sharedRate();
+            const restoreRate = () => {
+                if (Math.abs(html5AppliedRate - base) > 0.001) applyHtml5Rate(base);
+            };
+
+            if (!currentTheater.is_playing || wpVideoEl.paused || wpVideoEl.seeking || wpVideoEl.readyState < 3
+                || hasLocalSyncPending() || Date.now() < suppressRemoteSyncEventsUntil) {
+                restoreRate();
+                return;
+            }
+
+            const target = sharedTargetPosition();
+            const dur = Number(wpVideoEl.duration || 0);
+            if (dur > 2 && target >= dur - 1.0) {
+                restoreRate();
+                return;
+            }
+
+            const drift = wpVideoEl.currentTime - target;
+            const absDrift = Math.abs(drift);
+            if (absDrift > 1.5) {
+                if (Date.now() - lastDriftCorrectionAt > 3000) {
+                    lastDriftCorrectionAt = Date.now();
+                    restoreRate();
+                    html5ProgrammaticSeek(target + (0.2 * base));
+                }
+                return;
+            }
+            if (absDrift > 0.15) {
+                applyHtml5Rate(base * (drift < 0 ? 1.08 : 0.92));
+            } else if (absDrift < 0.06) {
+                restoreRate();
+            }
+        }, 500);
+    }
+
     function mountDirectVideoWatchParty(url, theater, { force = false } = {}) {
         if (!wpVideoEl || !url) return;
         stopYtWatchdog();
@@ -451,76 +777,102 @@ export function createPrivateChatTheaterController({ getCsrf, getMyRole, setFeed
             wpVideoEl.setAttribute('data-src-url', url);
             wpVideoEl.src = url;
         }
+        if (!html5DriftTimer) startHtml5DriftLoop();
 
         const incomingVersion = Number(theater.version || 0);
-        const isNewVersion = incomingVersion !== lastSyncedVersion;
-        if (!force && !srcChanged && !isNewVersion && Date.now() < localSyncCooldownUntil) {
-            return;
-        }
+        const isNewVersion = incomingVersion > lastSyncedVersion;
+        if (!force && !srcChanged && !isNewVersion) return;
+        lastSyncedVersion = Math.max(lastSyncedVersion, incomingVersion);
+        if (!force && !srcChanged && hasLocalSyncPending()) return;
 
-        lastSyncedVersion = incomingVersion;
-        suppressRemoteSyncEventsUntil = Date.now() + 1800;
+        applyHtml5Rate(sharedRate());
 
-        const targetRate = Math.max(0.5, Math.min(2.5, Number(theater.playback_rate || 1)));
-        if (Math.abs((wpVideoEl.playbackRate || 1) - targetRate) > 0.05) {
-            wpVideoEl.playbackRate = targetRate;
-        }
-
-        const targetPos = computeCompensatedPosition(theater);
-        if (wpVideoEl.readyState >= 1) {
+        const isPlaying = Boolean(theater.is_playing);
+        const applyPosition = () => {
+            const target = sharedTargetPosition();
             const dur = Number(wpVideoEl.duration || 0);
-            const safeTarget = (dur > 2 && targetPos >= dur - 0.8) ? 0 : targetPos;
-            const driftThreshold = (isNewVersion || force) ? 1.4 : 2.6;
-            if (Math.abs(wpVideoEl.currentTime - safeTarget) > driftThreshold) {
-                wpVideoEl.currentTime = safeTarget;
+            const safeTarget = (dur > 2 && target >= dur - 0.8) ? 0 : target;
+            const threshold = isPlaying ? 0.5 : 0.25;
+            if (Math.abs((wpVideoEl.currentTime || 0) - safeTarget) > threshold) {
+                html5ProgrammaticSeek(safeTarget);
             }
+        };
+        if (wpVideoEl.readyState >= 1) {
+            html5PendingApply = null;
+            applyPosition();
+        } else {
+            html5PendingApply = applyPosition;
         }
-        if (theater.is_playing && wpVideoEl.paused) {
+
+        if (isPlaying && wpVideoEl.paused) {
+            suppressRemoteSyncEventsUntil = Math.max(suppressRemoteSyncEventsUntil, Date.now() + 1200);
             wpVideoEl.play().then(() => {
                 if (syncTapBtn) syncTapBtn.hidden = true;
             }).catch(() => {
                 if (syncTapBtn) syncTapBtn.hidden = false;
                 setStatusLabel('🔇 Toca "Sincronizar" para iniciar sonido');
             });
-        } else if (!theater.is_playing && !wpVideoEl.paused) {
+        } else if (!isPlaying && !wpVideoEl.paused) {
+            suppressRemoteSyncEventsUntil = Math.max(suppressRemoteSyncEventsUntil, Date.now() + 900);
             wpVideoEl.pause();
             if (syncTapBtn) syncTapBtn.hidden = true;
         }
     }
 
+    wpVideoEl?.addEventListener('loadedmetadata', () => {
+        if (typeof html5PendingApply === 'function') {
+            const fn = html5PendingApply;
+            html5PendingApply = null;
+            fn();
+        }
+    });
     wpVideoEl?.addEventListener('play', () => {
         if (syncTapBtn) syncTapBtn.hidden = true;
-        if (Date.now() < suppressRemoteSyncEventsUntil || currentTheater.mode !== 'watch_party') return;
-        scheduleWatchPartySync(true, wpVideoEl.currentTime || 0, wpVideoEl.playbackRate || 1);
+        if (currentTheater.mode !== 'watch_party' || Date.now() < suppressRemoteSyncEventsUntil) return;
+        // Solo es acción del usuario si el timeline compartido estaba en pausa
+        if (!sharedIntentPlaying()) {
+            scheduleWatchPartySync(true, wpVideoEl.currentTime || 0, intendedSharedRate());
+        }
     });
     wpVideoEl?.addEventListener('pause', () => {
-        if (Date.now() < suppressRemoteSyncEventsUntil || currentTheater.mode !== 'watch_party') return;
-        scheduleWatchPartySync(false, wpVideoEl.currentTime || 0, wpVideoEl.playbackRate || 1);
+        if (currentTheater.mode !== 'watch_party' || Date.now() < suppressRemoteSyncEventsUntil) return;
+        if (document.hidden || wpVideoEl.ended) return;
+        if (sharedIntentPlaying()) {
+            scheduleWatchPartySync(false, wpVideoEl.currentTime || 0, intendedSharedRate());
+        }
     });
     wpVideoEl?.addEventListener('seeked', () => {
-        if (Date.now() < suppressRemoteSyncEventsUntil || currentTheater.mode !== 'watch_party') return;
-        scheduleWatchPartySync(!wpVideoEl.paused, wpVideoEl.currentTime || 0, wpVideoEl.playbackRate || 1, { immediate: true });
+        if (currentTheater.mode !== 'watch_party') return;
+        const cur = wpVideoEl.currentTime || 0;
+        if (isNearProgrammaticSeek(cur) || Date.now() < suppressRemoteSyncEventsUntil) return;
+        scheduleWatchPartySync(!wpVideoEl.paused, cur, intendedSharedRate(), { immediate: true });
     });
     wpVideoEl?.addEventListener('ratechange', () => {
-        if (Date.now() < suppressRemoteSyncEventsUntil || currentTheater.mode !== 'watch_party') return;
-        scheduleWatchPartySync(!wpVideoEl.paused, wpVideoEl.currentTime || 0, wpVideoEl.playbackRate || 1, { immediate: true });
+        if (currentTheater.mode !== 'watch_party') return;
+        const r = Number(wpVideoEl.playbackRate || 1);
+        // Ajuste de velocidad aplicado por la sincronización suave: ignorar
+        if (Math.abs(r - html5AppliedRate) < 0.005) return;
+        if (Date.now() < suppressRemoteSyncEventsUntil) return;
+        html5AppliedRate = r;
+        scheduleWatchPartySync(!wpVideoEl.paused, wpVideoEl.currentTime || 0, r, { immediate: true });
     });
     wpVideoEl?.addEventListener('ended', () => {
-        if (Date.now() < suppressRemoteSyncEventsUntil || currentTheater.mode !== 'watch_party') return;
+        if (currentTheater.mode !== 'watch_party') return;
+        html5ProgrammaticSeek(0);
         suppressRemoteSyncEventsUntil = Date.now() + 2000;
-        localSyncCooldownUntil = Date.now() + 4000;
-        wpVideoEl.currentTime = 0;
         wpVideoEl.pause();
         setStatusLabel('⏸ Video finalizado · Pulsa ▶ para repetir');
-        scheduleWatchPartySync(false, 0, wpVideoEl.playbackRate || 1, { immediate: true });
+        if (sharedIntentPlaying()) {
+            scheduleWatchPartySync(false, 0, intendedSharedRate(), { immediate: true });
+        }
     });
 
     function scheduleWatchPartySync(isPlaying, position, playbackRate = 1, { immediate = false } = {}) {
-        localSyncCooldownUntil = Date.now() + 3800;
         pendingSyncPayload = {
             is_playing: Boolean(isPlaying),
             playback_position: Math.max(0, Number(position) || 0),
             playback_rate: Math.max(0.5, Math.min(2.5, Number(playbackRate) || 1)),
+            captured_at: Date.now(),
         };
 
         if (trailingSyncTimer) {
@@ -529,8 +881,8 @@ export function createPrivateChatTheaterController({ getCsrf, getMyRole, setFeed
         }
 
         const elapsed = Date.now() - lastSyncSentAt;
-        const minGapMs = immediate ? 180 : 420;
-        const waitMs = isSyncInFlight ? 220 : Math.max(0, minGapMs - elapsed);
+        const minGapMs = immediate ? 150 : 350;
+        const waitMs = isSyncInFlight ? 200 : Math.max(0, minGapMs - elapsed);
 
         if (waitMs === 0) {
             flushWatchPartySync();
@@ -547,31 +899,46 @@ export function createPrivateChatTheaterController({ getCsrf, getMyRole, setFeed
 
         const payload = pendingSyncPayload;
         pendingSyncPayload = null;
+        inFlightSyncPayload = payload;
         isSyncInFlight = true;
         lastSyncSentAt = Date.now();
 
+        // Compensar el tiempo en cola + la latencia de subida: el servidor ancla la posición al recibirla
+        let sendPos = payload.playback_position;
+        if (payload.is_playing) {
+            const queuedSec = Math.max(0, (Date.now() - payload.captured_at) / 1000);
+            const uplinkSec = Math.min(0.6, bestRttMs / 2000);
+            sendPos += (queuedSec + uplinkSec) * payload.playback_rate;
+        }
+
+        const t0 = Date.now();
         try {
             const res = await fetch('/private-chat/theater/sync', {
                 method: 'POST',
                 headers: headersJson(),
-                body: JSON.stringify(payload),
+                body: JSON.stringify({
+                    is_playing: payload.is_playing,
+                    playback_position: Math.round(sendPos * 1000) / 1000,
+                    playback_rate: payload.playback_rate,
+                }),
             });
+            const t1 = Date.now();
             if (res.ok) {
                 const data = await res.json();
-                if (data.theater) {
-                    currentTheater = data.theater;
-                    lastSyncedVersion = Number(data.theater.version || lastSyncedVersion);
+                if (data.theater && acceptTheaterPayload(data.theater, { t0, t1 })) {
+                    lastSyncedVersion = Math.max(lastSyncedVersion, Number(data.theater.version || 0));
                     setStatusLabel(data.theater.is_playing ? '▶ Reproduciendo juntos' : '⏸ En pausa');
                 }
             }
         } catch (_) {
         } finally {
             isSyncInFlight = false;
+            inFlightSyncPayload = null;
             if (pendingSyncPayload && !trailingSyncTimer) {
                 trailingSyncTimer = setTimeout(() => {
                     trailingSyncTimer = null;
                     flushWatchPartySync();
-                }, 220);
+                }, 200);
             }
         }
     }
@@ -581,7 +948,7 @@ export function createPrivateChatTheaterController({ getCsrf, getMyRole, setFeed
         const v = String(value || '').trim();
         if (!v) return false;
         if (/^(https?:\/\/|\/storage\/|\/audio\/)/i.test(v)) return true;
-        return /(?:youtube\.com\/|youtu\.be\/)/i.test(v);
+        return /(?:youtube(?:-nocookie)?\.com\/|youtu\.be\/)/i.test(v);
     }
 
     async function startWatchPartyFromUrl(rawUrl, customTitle = '') {
@@ -591,6 +958,7 @@ export function createPrivateChatTheaterController({ getCsrf, getMyRole, setFeed
             url = `https://${url}`;
         }
 
+        const t0 = Date.now();
         try {
             const res = await fetch('/private-chat/theater/watch-party', {
                 method: 'POST',
@@ -602,6 +970,7 @@ export function createPrivateChatTheaterController({ getCsrf, getMyRole, setFeed
                     is_playing: true,
                 }),
             });
+            const t1 = Date.now();
             const data = await res.json();
             if (!res.ok || !data.success) {
                 setFeedback?.(data.message || 'No se pudo iniciar el Cine Sincronizado.', true);
@@ -614,7 +983,7 @@ export function createPrivateChatTheaterController({ getCsrf, getMyRole, setFeed
             togglePanel(false);
             if (wpUrlInput) wpUrlInput.value = '';
             if (wpTitleInput) wpTitleInput.value = '';
-            applyTheaterState(data.theater, { force: true });
+            applyTheaterState(data.theater, { force: true, timing: { t0, t1 } });
         } catch (_) {
             setFeedback?.('Error de conexión al iniciar Cine Sincronizado.', true);
         }
@@ -775,12 +1144,17 @@ export function createPrivateChatTheaterController({ getCsrf, getMyRole, setFeed
 
     function resetWatchPartyPlayers() {
         stopYtWatchdog();
+        stopHtml5DriftLoop();
         clearPendingSyncTimers();
         if (ytAutoplayCheckTimer) {
             clearTimeout(ytAutoplayCheckTimer);
             ytAutoplayCheckTimer = null;
         }
-        if (syncTapBtn) syncTapBtn.hidden = true;
+        ytAutoplayMutedFallback = false;
+        if (syncTapBtn) {
+            syncTapBtn.hidden = true;
+            syncTapBtn.textContent = '🔊 Toca aquí para sincronizar audio/video con tu pareja';
+        }
         ytMountingVideoId = null;
         lastSyncedVersion = 0;
         if (ytWrapper) {
@@ -1067,31 +1441,48 @@ export function createPrivateChatTheaterController({ getCsrf, getMyRole, setFeed
         cleanupAllMedia();
         resetWatchPartyPlayers();
         if (dockEl) dockEl.hidden = true;
+        const t0 = Date.now();
         try {
             const res = await fetch('/private-chat/theater/stop', {
                 method: 'POST',
                 headers: headersJson(),
             });
+            const t1 = Date.now();
             if (res.ok) {
                 const data = await res.json();
-                if (data.theater) currentTheater = data.theater;
+                if (data.theater) acceptTheaterPayload(data.theater, { t0, t1 });
             }
         } catch (_) {}
     }
 
     async function forceResyncFromServer() {
-        if (syncTapBtn) syncTapBtn.hidden = true;
+        // Desbloquear reproducción y sonido SINCRÓNICAMENTE dentro del gesto del usuario (antes del await)
+        ytAutoplayMutedFallback = false;
+        if (syncTapBtn) {
+            syncTapBtn.hidden = true;
+            syncTapBtn.textContent = '🔊 Toca aquí para sincronizar audio/video con tu pareja';
+        }
+        if (currentTheater?.media_kind === 'youtube' && ytPlayerInstance) {
+            try {
+                ytPlayerInstance.unMute?.();
+                ytPlayerInstance.setVolume?.(100);
+                if (currentTheater.is_playing) ytPlayerInstance.playVideo?.();
+            } catch (_) {}
+        } else if (wpVideoEl && !wpVideoEl.hidden) {
+            try {
+                wpVideoEl.muted = false;
+                if (currentTheater?.is_playing) wpVideoEl.play?.().catch(() => {});
+            } catch (_) {}
+        }
+
+        const t0 = Date.now();
         try {
             const res = await fetch('/private-chat/theater/state', { headers: { 'Accept': 'application/json' } });
+            const t1 = Date.now();
             if (res.ok) {
                 const data = await res.json();
                 if (data.theater) {
-                    applyTheaterState(data.theater, { force: true });
-                    if (data.theater.media_kind === 'youtube' && ytPlayerInstance && data.theater.is_playing) {
-                        ytPlayerInstance.playVideo?.();
-                    } else if (wpVideoEl && !wpVideoEl.hidden && data.theater.is_playing) {
-                        wpVideoEl.play().catch(() => {});
-                    }
+                    applyTheaterState(data.theater, { force: true, timing: { t0, t1 } });
                 }
             }
         } catch (_) {}
@@ -1103,13 +1494,15 @@ export function createPrivateChatTheaterController({ getCsrf, getMyRole, setFeed
     dockStopBtn?.addEventListener('click', stopTheaterForBoth);
 
     // ── SINCRONIZACIÓN PASIVA RECIBIDA DESDE EL POLL DEL CHAT PRIVADO ──────────
-    function applyTheaterState(theater, { force = false } = {}) {
+    function applyTheaterState(theater, { force = false, timing = null } = {}) {
         if (!theater) return;
-        const prev = currentTheater || {};
-        currentTheater = theater;
+        const prevMode = currentTheater?.mode || 'idle';
+        if (!acceptTheaterPayload(theater, timing)) {
+            return;
+        }
 
         if (theater.mode === 'idle') {
-            if (prev.mode !== 'idle' || force) {
+            if (prevMode !== 'idle' || force) {
                 cleanupAllMedia();
                 resetWatchPartyPlayers();
                 if (dockEl) dockEl.hidden = true;
@@ -1122,7 +1515,9 @@ export function createPrivateChatTheaterController({ getCsrf, getMyRole, setFeed
         if (theater.mode === 'watch_party') {
             cleanupAllMedia();
             if (dockTitleEl) dockTitleEl.textContent = `🍿 ${theater.media_title || 'Cine Sincronizado'}`;
-            setStatusLabel(theater.is_playing ? '▶ Reproduciendo juntos' : '⏸ En pausa');
+            if (!ytAutoplayMutedFallback) {
+                setStatusLabel(theater.is_playing ? '▶ Reproduciendo juntos' : '⏸ En pausa');
+            }
 
             if (theater.media_kind === 'youtube' && theater.youtube_id) {
                 mountYouTubeWatchParty(theater.youtube_id, theater, { force });
@@ -1154,6 +1549,7 @@ export function createPrivateChatTheaterController({ getCsrf, getMyRole, setFeed
 
     return {
         applyTheaterState,
+        isWatchPartyActive: () => currentTheater?.mode === 'watch_party',
         cleanupOnClose: () => {
             if (isRtcPresenter) {
                 stopTheaterForBoth();

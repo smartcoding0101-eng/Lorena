@@ -77,6 +77,41 @@ class PrivateChatTheaterTest extends TestCase
             ->assertJsonPath('theater.mode', 'idle');
     }
 
+    public function test_youtube_url_variants_and_millisecond_clock_anchor_accuracy(): void
+    {
+        $urls = [
+            'https://www.youtube.com/watch?app=desktop&v=dQw4w9WgXcQ&t=12s',
+            'https://m.youtube.com/watch?si=abc123&v=dQw4w9WgXcQ',
+            'https://music.youtube.com/watch?v=dQw4w9WgXcQ&feature=share',
+            'https://www.youtube.com/shorts/dQw4w9WgXcQ?feature=share',
+            'https://www.youtube.com/live/dQw4w9WgXcQ?si=xyz',
+            'https://youtu.be/dQw4w9WgXcQ?si=mobile',
+            'https://www.youtube-nocookie.com/embed/dQw4w9WgXcQ?rel=0',
+        ];
+        foreach ($urls as $u) {
+            $this->assertSame('dQw4w9WgXcQ', \App\Http\Controllers\PrivateChatTheaterController::extractYoutubeId($u), $u);
+        }
+
+        $state = \App\Models\PrivateChatTheaterState::singleton();
+        $anchorMs = 1_700_000_000_000;
+        $state->forceFill([
+            'mode' => 'watch_party',
+            'media_kind' => 'youtube',
+            'media_url' => 'https://www.youtube.com/watch?v=dQw4w9WgXcQ',
+            'is_playing' => true,
+            'playback_position' => 10.0,
+            'playback_rate' => 1.5,
+            'state_updated_ms' => $anchorMs,
+            'version' => 7,
+        ])->save();
+
+        // 2,500 ms después a 1.5x => 10.0 + 2.5 * 1.5 = 13.75 s exactos
+        $this->assertEqualsWithDelta(13.75, $state->currentEstimatedPosition($anchorMs + 2500), 0.001);
+        // En pausa permanece fijo sin avanzar
+        $state->is_playing = false;
+        $this->assertSame(10.0, $state->currentEstimatedPosition($anchorMs + 9999));
+    }
+
     public function test_screen_share_webrtc_signaling_isolates_sender_and_supports_turn_config(): void
     {
         $adminUser = User::factory()->create(['is_admin' => true]);

@@ -49,11 +49,32 @@ class PrivateChatTheaterController extends Controller
             return null;
         }
 
-        if (preg_match('/(?:youtube\.com\/(?:watch\?v=|embed\/|shorts\/|live\/)|youtu\.be\/)([A-Za-z0-9_-]{11})/i', $url, $m)) {
+        if (preg_match('/(?:youtube(?:-nocookie)?\.com\/(?:(?:watch\?(?:[^#]*&)?v=)|(?:embed\/|shorts\/|live\/|v\/))|youtu\.be\/)([A-Za-z0-9_-]{11})/i', trim($url), $m)) {
             return $m[1];
         }
 
         return null;
+    }
+
+    private static ?bool $hasMsAnchorColumn = null;
+
+    /**
+     * Campos del ancla temporal del timeline compartido (segundos + milisegundos si existe la columna).
+     */
+    public static function timeAnchorFields(): array
+    {
+        $fields = ['state_updated_at' => now()];
+
+        if (self::$hasMsAnchorColumn === null) {
+            self::$hasMsAnchorColumn = Schema::hasTable('private_chat_theater_states')
+                && Schema::hasColumn('private_chat_theater_states', 'state_updated_ms');
+        }
+
+        if (self::$hasMsAnchorColumn) {
+            $fields['state_updated_ms'] = (int) round(microtime(true) * 1000);
+        }
+
+        return $fields;
     }
 
     public static function theaterPayload(): array
@@ -66,6 +87,8 @@ class PrivateChatTheaterController extends Controller
         }
 
         $state = PrivateChatTheaterState::singleton();
+        // Un único instante para la posición estimada y el reloj del servidor (ancla coherente)
+        $nowMs = (int) round(microtime(true) * 1000);
 
         return [
             'mode' => $state->mode ?: 'idle',
@@ -76,10 +99,10 @@ class PrivateChatTheaterController extends Controller
             'media_title' => $state->media_title,
             'rtc_session_token' => $state->rtc_session_token,
             'is_playing' => (bool) $state->is_playing,
-            'playback_position' => round($state->currentEstimatedPosition(), 2),
+            'playback_position' => round($state->currentEstimatedPosition($nowMs), 3),
             'playback_rate' => (float) ($state->playback_rate ?? 1.0),
             'version' => (int) ($state->version ?? 1),
-            'server_time_ms' => (int) round(microtime(true) * 1000),
+            'server_time_ms' => $nowMs,
         ];
     }
 
@@ -311,7 +334,7 @@ class PrivateChatTheaterController extends Controller
             'is_playing' => (bool) ($validated['is_playing'] ?? true),
             'playback_position' => round((float) ($validated['position'] ?? 0), 2),
             'playback_rate' => 1.0,
-            'state_updated_at' => now(),
+            ...self::timeAnchorFields(),
             'version' => (int) $state->version + 1,
         ])->save();
 
@@ -354,9 +377,9 @@ class PrivateChatTheaterController extends Controller
 
         $state->forceFill([
             'is_playing' => (bool) $validated['is_playing'],
-            'playback_position' => round((float) $validated['playback_position'], 2),
+            'playback_position' => round((float) $validated['playback_position'], 3),
             'playback_rate' => round((float) ($validated['playback_rate'] ?? $state->playback_rate ?? 1.0), 2),
-            'state_updated_at' => now(),
+            ...self::timeAnchorFields(),
             'version' => (int) $state->version + 1,
         ])->save();
 
@@ -396,7 +419,7 @@ class PrivateChatTheaterController extends Controller
             'is_playing' => true,
             'playback_position' => 0,
             'playback_rate' => 1.0,
-            'state_updated_at' => now(),
+            ...self::timeAnchorFields(),
             'version' => (int) $state->version + 1,
         ])->save();
 
@@ -441,7 +464,7 @@ class PrivateChatTheaterController extends Controller
             'is_playing' => false,
             'playback_position' => 0,
             'playback_rate' => 1.0,
-            'state_updated_at' => now(),
+            ...self::timeAnchorFields(),
             'version' => (int) $state->version + 1,
         ])->save();
 

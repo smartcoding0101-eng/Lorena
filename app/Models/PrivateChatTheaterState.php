@@ -22,6 +22,7 @@ class PrivateChatTheaterState extends Model
         'playback_position',
         'playback_rate',
         'state_updated_at',
+        'state_updated_ms',
         'version',
         'voice_status',
         'voice_host_role',
@@ -37,6 +38,7 @@ class PrivateChatTheaterState extends Model
         'playback_position' => 'float',
         'playback_rate' => 'float',
         'state_updated_at' => 'datetime',
+        'state_updated_ms' => 'integer',
         'version' => 'integer',
         'voice_admin_joined' => 'boolean',
         'voice_guest_joined' => 'boolean',
@@ -58,14 +60,28 @@ class PrivateChatTheaterState extends Model
         );
     }
 
-    public function currentEstimatedPosition(): float
+    /**
+     * Posición estimada del timeline compartido en el instante $nowMs (epoch en ms).
+     * Usa el ancla en milisegundos cuando existe; si no, cae al TIMESTAMP (precisión de segundos).
+     */
+    public function currentEstimatedPosition(?int $nowMs = null): float
     {
         $pos = (float) ($this->playback_position ?? 0);
-        if (! $this->is_playing || ! $this->state_updated_at) {
+        if (! $this->is_playing) {
             return max(0.0, $pos);
         }
 
-        $elapsed = max(0.0, $this->state_updated_at->diffInMilliseconds(now(), false) / 1000.0);
+        $nowMs ??= (int) round(microtime(true) * 1000);
+        $anchorMs = (int) ($this->getAttribute('state_updated_ms') ?? 0);
+
+        if ($anchorMs > 0) {
+            $elapsed = max(0.0, ($nowMs - $anchorMs) / 1000.0);
+        } elseif ($this->state_updated_at) {
+            $elapsed = max(0.0, ($nowMs - ($this->state_updated_at->getTimestamp() * 1000)) / 1000.0);
+        } else {
+            return max(0.0, $pos);
+        }
+
         $rate = max(0.25, min(3.0, (float) ($this->playback_rate ?? 1.0)));
 
         return max(0.0, $pos + ($elapsed * $rate));

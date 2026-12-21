@@ -188,31 +188,86 @@ export function initPrivateChatSystem() {
         },
     });
 
+    const baseDocTitle = document.title;
+    let lastKnownPeerPresence = null;
+
+    function playSoftIncomingChime() {
+        try {
+            const Ctx = window.AudioContext || window.webkitAudioContext;
+            if (!Ctx) return;
+            const ctx = new Ctx();
+            const now = ctx.currentTime;
+            const osc = ctx.createOscillator();
+            const gain = ctx.createGain();
+            osc.type = 'sine';
+            osc.frequency.setValueAtTime(740, now);
+            osc.frequency.exponentialRampToValueAtTime(988, now + 0.09);
+            gain.gain.setValueAtTime(0.001, now);
+            gain.gain.exponentialRampToValueAtTime(0.075, now + 0.02);
+            gain.gain.exponentialRampToValueAtTime(0.001, now + 0.22);
+            osc.connect(gain);
+            gain.connect(ctx.destination);
+            osc.start(now);
+            osc.stop(now + 0.24);
+            osc.onended = () => ctx.close?.().catch(() => {});
+        } catch (_) {}
+    }
+
+    function syncUnreadBadgesUI(unread, { notifyIfIncreased = false } = {}) {
+        const count = Math.max(0, Number(unread) || 0);
+        const increased = count > lastUnreadCount;
+        lastUnreadCount = count;
+        const badgeLabel = count > 99 ? '99+' : String(count);
+
+        if (headerUnread) {
+            headerUnread.textContent = badgeLabel;
+            headerUnread.hidden = count <= 0;
+        }
+        openBtn?.classList.toggle('has-unread', count > 0);
+        if (openBtn) {
+            openBtn.title = count > 0
+                ? `Tienes ${count} mensaje${count === 1 ? '' : 's'} nuevo${count === 1 ? '' : 's'} en el Chat Privado`
+                : 'Chat privado 1-a-1 con emparejamiento por contraseña';
+        }
+
+        if (miniBadgeEl) {
+            miniBadgeEl.textContent = badgeLabel;
+            miniBadgeEl.hidden = count <= 0;
+        }
+        minimizedPill?.classList.toggle('has-unread', count > 0);
+
+        if (count > 0 && !dialog.open) {
+            document.title = `(${badgeLabel}) ${baseDocTitle}`;
+        } else if (document.title !== baseDocTitle) {
+            document.title = baseDocTitle;
+        }
+
+        if (notifyIfIncreased && increased && !dialog.open) {
+            playSoftIncomingChime();
+        }
+    }
+
     function updateHeaderBadge(statusData) {
         const unread = Number(statusData?.unread_count || 0);
-        lastUnreadCount = unread;
+        syncUnreadBadgesUI(unread, { notifyIfIncreased: true });
         const online = Boolean(statusData?.peer_presence?.is_online || statusData?.peer_presence?.is_typing);
-        if (headerUnread) {
-            headerUnread.textContent = String(unread);
-            headerUnread.hidden = unread <= 0;
-        }
         if (headerDot) {
             headerDot.classList.toggle('is-online', online);
             headerDot.classList.toggle('is-paired', Boolean(statusData?.paired));
         }
-        if (miniBadgeEl) {
-            miniBadgeEl.textContent = String(unread);
-            miniBadgeEl.hidden = unread <= 0;
-        }
         if (statusData?.peer_presence) {
-            updateMinimizedSubtitle(statusData.peer_presence);
+            lastKnownPeerPresence = statusData.peer_presence;
         }
+        updateMinimizedSubtitle(statusData?.peer_presence || lastKnownPeerPresence);
         if (statusData?.auto_admin_hint && roleAdminRadio && !isPaired) {
             roleAdminRadio.checked = true;
         }
     }
 
     function updateMinimizedSubtitle(presence = null) {
+        if (presence) lastKnownPeerPresence = presence;
+        const activePresence = presence || lastKnownPeerPresence;
+
         if (miniAvatarEl) {
             miniAvatarEl.textContent = isPaired ? (peerAvatar?.textContent || '🌹') : '💬';
         }
@@ -222,10 +277,15 @@ export function initPrivateChatSystem() {
         if (miniSubtitleEl) {
             if (!isPaired) {
                 miniSubtitleEl.textContent = 'Bloqueado · Toca para abrir';
+            } else if (lastUnreadCount > 0) {
+                const msgTxt = `📩 ${lastUnreadCount} mensaje${lastUnreadCount === 1 ? '' : 's'} nuevo${lastUnreadCount === 1 ? '' : 's'}`;
+                miniSubtitleEl.textContent = activePresence?.is_typing
+                    ? `✍️ Escribiendo... · ${msgTxt}`
+                    : msgTxt;
             } else if (voiceCtrl?.isVoiceActive?.()) {
                 miniSubtitleEl.textContent = '🎙️ Audio en vivo conectado';
-            } else if (presence?.label) {
-                miniSubtitleEl.textContent = presence.label;
+            } else if (activePresence?.label) {
+                miniSubtitleEl.textContent = activePresence.label;
             } else if (peerStatusEl?.textContent) {
                 miniSubtitleEl.textContent = peerStatusEl.textContent;
             } else {
@@ -263,6 +323,7 @@ export function initPrivateChatSystem() {
 
     async function sendTypingHeartbeat(isTyping, mode = 'text') {
         if (!isPaired) return;
+        const t0 = Date.now();
         try {
             const res = await fetch('/private-chat/typing', {
                 method: 'POST',
@@ -273,13 +334,14 @@ export function initPrivateChatSystem() {
                 },
                 body: JSON.stringify({ is_typing: Boolean(isTyping), mode }),
             });
+            const t1 = Date.now();
             if (res.ok) {
                 const data = await res.json();
                 if (data.peer_presence) updatePeerPresenceUI(data.peer_presence);
-            if (data.wallpaper) applyWallpaper(data.wallpaper);
-            if (data.theme) applyPersonalTheme(data.theme);
-            if (data.theater) theaterCtrl.applyTheaterState(data.theater);
-            if (data.voice) voiceCtrl.applyVoiceState(data.voice);
+                if (data.wallpaper) applyWallpaper(data.wallpaper);
+                if (data.theme) applyPersonalTheme(data.theme);
+                if (data.theater) theaterCtrl.applyTheaterState(data.theater, { timing: { t0, t1 } });
+                if (data.voice) voiceCtrl.applyVoiceState(data.voice);
             }
         } catch (_) {}
     }
@@ -835,8 +897,10 @@ export function initPrivateChatSystem() {
         lastMessageId = 0;
         firstMessageId = 0;
 
+        const t0 = Date.now();
         try {
             const res = await fetch('/private-chat/messages?mark_read=1', { headers: { 'Accept': 'application/json' } });
+            const t1 = Date.now();
             if (res.status === 401) {
                 showPairingView();
                 return;
@@ -845,12 +909,13 @@ export function initPrivateChatSystem() {
             if (!res.ok || !data.success) return;
 
             if (data.csrf_token) syncCsrfToken(data.csrf_token);
+            syncUnreadBadgesUI(0);
             messagesList.innerHTML = '';
             myRole = data.role || myRole;
             updateRoomHeader(data);
             if (data.wallpaper) applyWallpaper(data.wallpaper);
             if (data.theme) applyPersonalTheme(data.theme);
-            if (data.theater) theaterCtrl.applyTheaterState(data.theater, { force: true });
+            if (data.theater) theaterCtrl.applyTheaterState(data.theater, { force: true, timing: { t0, t1 } });
             if (data.voice) voiceCtrl.applyVoiceState(data.voice);
 
             const msgs = Array.isArray(data.messages) ? data.messages : [];
@@ -880,11 +945,16 @@ export function initPrivateChatSystem() {
         return false;
     }
 
+    let isIncrementalPollInFlight = false;
+
     async function syncIncrementalMessages() {
-        if (!isPaired || !dialog.open) return;
+        if (!isPaired || !dialog.open || isIncrementalPollInFlight) return;
+        isIncrementalPollInFlight = true;
+        const t0 = Date.now();
         try {
             const url = `/private-chat/messages?after_id=${lastMessageId}&mark_read=1`;
             const res = await fetch(url, { headers: { 'Accept': 'application/json' } });
+            const t1 = Date.now();
             if (res.status === 401) {
                 const stillPaired = await verifyPairingBeforeKicking();
                 if (!stillPaired) {
@@ -896,10 +966,11 @@ export function initPrivateChatSystem() {
             if (!res.ok || !data.success) return;
 
             if (data.csrf_token) syncCsrfToken(data.csrf_token);
+            syncUnreadBadgesUI(0);
             if (data.peer_presence) updatePeerPresenceUI(data.peer_presence);
             if (data.wallpaper) applyWallpaper(data.wallpaper);
             if (data.theme) applyPersonalTheme(data.theme);
-            if (data.theater) theaterCtrl.applyTheaterState(data.theater);
+            if (data.theater) theaterCtrl.applyTheaterState(data.theater, { timing: { t0, t1 } });
             if (data.voice) voiceCtrl.applyVoiceState(data.voice);
             if (Array.isArray(data.updates) && data.updates.length > 0) {
                 upsertRenderedMessages(data.updates);
@@ -907,7 +978,10 @@ export function initPrivateChatSystem() {
             if (Array.isArray(data.messages) && data.messages.length > 0) {
                 upsertRenderedMessages(data.messages, { scrollBottom: true });
             }
-        } catch (_) {}
+        } catch (_) {
+        } finally {
+            isIncrementalPollInFlight = false;
+        }
     }
 
     loadOlderBtn?.addEventListener('click', async () => {
@@ -1463,14 +1537,28 @@ export function initPrivateChatSystem() {
         startRoomPolling();
     }
 
+    let roomPollingActive = false;
+
+    function scheduleNextRoomPoll() {
+        if (!roomPollingActive) return;
+        const intervalMs = theaterCtrl.isWatchPartyActive?.() ? 1050 : 2200;
+        pollTimer = setTimeout(async () => {
+            if (!roomPollingActive) return;
+            await syncIncrementalMessages();
+            scheduleNextRoomPoll();
+        }, intervalMs);
+    }
+
     function startRoomPolling() {
         stopRoomPolling();
-        pollTimer = setInterval(syncIncrementalMessages, 2200);
+        roomPollingActive = true;
+        scheduleNextRoomPoll();
     }
 
     function stopRoomPolling() {
+        roomPollingActive = false;
         if (pollTimer) {
-            clearInterval(pollTimer);
+            clearTimeout(pollTimer);
             pollTimer = null;
         }
     }
@@ -1771,12 +1859,10 @@ export function initPrivateChatSystem() {
         if (typeof dialog.close === 'function' && dialog.open) dialog.close();
         else dialog.removeAttribute('open');
         releaseChatHistoryGuard();
+        syncUnreadBadgesUI(lastUnreadCount);
         updateMinimizedSubtitle();
-        if (miniBadgeEl) {
-            miniBadgeEl.textContent = String(lastUnreadCount);
-            miniBadgeEl.hidden = lastUnreadCount <= 0;
-        }
         if (minimizedPill) minimizedPill.hidden = false;
+        scheduleBackgroundStatusPoll();
     }
 
     function closeDialog() {
@@ -1794,6 +1880,7 @@ export function initPrivateChatSystem() {
         if (typeof dialog.close === 'function' && dialog.open) dialog.close();
         else dialog.removeAttribute('open');
         releaseChatHistoryGuard();
+        scheduleBackgroundStatusPoll();
     }
 
     async function openOrRestoreDialog({ maximize = null } = {}) {
@@ -2116,11 +2203,13 @@ export function initPrivateChatSystem() {
         setTimeout(() => openOrRestoreDialog(), 350);
     }
 
-    // Polling suave de fondo para mostrar badge de no leídos e indicador en línea junto a Estados
-    bgStatusTimer = setInterval(async () => {
-        if (dialog.open) return;
+    // Polling de fondo para mostrar badge de no leídos e indicador en línea fuera del chat y al minimizar
+    let isBgStatusInFlight = false;
+    async function refreshBackgroundChatStatus() {
+        if (dialog.open || isBgStatusInFlight) return;
         const inicioVisible = !openBtn.closest('.screen')?.hidden;
-        if (!inicioVisible && !isMinimized) return;
+        if (!inicioVisible && !isMinimized && !isPaired) return;
+        isBgStatusInFlight = true;
         try {
             const res = await fetch('/private-chat/status', { headers: { 'Accept': 'application/json' } });
             if (res.ok) {
@@ -2129,6 +2218,26 @@ export function initPrivateChatSystem() {
                 isPaired = Boolean(st.paired);
                 updateHeaderBadge(st);
             }
-        } catch (_) {}
-    }, 12000);
+        } catch (_) {
+        } finally {
+            isBgStatusInFlight = false;
+        }
+    }
+
+    function scheduleBackgroundStatusPoll() {
+        if (bgStatusTimer) clearTimeout(bgStatusTimer);
+        const delayMs = isPaired ? 3800 : 12000;
+        bgStatusTimer = setTimeout(async () => {
+            await refreshBackgroundChatStatus();
+            scheduleBackgroundStatusPoll();
+        }, delayMs);
+    }
+
+    document.addEventListener('visibilitychange', () => {
+        if (!document.hidden && !dialog.open) {
+            refreshBackgroundChatStatus();
+        }
+    });
+
+    scheduleBackgroundStatusPoll();
 }
