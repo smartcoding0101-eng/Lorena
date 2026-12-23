@@ -11,18 +11,28 @@ export function formatAudioSeconds(totalSeconds) {
 
 export function pickSupportedAudioMime() {
     if (typeof MediaRecorder === 'undefined') return { mimeType: '', ext: 'webm' };
-    const candidates = [
-        { mimeType: 'audio/webm;codecs=opus', ext: 'webm' },
-        { mimeType: 'audio/webm', ext: 'webm' },
-        { mimeType: 'audio/ogg;codecs=opus', ext: 'ogg' },
-        { mimeType: 'audio/mp4', ext: 'm4a' },
-    ];
+    const isAppleMobile = /iPad|iPhone|iPod/i.test(navigator.userAgent || '')
+        || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
+
+    const candidates = isAppleMobile
+        ? [
+            { mimeType: 'audio/mp4', ext: 'm4a' },
+            { mimeType: 'audio/webm;codecs=opus', ext: 'webm' },
+            { mimeType: 'audio/webm', ext: 'webm' },
+        ]
+        : [
+            { mimeType: 'audio/webm;codecs=opus', ext: 'webm' },
+            { mimeType: 'audio/webm', ext: 'webm' },
+            { mimeType: 'audio/ogg;codecs=opus', ext: 'ogg' },
+            { mimeType: 'audio/mp4', ext: 'm4a' },
+        ];
+
     for (const c of candidates) {
         if (typeof MediaRecorder.isTypeSupported === 'function' && MediaRecorder.isTypeSupported(c.mimeType)) {
             return c;
         }
     }
-    return { mimeType: '', ext: 'webm' };
+    return { mimeType: '', ext: isAppleMobile ? 'm4a' : 'webm' };
 }
 
 export function createVoiceRecorderController({ onTimer, onStateChange, onError } = {}) {
@@ -42,7 +52,9 @@ export function createVoiceRecorderController({ onTimer, onStateChange, onError 
             timerInterval = null;
         }
         if (stream) {
-            stream.getTracks().forEach((t) => t.stop());
+            stream.getTracks().forEach((t) => {
+                try { t.stop(); } catch (_) {}
+            });
             stream = null;
         }
         mediaRecorder = null;
@@ -57,7 +69,13 @@ export function createVoiceRecorderController({ onTimer, onStateChange, onError 
         }
 
         try {
-            stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+            stream = await navigator.mediaDevices.getUserMedia({
+                audio: {
+                    echoCancellation: true,
+                    noiseSuppression: true,
+                    autoGainControl: true,
+                },
+            });
             chosenFormat = pickSupportedAudioMime();
             chunks = [];
             discardOnStop = false;
@@ -73,9 +91,12 @@ export function createVoiceRecorderController({ onTimer, onStateChange, onError 
 
             mediaRecorder.onstop = () => {
                 const elapsedSec = Math.max(1, Math.round((Date.now() - startTime) / 1000));
-                const mime = mediaRecorder?.mimeType || chosenFormat.mimeType || 'audio/webm';
-                const ext = mime.includes('mp4') ? 'm4a' : (mime.includes('ogg') ? 'ogg' : 'webm');
-                const blob = chunks.length > 0 ? new Blob(chunks, { type: mime }) : null;
+                const rawMime = mediaRecorder?.mimeType || chosenFormat.mimeType || 'audio/webm';
+                const cleanMime = rawMime.split(';')[0].trim() || 'audio/webm';
+                const ext = cleanMime.includes('mp4') || cleanMime.includes('m4a')
+                    ? 'm4a'
+                    : (cleanMime.includes('ogg') ? 'ogg' : 'webm');
+                const blob = chunks.length > 0 ? new Blob(chunks, { type: rawMime }) : null;
 
                 const pendingResolve = resolveStop;
                 resolveStop = null;
@@ -83,19 +104,24 @@ export function createVoiceRecorderController({ onTimer, onStateChange, onError 
                 cleanupStream();
                 onStateChange?.(false);
 
-                if (shouldDiscard || !blob || blob.size < 400) {
+                if (shouldDiscard || !blob || blob.size < 120) {
                     pendingResolve?.(null);
                     return;
                 }
 
-                const file = new File([blob], `nota-voz-${Date.now()}.${ext}`, { type: mime });
+                const file = new File([blob], `nota-voz-${Date.now()}.${ext}`, { type: cleanMime });
                 const objectUrl = URL.createObjectURL(blob);
                 pendingResolve?.({ file, blob, durationSec: elapsedSec, objectUrl, ext });
             };
 
             startTime = Date.now();
             isRecording = true;
-            mediaRecorder.start(200);
+            // En iOS/m4a sin timeslice evita fragmentos inválidos al reproducir
+            if (chosenFormat.ext === 'm4a') {
+                mediaRecorder.start();
+            } else {
+                mediaRecorder.start(250);
+            }
             onTimer?.(0);
             onStateChange?.(true);
 
@@ -125,6 +151,9 @@ export function createVoiceRecorderController({ onTimer, onStateChange, onError 
             resolveStop = resolve;
             discardOnStop = false;
             try {
+                if (typeof mediaRecorder.requestData === 'function' && mediaRecorder.state === 'recording') {
+                    try { mediaRecorder.requestData(); } catch (_) {}
+                }
                 mediaRecorder.stop();
             } catch (_) {
                 cleanupStream();
@@ -158,21 +187,46 @@ export function createVoiceRecorderController({ onTimer, onStateChange, onError 
 
 let activeAudioElement = null;
 
-export function buildWhatsAppAudioBubble({ src, durationSec = 0, variant = 'chat' }) {
+const PLAY_SVG = '<svg viewBox="0 0 24 24" width="14" height="14" fill="currentColor" aria-hidden="true"><polygon points="6 3 20 12 6 21 6 3"/></svg>';
+const PAUSE_SVG = '<svg viewBox="0 0 24 24" width="14" height="14" fill="currentColor" aria-hidden="true"><rect x="5" y="4" width="5" height="16" rx="1"/><rect x="14" y="4" width="5" height="16" rx="1"/></svg>';
+const WAVE_HEIGHTS = [32, 58, 42, 85, 64, 92, 48, 72, 95, 56, 40, 82, 68, 90, 50, 76, 88, 44, 62, 78, 52, 66, 45, 34];
+
+export function buildWhatsAppAudioBubble({ src, fallbackSrc = null, durationSec = 0, variant = 'chat' }) {
     const wrap = document.createElement('div');
     wrap.className = `wa-voice-player is-${variant}`;
 
-    const audio = new Audio(src);
-    audio.preload = 'metadata';
+    const audio = new Audio();
+    audio.preload = 'auto';
+    audio.muted = false;
+    audio.volume = 1;
+    audio.playsInline = true;
+    audio.src = src || fallbackSrc || '';
+
+    let usedFallback = false;
+    let retriedReload = false;
 
     const playBtn = document.createElement('button');
     playBtn.type = 'button';
     playBtn.className = 'wa-voice-play-btn';
     playBtn.setAttribute('aria-label', 'Reproducir nota de voz');
-    playBtn.textContent = '▶';
+    playBtn.innerHTML = PLAY_SVG;
 
     const trackWrap = document.createElement('div');
     trackWrap.className = 'wa-voice-track-col';
+
+    const waveWrap = document.createElement('div');
+    waveWrap.className = 'wa-voice-wave-wrap';
+
+    const barsContainer = document.createElement('div');
+    barsContainer.className = 'wa-voice-wave-bars';
+    barsContainer.setAttribute('aria-hidden', 'true');
+    const barEls = WAVE_HEIGHTS.map((h) => {
+        const b = document.createElement('span');
+        b.className = 'wa-voice-wave-bar';
+        b.style.height = `${h}%`;
+        barsContainer.appendChild(b);
+        return b;
+    });
 
     const slider = document.createElement('input');
     slider.type = 'range';
@@ -182,6 +236,9 @@ export function buildWhatsAppAudioBubble({ src, durationSec = 0, variant = 'chat
     slider.step = '0.5';
     slider.value = '0';
     slider.setAttribute('aria-label', 'Progreso de nota de voz');
+
+    waveWrap.appendChild(barsContainer);
+    waveWrap.appendChild(slider);
 
     const metaRow = document.createElement('div');
     metaRow.className = 'wa-voice-meta-row';
@@ -207,48 +264,121 @@ export function buildWhatsAppAudioBubble({ src, durationSec = 0, variant = 'chat
 
     metaRow.appendChild(timeLabel);
     metaRow.appendChild(speedBtn);
-    trackWrap.appendChild(slider);
+    trackWrap.appendChild(waveWrap);
     trackWrap.appendChild(metaRow);
 
     wrap.appendChild(playBtn);
     wrap.appendChild(trackWrap);
 
+    function paintWaveProgress(pct) {
+        const ratio = Math.max(0, Math.min(1, pct / 100));
+        const activeCount = Math.round(ratio * barEls.length);
+        barEls.forEach((b, idx) => {
+            b.classList.toggle('is-active', idx < activeCount);
+        });
+    }
+
+    function resolvedDuration() {
+        return isFinite(audio.duration) && audio.duration > 0 ? audio.duration : knownDuration;
+    }
+
     function syncProgress() {
-        const dur = isFinite(audio.duration) && audio.duration > 0 ? audio.duration : knownDuration;
+        const dur = resolvedDuration();
         if (dur > 0) {
-            slider.value = String(Math.min(100, (audio.currentTime / dur) * 100));
+            const pct = Math.min(100, (audio.currentTime / dur) * 100);
+            slider.value = String(pct);
+            paintWaveProgress(pct);
             timeLabel.textContent = audio.paused && audio.currentTime === 0
                 ? formatAudioSeconds(dur)
                 : formatAudioSeconds(audio.currentTime);
+        } else if (audio.currentTime > 0) {
+            timeLabel.textContent = formatAudioSeconds(audio.currentTime);
         }
     }
 
     audio.addEventListener('loadedmetadata', syncProgress);
+    audio.addEventListener('canplay', syncProgress);
     audio.addEventListener('timeupdate', syncProgress);
     audio.addEventListener('ended', () => {
-        playBtn.textContent = '▶';
+        if (activeAudioElement === audio) activeAudioElement = null;
+        playBtn.innerHTML = PLAY_SVG;
         slider.value = '0';
-        const dur = isFinite(audio.duration) && audio.duration > 0 ? audio.duration : knownDuration;
+        paintWaveProgress(0);
+        const dur = resolvedDuration();
         timeLabel.textContent = formatAudioSeconds(dur);
         wrap.classList.remove('is-playing');
     });
     audio.addEventListener('pause', () => {
-        playBtn.textContent = '▶';
+        playBtn.innerHTML = PLAY_SVG;
         wrap.classList.remove('is-playing');
     });
     audio.addEventListener('play', () => {
-        if (activeAudioElement && activeAudioElement !== audio) {
-            activeAudioElement.pause();
+        if (activeAudioElement && activeAudioElement !== audio && !activeAudioElement.paused) {
+            try { activeAudioElement.pause(); } catch (_) {}
         }
         activeAudioElement = audio;
-        playBtn.textContent = '❚❚';
+        audio.muted = false;
+        audio.volume = 1;
+        playBtn.innerHTML = PAUSE_SVG;
+        wrap.classList.remove('is-error');
         wrap.classList.add('is-playing');
     });
+    audio.addEventListener('error', () => {
+        if (!tryFallbackSource()) {
+            playBtn.textContent = '↻';
+            wrap.classList.remove('is-playing');
+            wrap.classList.add('is-error');
+            timeLabel.textContent = 'Reintentar';
+        }
+    });
+
+    function tryFallbackSource() {
+        if (fallbackSrc && !usedFallback && audio.src !== fallbackSrc) {
+            usedFallback = true;
+            audio.src = fallbackSrc;
+            audio.load();
+            return true;
+        }
+        if (!retriedReload && src) {
+            retriedReload = true;
+            const sep = src.includes('?') ? '&' : '?';
+            audio.src = src.startsWith('blob:') ? src : `${src}${sep}_r=${Date.now()}`;
+            audio.load();
+            return true;
+        }
+        return false;
+    }
+
+    async function playWithRecovery() {
+        if (activeAudioElement && activeAudioElement !== audio && !activeAudioElement.paused) {
+            try { activeAudioElement.pause(); } catch (_) {}
+        }
+        audio.muted = false;
+        audio.volume = 1;
+        if (audio.ended) {
+            audio.currentTime = 0;
+        }
+        try {
+            await audio.play();
+        } catch (err) {
+            if (tryFallbackSource()) {
+                try {
+                    await audio.play();
+                    return;
+                } catch (_) {}
+            }
+            playBtn.textContent = '↻';
+            wrap.classList.remove('is-playing');
+            wrap.classList.add('is-error');
+            timeLabel.textContent = 'Toca de nuevo';
+            console.warn('Error reproduciendo nota de voz:', err?.name || err);
+        }
+    }
 
     playBtn.addEventListener('click', (e) => {
         e.stopPropagation();
-        if (audio.paused) {
-            audio.play().catch(() => {});
+        if (audio.paused || audio.ended) {
+            playWithRecovery();
         } else {
             audio.pause();
         }
@@ -256,9 +386,14 @@ export function buildWhatsAppAudioBubble({ src, durationSec = 0, variant = 'chat
 
     slider.addEventListener('input', (e) => {
         e.stopPropagation();
-        const dur = isFinite(audio.duration) && audio.duration > 0 ? audio.duration : knownDuration;
+        const pct = Number(slider.value);
+        paintWaveProgress(pct);
+        const dur = resolvedDuration();
         if (dur > 0) {
-            audio.currentTime = (Number(slider.value) / 100) * dur;
+            const target = (pct / 100) * dur;
+            if (isFinite(target)) {
+                try { audio.currentTime = target; } catch (_) {}
+            }
         }
     });
 

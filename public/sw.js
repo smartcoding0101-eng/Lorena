@@ -21,6 +21,7 @@ self.addEventListener('push', (event) => {
         data = { title: 'Nuevo aviso en El Jardín de Carla', body: event.data ? event.data.text() : '' };
     }
 
+    const isIncomingCall = data.kind === 'incoming_call';
     const title = data.title || '💬 El Jardín de Carla Lorena';
     const options = {
         body: data.body || 'Tienes una nueva actividad.',
@@ -29,16 +30,24 @@ self.addEventListener('push', (event) => {
         tag: data.tag || 'carla-garden-alert',
         renotify: true,
         silent: false,
-        vibrate: [220, 90, 220],
+        requireInteraction: Boolean(data.require_interaction || isIncomingCall),
+        vibrate: isIncomingCall ? [450, 180, 450, 180, 450] : [220, 90, 220],
         data: {
+            kind: data.kind || 'generic',
             url: data.url || '/#inicio',
             status_id: data.status_id || null,
             comment_id: data.comment_id || null,
+            call_uuid: data.call_uuid || null,
             open_private_chat: Boolean(data.open_private_chat),
         },
     };
 
-    if (data.open_private_chat) {
+    if (isIncomingCall) {
+        options.actions = [
+            { action: 'answer', title: '📞 Contestar' },
+            { action: 'open', title: 'Abrir chat' },
+        ];
+    } else if (data.open_private_chat) {
         options.actions = [
             { action: 'reply', type: 'text', title: 'Responder', placeholder: 'Escribe tu respuesta...' },
         ];
@@ -53,7 +62,9 @@ self.addEventListener('notificationclick', (event) => {
     const targetUrl = payload.url || '/#inicio';
     const statusId = payload.status_id || null;
     const openPrivateChat = Boolean(payload.open_private_chat);
-    const inlineReply = event.action === 'reply' && typeof event.reply === 'string'
+    const callUuid = payload.call_uuid || null;
+    const action = event.action || '';
+    const inlineReply = action === 'reply' && typeof event.reply === 'string'
         ? event.reply.trim()
         : '';
 
@@ -63,7 +74,12 @@ self.addEventListener('notificationclick', (event) => {
                 if (client.url.startsWith(self.location.origin) && 'focus' in client) {
                     client.focus();
                     if (openPrivateChat) {
-                        client.postMessage({ type: 'CARLA_OPEN_PRIVATE_CHAT', inlineReply });
+                        client.postMessage({
+                            type: 'CARLA_OPEN_PRIVATE_CHAT',
+                            inlineReply,
+                            incomingCallUuid: callUuid,
+                            callAction: action === 'answer' ? 'answer' : '',
+                        });
                     } else if (statusId) {
                         client.postMessage({ type: 'CARLA_OPEN_STATUS_CHAT', statusId });
                     }

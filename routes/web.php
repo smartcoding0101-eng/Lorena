@@ -258,9 +258,12 @@ Route::post('/garden-statuses/{gardenStatus}/comments/{gardenStatusComment}/reac
     ->middleware('throttle:60,1')
     ->name('garden-statuses.comments.react');
 
-// Ruta pública de respaldo para servir archivos de almacenamiento público
+// Ruta pública de respaldo para servir archivos de almacenamiento público (nunca archivos privados del chat)
 Route::get('/storage/{path}', function (string $path) {
     $cleanPath = ltrim($path, '/');
+    if (str_starts_with($cleanPath, 'private-chat/') || str_contains($cleanPath, '..')) {
+        abort(404);
+    }
     if (\Illuminate\Support\Facades\Storage::disk('public')->exists($cleanPath)) {
         return \Illuminate\Support\Facades\Storage::disk('public')->response($cleanPath);
     }
@@ -279,6 +282,7 @@ Route::prefix('private-chat')->name('private-chat.')->group(function () {
         ->name('pair');
     Route::post('/unpair', [\App\Http\Controllers\PrivateChatController::class, 'unpair'])->name('unpair');
     Route::get('/messages', [\App\Http\Controllers\PrivateChatController::class, 'index'])->name('messages.index');
+    Route::get('/media/{privateChatMessage}', [\App\Http\Controllers\PrivateChatController::class, 'streamMedia'])->name('media.stream');
     Route::get('/messages/search', [\App\Http\Controllers\PrivateChatController::class, 'search'])
         ->middleware('throttle:45,1')
         ->name('messages.search');
@@ -310,6 +314,8 @@ Route::prefix('private-chat')->name('private-chat.')->group(function () {
     Route::post('/wallpaper', [\App\Http\Controllers\PrivateChatController::class, 'updateWallpaper'])
         ->middleware('throttle:20,1')
         ->name('wallpaper.update');
+    Route::get('/wallpaper/image', [\App\Http\Controllers\PrivateChatController::class, 'streamWallpaper'])
+        ->name('wallpaper.image');
     Route::delete('/wallpaper', [\App\Http\Controllers\PrivateChatController::class, 'destroyWallpaper'])
         ->middleware('throttle:20,1')
         ->name('wallpaper.destroy');
@@ -371,5 +377,27 @@ Route::prefix('private-chat')->name('private-chat.')->group(function () {
     Route::get('/rtc/poll', [\App\Http\Controllers\PrivateChatTheaterController::class, 'pollSignals'])
         ->middleware('throttle:180,1')
         ->name('rtc.poll');
+
+    // ── Llamadas de Voz y Videollamadas en tiempo real estilo WhatsApp ──
+    Route::get('/calls/active', [\App\Http\Controllers\PrivateChatCallController::class, 'active'])->name('calls.active');
+    Route::post('/calls/start', [\App\Http\Controllers\PrivateChatCallController::class, 'start'])
+        ->middleware('throttle:30,1')
+        ->name('calls.start');
+    Route::post('/calls/{callUuid}/accept', [\App\Http\Controllers\PrivateChatCallController::class, 'accept'])
+        ->where('callUuid', '[A-Za-z0-9-]+')
+        ->middleware('throttle:30,1')
+        ->name('calls.accept');
+    Route::post('/calls/{callUuid}/reject', [\App\Http\Controllers\PrivateChatCallController::class, 'reject'])
+        ->where('callUuid', '[A-Za-z0-9-]+')
+        ->middleware('throttle:30,1')
+        ->name('calls.reject');
+    Route::post('/calls/{callUuid}/cancel', [\App\Http\Controllers\PrivateChatCallController::class, 'cancel'])
+        ->where('callUuid', '[A-Za-z0-9-]+')
+        ->middleware('throttle:30,1')
+        ->name('calls.cancel');
+    Route::post('/calls/{callUuid}/end', [\App\Http\Controllers\PrivateChatCallController::class, 'end'])
+        ->where('callUuid', '[A-Za-z0-9-]+')
+        ->middleware('throttle:30,1')
+        ->name('calls.end');
 });
 

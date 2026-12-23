@@ -8,6 +8,7 @@ import { openStickerPicker, closeStickerPicker, positionReactionPalette } from '
 import { createVoiceRecorderController, buildWhatsAppAudioBubble, formatAudioSeconds } from './voice-recorder.js';
 import { createPrivateChatTheaterController } from './private-chat-theater.js';
 import { createPrivateChatVoiceController } from './private-chat-voice.js';
+import { createPrivateChatCallsController } from './private-chat-calls.js';
 
 const QUICK_REACTIONS = ['❤️', '😂', '😭', '🤔', '👏', '🔥', '😍', '😢'];
 const ALLOWED_MIME_PREFIXES = ['image/', 'video/', 'audio/'];
@@ -38,9 +39,15 @@ export function initPrivateChatSystem() {
     // Vista sala de chat
     const roomView = document.getElementById('pchat-room-view');
     const peerAvatar = document.getElementById('pchat-peer-avatar');
+    const peerOnlineDot = document.getElementById('pchat-peer-online-dot');
     const peerNameEl = document.getElementById('pchat-peer-name');
     const peerStatusEl = document.getElementById('pchat-peer-status');
     const myRoleChip = document.getElementById('pchat-my-role-chip');
+    const moreWrap = document.getElementById('pchat-more-wrap');
+    const moreBtn = document.getElementById('pchat-more-btn');
+    const moreMenu = document.getElementById('pchat-more-menu');
+    const scrollBottomBtn = document.getElementById('pchat-scroll-bottom-btn');
+    const scrollBottomBadge = document.getElementById('pchat-scroll-bottom-badge');
     const pushBtn = document.getElementById('pchat-push-btn');
     const themeBtn = document.getElementById('pchat-theme-btn');
     const themePanel = document.getElementById('pchat-theme-panel');
@@ -87,6 +94,7 @@ export function initPrivateChatSystem() {
     const miniExpandBtn = document.getElementById('pchat-mini-expand-btn');
     const miniCloseBtn = document.getElementById('pchat-mini-close-btn');
     const exitConfirmOverlay = document.getElementById('pchat-exit-confirm-overlay');
+    const exitConfirmTitle = document.getElementById('pchat-exit-confirm-title');
     const exitConfirmDesc = document.getElementById('pchat-exit-confirm-desc');
     const exitConfirmNoBtn = document.getElementById('pchat-exit-confirm-no');
     const exitConfirmYesBtn = document.getElementById('pchat-exit-confirm-yes');
@@ -101,6 +109,10 @@ export function initPrivateChatSystem() {
     const composerForm = document.getElementById('pchat-composer-form');
     const messageInput = document.getElementById('pchat-message-input');
     const mediaInput = document.getElementById('pchat-media-input');
+    const attachPlusBtn = document.getElementById('pchat-attach-plus-btn');
+    const attachMenu = document.getElementById('pchat-attach-menu');
+    const attachPhotoBtn = document.getElementById('pchat-attach-photo-btn');
+    const attachAudioBtn = document.getElementById('pchat-attach-audio-btn');
     const stickerBtn = document.getElementById('btn-pchat-sticker');
     const voiceBtn = document.getElementById('btn-pchat-voice');
     const sendBtn = document.getElementById('btn-pchat-send');
@@ -146,6 +158,16 @@ export function initPrivateChatSystem() {
     const voiceCancelBtn = document.getElementById('pchat-voice-cancel-btn');
     const voiceSendBtn = document.getElementById('pchat-voice-send-btn');
 
+    const pushPromptBar = document.getElementById('pchat-push-prompt-bar');
+    const pushPromptText = document.getElementById('pchat-push-prompt-text');
+    const pushPromptEnableBtn = document.getElementById('pchat-push-prompt-enable');
+    const pushPromptDismissBtn = document.getElementById('pchat-push-prompt-dismiss');
+    const liveMsgAlert = document.getElementById('pchat-live-msg-alert');
+    const liveAlertTitle = document.getElementById('pchat-live-alert-title');
+    const liveAlertBody = document.getElementById('pchat-live-alert-body');
+    const liveAlertOpenBtn = document.getElementById('pchat-live-alert-open');
+    const liveAlertCloseBtn = document.getElementById('pchat-live-alert-close');
+
     let csrfToken = document.querySelector('meta[name="csrf-token"]')?.getAttribute('content') || '';
     let isPaired = openBtn.dataset.paired === '1';
     let myRole = openBtn.dataset.role || '';
@@ -154,11 +176,15 @@ export function initPrivateChatSystem() {
     })();
     let isMinimized = false;
     let lastUnreadCount = Number(headerUnread?.textContent || 0) || 0;
+    let lastNotifiedUnreadMsgId = 0;
+    let liveAlertHideTimer = null;
+    const sentAudioObjectUrls = new Map();
     let messagesMap = new Map();
     let lastMessageId = 0;
     let firstMessageId = 0;
     let pollTimer = null;
     let bgStatusTimer = null;
+    let bgSseSource = null;
     let typingStopTimeout = null;
     let lastTypingPingAt = 0;
 
@@ -166,7 +192,7 @@ export function initPrivateChatSystem() {
     let pendingFileCategory = null; // 'image' | 'video' | 'audio'
     let replyingTo = null;
     let editingMsg = null;
-    let editedAudioReplacement = null; // { file, durationSec }
+    let editedAudioReplacement = null; // { file, durationSec, objectUrl }
     let isRerecordingForEdit = false;
 
     function syncCsrfToken(token) {
@@ -205,32 +231,176 @@ export function initPrivateChatSystem() {
         },
     });
 
+    const callsCtrl = createPrivateChatCallsController({
+        getCsrf,
+        getMyRole: () => myRole,
+        getPeerName: () => peerNameEl?.textContent || (myRole === 'admin' ? 'Carla Lorena' : 'Administrador'),
+        setFeedback,
+        onBeforeStartMedia: () => {
+            if (voiceCtrl?.isVoiceActive?.()) {
+                voiceCtrl.cleanupOnClose();
+            }
+        },
+        onCallHistoryNeedsRefresh: () => {
+            if (dialog.open && isPaired) {
+                syncIncrementalMessages();
+            } else {
+                refreshBackgroundChatStatus();
+            }
+        },
+    });
+
     const baseDocTitle = document.title;
     let lastKnownPeerPresence = null;
+    let incomingAudioCtx = null;
+    let incomingChimeAudio = null;
+    let incomingAudioUnlocked = false;
 
-    function playSoftIncomingChime() {
+    function buildIncomingMessageWavUrl() {
+        try {
+            const sampleRate = 22050;
+            const dur = 0.42;
+            const numSamples = Math.floor(sampleRate * dur);
+            const buf = new ArrayBuffer(44 + numSamples * 2);
+            const view = new DataView(buf);
+            const w = (off, s) => { for (let i = 0; i < s.length; i++) view.setUint8(off + i, s.charCodeAt(i)); };
+            w(0, 'RIFF'); view.setUint32(4, 36 + numSamples * 2, true); w(8, 'WAVE');
+            w(12, 'fmt '); view.setUint32(16, 16, true); view.setUint16(20, 1, true);
+            view.setUint16(22, 1, true); view.setUint32(24, sampleRate, true);
+            view.setUint32(28, sampleRate * 2, true); view.setUint16(32, 2, true);
+            view.setUint16(34, 16, true); w(36, 'data'); view.setUint32(40, numSamples * 2, true);
+            for (let i = 0; i < numSamples; i++) {
+                const t = i / sampleRate;
+                let s = 0;
+                if (t < 0.2) s += Math.sin(2 * Math.PI * 784 * t) * Math.min(1, t / 0.01) * Math.exp(-t * 14) * 0.45;
+                if (t >= 0.11) {
+                    const t2 = t - 0.11;
+                    s += Math.sin(2 * Math.PI * 1046.5 * t2) * Math.min(1, t2 / 0.01) * Math.exp(-t2 * 11) * 0.55;
+                }
+                view.setInt16(44 + i * 2, Math.round(Math.max(-1, Math.min(1, s)) * 32767), true);
+            }
+            const bytes = new Uint8Array(buf);
+            let bin = '';
+            for (let i = 0; i < bytes.length; i++) bin += String.fromCharCode(bytes[i]);
+            return 'data:audio/wav;base64,' + btoa(bin);
+        } catch (_) {
+            return '';
+        }
+    }
+
+    function unlockIncomingChime() {
+        if (incomingAudioUnlocked) return;
         try {
             const Ctx = window.AudioContext || window.webkitAudioContext;
-            if (!Ctx) return;
-            const ctx = new Ctx();
-            const now = ctx.currentTime;
-            const osc = ctx.createOscillator();
-            const gain = ctx.createGain();
-            osc.type = 'sine';
-            osc.frequency.setValueAtTime(740, now);
-            osc.frequency.exponentialRampToValueAtTime(988, now + 0.09);
-            gain.gain.setValueAtTime(0.001, now);
-            gain.gain.exponentialRampToValueAtTime(0.075, now + 0.02);
-            gain.gain.exponentialRampToValueAtTime(0.001, now + 0.22);
-            osc.connect(gain);
-            gain.connect(ctx.destination);
-            osc.start(now);
-            osc.stop(now + 0.24);
-            osc.onended = () => ctx.close?.().catch(() => {});
+            if (Ctx) {
+                incomingAudioCtx = incomingAudioCtx || new Ctx();
+                if (incomingAudioCtx.state === 'suspended') incomingAudioCtx.resume().catch(() => {});
+            }
+            if (!incomingChimeAudio) {
+                const url = buildIncomingMessageWavUrl();
+                if (url) {
+                    incomingChimeAudio = new Audio(url);
+                    incomingChimeAudio.preload = 'auto';
+                }
+            }
+            if (incomingChimeAudio) {
+                const prevVol = incomingChimeAudio.volume;
+                incomingChimeAudio.volume = 0.001;
+                incomingChimeAudio.play().then(() => {
+                    incomingChimeAudio.pause();
+                    incomingChimeAudio.currentTime = 0;
+                    incomingChimeAudio.volume = prevVol;
+                    incomingAudioUnlocked = true;
+                }).catch(() => {
+                    incomingChimeAudio.volume = prevVol;
+                });
+            }
         } catch (_) {}
     }
 
-    function syncUnreadBadgesUI(unread, { notifyIfIncreased = false } = {}) {
+    ['pointerdown', 'touchstart', 'keydown', 'click'].forEach((evName) => {
+        document.addEventListener(evName, unlockIncomingChime, { once: true, passive: true });
+    });
+
+    async function playSoftIncomingChime() {
+        let played = false;
+        if (incomingChimeAudio) {
+            try {
+                incomingChimeAudio.pause();
+                incomingChimeAudio.currentTime = 0;
+                incomingChimeAudio.volume = 0.9;
+                await incomingChimeAudio.play();
+                played = true;
+            } catch (_) {}
+        }
+        if (played) return;
+        try {
+            const Ctx = window.AudioContext || window.webkitAudioContext;
+            if (!Ctx) return;
+            incomingAudioCtx = incomingAudioCtx || new Ctx();
+            if (incomingAudioCtx.state === 'suspended') await incomingAudioCtx.resume();
+            const now = incomingAudioCtx.currentTime;
+            const osc = incomingAudioCtx.createOscillator();
+            const gain = incomingAudioCtx.createGain();
+            osc.type = 'sine';
+            osc.frequency.setValueAtTime(784, now);
+            osc.frequency.exponentialRampToValueAtTime(1046.5, now + 0.11);
+            gain.gain.setValueAtTime(0.001, now);
+            gain.gain.exponentialRampToValueAtTime(0.18, now + 0.02);
+            gain.gain.exponentialRampToValueAtTime(0.001, now + 0.28);
+            osc.connect(gain);
+            gain.connect(incomingAudioCtx.destination);
+            osc.start(now);
+            osc.stop(now + 0.3);
+        } catch (_) {}
+    }
+
+    function showLiveMessageBanner(unreadMsg) {
+        if (!liveMsgAlert || !unreadMsg) return;
+        if (liveAlertTitle) liveAlertTitle.textContent = `💌 ${unreadMsg.sender_name || 'Chat Privado'}`;
+        if (liveAlertBody) liveAlertBody.textContent = unreadMsg.preview || 'Nuevo mensaje';
+        liveMsgAlert.hidden = false;
+        clearTimeout(liveAlertHideTimer);
+        liveAlertHideTimer = setTimeout(() => {
+            if (liveMsgAlert) liveMsgAlert.hidden = true;
+        }, 9000);
+    }
+
+    function showBackgroundOsNotification(unreadMsg) {
+        if (!document.hidden || !unreadMsg) return;
+        if (typeof Notification === 'undefined' || Notification.permission !== 'granted') return;
+        const title = `💌 ${unreadMsg.sender_name || 'Chat Privado'}`;
+        const opts = {
+            body: unreadMsg.preview || 'Nuevo mensaje en el chat privado',
+            icon: '/icons/icon-192.png',
+            badge: '/icons/icon-192.png',
+            tag: `pchat-msg-${unreadMsg.id}`,
+            renotify: true,
+        };
+        if ('serviceWorker' in navigator) {
+            navigator.serviceWorker.ready.then((reg) => {
+                reg?.showNotification?.(title, {
+                    ...opts,
+                    data: { open_private_chat: true, url: '/#inicio?open_private_chat=1' },
+                }).catch(() => {});
+            }).catch(() => {});
+        } else {
+            try {
+                const n = new Notification(title, opts);
+                n.onclick = () => { window.focus(); openOrRestoreDialog(); n.close(); };
+            } catch (_) {}
+        }
+    }
+
+    liveAlertOpenBtn?.addEventListener('click', () => {
+        if (liveMsgAlert) liveMsgAlert.hidden = true;
+        openOrRestoreDialog();
+    });
+    liveAlertCloseBtn?.addEventListener('click', () => {
+        if (liveMsgAlert) liveMsgAlert.hidden = true;
+    });
+
+    function syncUnreadBadgesUI(unread, { notifyIfIncreased = false, latestUnread = null } = {}) {
         const count = Math.max(0, Number(unread) || 0);
         const increased = count > lastUnreadCount;
         lastUnreadCount = count;
@@ -253,20 +423,30 @@ export function initPrivateChatSystem() {
         }
         minimizedPill?.classList.toggle('has-unread', count > 0);
 
-        if (count > 0 && !dialog.open) {
+        if (count > 0 && (!dialog.open || document.hidden)) {
             document.title = `(${badgeLabel}) ${baseDocTitle}`;
         } else if (document.title !== baseDocTitle) {
             document.title = baseDocTitle;
         }
 
-        if (notifyIfIncreased && increased && !dialog.open) {
+        const latestId = Number(latestUnread?.id || 0);
+        const isFreshUnreadMsg = latestId > 0 && latestId > lastNotifiedUnreadMsgId;
+        if (notifyIfIncreased && (increased || isFreshUnreadMsg) && (!dialog.open || document.hidden)) {
+            if (latestId > 0) lastNotifiedUnreadMsgId = latestId;
             playSoftIncomingChime();
+            if (latestUnread) {
+                showLiveMessageBanner(latestUnread);
+                showBackgroundOsNotification(latestUnread);
+            }
         }
     }
 
     function updateHeaderBadge(statusData) {
         const unread = Number(statusData?.unread_count || 0);
-        syncUnreadBadgesUI(unread, { notifyIfIncreased: true });
+        syncUnreadBadgesUI(unread, {
+            notifyIfIncreased: true,
+            latestUnread: statusData?.latest_unread || null,
+        });
         const online = Boolean(statusData?.peer_presence?.is_online || statusData?.peer_presence?.is_typing);
         if (headerDot) {
             headerDot.classList.toggle('is-online', online);
@@ -274,6 +454,9 @@ export function initPrivateChatSystem() {
         }
         if (statusData?.peer_presence) {
             lastKnownPeerPresence = statusData.peer_presence;
+        }
+        if ('active_call' in (statusData || {})) {
+            callsCtrl?.applyCallState?.(statusData.active_call, statusData.ice_servers);
         }
         updateMinimizedSubtitle(statusData?.peer_presence || lastKnownPeerPresence);
         if (statusData?.auto_admin_hint && roleAdminRadio && !isPaired) {
@@ -316,14 +499,85 @@ export function initPrivateChatSystem() {
         peerStatusEl.textContent = presence.label || 'Desconectado';
         peerStatusEl.classList.toggle('is-online', Boolean(presence.is_online));
         peerStatusEl.classList.toggle('is-typing', Boolean(presence.is_typing));
+        if (peerOnlineDot) {
+            peerOnlineDot.classList.toggle('is-online', Boolean(presence.is_online || presence.is_typing));
+        }
         updateMinimizedSubtitle(presence);
     }
+
+    function autoResizeMessageInput() {
+        if (!messageInput) return;
+        messageInput.style.height = 'auto';
+        const nextH = Math.min(108, Math.max(36, messageInput.scrollHeight));
+        messageInput.style.height = `${nextH}px`;
+    }
+
+    function closeMoreMenu() {
+        if (moreMenu) moreMenu.hidden = true;
+        if (moreBtn) moreBtn.setAttribute('aria-expanded', 'false');
+    }
+
+    function closeAttachMenu() {
+        if (attachMenu) attachMenu.hidden = true;
+        if (attachPlusBtn) attachPlusBtn.setAttribute('aria-expanded', 'false');
+        attachPlusBtn?.classList.remove('is-open');
+    }
+
+    moreBtn?.addEventListener('click', (e) => {
+        e.stopPropagation();
+        closeAttachMenu();
+        if (!moreMenu) return;
+        const nextOpen = moreMenu.hidden;
+        moreMenu.hidden = !nextOpen;
+        moreBtn.setAttribute('aria-expanded', String(nextOpen));
+    });
+
+    moreMenu?.addEventListener('click', (e) => {
+        if (e.target.closest('.pchat-menu-item')) {
+            closeMoreMenu();
+        }
+    });
+
+    attachPlusBtn?.addEventListener('click', (e) => {
+        e.stopPropagation();
+        closeMoreMenu();
+        if (!attachMenu) return;
+        const nextOpen = attachMenu.hidden;
+        attachMenu.hidden = !nextOpen;
+        attachPlusBtn.setAttribute('aria-expanded', String(nextOpen));
+        attachPlusBtn.classList.toggle('is-open', nextOpen);
+    });
+
+    const DEFAULT_MEDIA_ACCEPT = mediaInput?.getAttribute('accept') || '';
+    attachPhotoBtn?.addEventListener('click', () => {
+        closeAttachMenu();
+        if (!mediaInput) return;
+        mediaInput.setAttribute('accept', 'image/jpeg,image/png,image/webp,image/gif,video/mp4,video/webm,video/quicktime');
+        mediaInput.click();
+    });
+
+    attachAudioBtn?.addEventListener('click', () => {
+        closeAttachMenu();
+        if (!mediaInput) return;
+        mediaInput.setAttribute('accept', 'audio/mpeg,audio/mp3,audio/wav,audio/ogg,audio/mp4,audio/aac,audio/webm');
+        mediaInput.click();
+    });
+
+    dialog.addEventListener('click', (e) => {
+        if (moreWrap && !e.target.closest('#pchat-more-wrap')) {
+            closeMoreMenu();
+        }
+        if (attachMenu && !e.target.closest('#pchat-attach-menu') && !e.target.closest('#pchat-attach-plus-btn')) {
+            closeAttachMenu();
+        }
+    });
 
     function updateSendMicButtons() {
         const hasText = Boolean(messageInput?.value?.trim());
         const hasPending = Boolean(pendingFile || editingMsg);
         if (voiceBtn) voiceBtn.hidden = hasText || hasPending;
         if (sendBtn) sendBtn.hidden = !(hasText || hasPending);
+        autoResizeMessageInput();
     }
 
     const DRAFT_KEY = 'garden_pchat_draft_text';
@@ -380,8 +634,16 @@ export function initPrivateChatSystem() {
         typingStopTimeout = setTimeout(() => sendTypingHeartbeat(false, 'text'), 3200);
     });
 
-    async function sendTypingHeartbeat(isTyping, mode = 'text') {
+    messageInput?.addEventListener('keydown', (e) => {
+        if (e.key === 'Enter' && !e.shiftKey && window.innerWidth > 768) {
+            e.preventDefault();
+            composerForm?.requestSubmit?.();
+        }
+    });
+
+    async function sendTypingHeartbeat(isTyping, mode = 'text', chatFocused = null) {
         if (!isPaired) return;
+        const focused = chatFocused !== null ? Boolean(chatFocused) : (dialog.open && !document.hidden);
         const t0 = Date.now();
         try {
             const res = await fetch('/private-chat/typing', {
@@ -391,7 +653,7 @@ export function initPrivateChatSystem() {
                     'X-CSRF-TOKEN': getCsrf(),
                     'Accept': 'application/json',
                 },
-                body: JSON.stringify({ is_typing: Boolean(isTyping), mode }),
+                body: JSON.stringify({ is_typing: Boolean(isTyping), mode, chat_focused: focused }),
             });
             const t1 = Date.now();
             if (res.ok) {
@@ -401,6 +663,7 @@ export function initPrivateChatSystem() {
                 if (data.theme) applyPersonalTheme(data.theme);
                 if (data.theater) theaterCtrl.applyTheaterState(data.theater, { timing: { t0, t1 } });
                 if (data.voice) voiceCtrl.applyVoiceState(data.voice);
+                if ('active_call' in data) callsCtrl?.applyCallState?.(data.active_call);
             }
         } catch (_) {}
     }
@@ -444,7 +707,7 @@ export function initPrivateChatSystem() {
         if (!result) return;
 
         if (isRerecordingForEdit && editingMsg) {
-            editedAudioReplacement = { file: result.file, durationSec: result.durationSec };
+            editedAudioReplacement = { file: result.file, durationSec: result.durationSec, objectUrl: result.objectUrl };
             if (rerecordBadge) rerecordBadge.hidden = false;
             isRerecordingForEdit = false;
             updateSendMicButtons();
@@ -457,15 +720,16 @@ export function initPrivateChatSystem() {
         fd.append('media_duration', String(result.durationSec));
         if (replyingTo) fd.append('reply_to_id', String(replyingTo.id));
 
-        await submitFormDataMessage(fd);
+        await submitFormDataMessage(fd, { localAudioObjectUrl: result.objectUrl });
     });
 
     // Stickers Open Source
     stickerBtn?.addEventListener('click', (e) => {
         e.preventDefault();
         e.stopPropagation();
+        closeAttachMenu();
         openStickerPicker({
-            triggerBtn: stickerBtn,
+            triggerBtn: attachPlusBtn || stickerBtn,
             onSelect: async (sticker) => {
                 const fd = new FormData();
                 fd.append('message_type', 'sticker');
@@ -626,13 +890,19 @@ export function initPrivateChatSystem() {
             return row;
         }
 
-        // Cabecera + botones contextuales
+        // Cabecera + menú contextual compacto (hover en PC / ▾ en móvil)
         const head = document.createElement('div');
         head.className = 'pchat-msg-head';
 
         const senderLabel = document.createElement('span');
         senderLabel.className = 'pchat-msg-sender';
         senderLabel.textContent = msg.sender_name || (msg.sender_role === 'admin' ? 'Administrador' : 'Carla Lorena');
+
+        const menuToggleBtn = document.createElement('button');
+        menuToggleBtn.type = 'button';
+        menuToggleBtn.className = 'pchat-msg-menu-toggle';
+        menuToggleBtn.setAttribute('aria-label', 'Opciones del mensaje');
+        menuToggleBtn.textContent = '▾';
 
         const actions = document.createElement('div');
         actions.className = 'pchat-msg-actions';
@@ -682,6 +952,7 @@ export function initPrivateChatSystem() {
         }
 
         head.appendChild(senderLabel);
+        head.appendChild(menuToggleBtn);
         head.appendChild(actions);
         bubble.appendChild(head);
 
@@ -762,16 +1033,23 @@ export function initPrivateChatSystem() {
             vid.controls = true;
             vid.playsInline = true;
             bubble.appendChild(vid);
+        } else if (msg.message_type === 'call') {
+            const callLog = document.createElement('div');
+            callLog.className = 'pchat-call-log-pill';
+            callLog.textContent = msg.body || '📞 Llamada';
+            bubble.appendChild(callLog);
         } else if (msg.message_type === 'audio' && msg.media_url) {
+            const localBlobUrl = sentAudioObjectUrls.get(msg.id) || null;
             const player = buildWhatsAppAudioBubble({
-                src: msg.media_url,
+                src: localBlobUrl || msg.media_url,
+                fallbackSrc: localBlobUrl ? msg.media_url : null,
                 durationSec: msg.media_duration || 0,
                 variant: msg.is_own ? 'own' : 'other',
             });
             bubble.appendChild(player);
         }
 
-        if (msg.body) {
+        if (msg.body && msg.message_type !== 'call') {
             const bodyP = document.createElement('p');
             bodyP.className = 'pchat-msg-body';
             bodyP.textContent = msg.body;
@@ -865,6 +1143,7 @@ export function initPrivateChatSystem() {
             msg.body || '',
             Boolean(msg.is_edited),
             Boolean(msg.is_read),
+            Boolean(msg.is_pinned),
             msg.reactions || {},
             msg.user_reactions || [],
             msg.reply_to || null,
@@ -918,6 +1197,12 @@ export function initPrivateChatSystem() {
             ticksEl.title = msg.is_read ? 'Leído' : 'Enviado';
         }
 
+        const pinBtn = bubble.querySelector('[data-pchat-pin]');
+        if (pinBtn) {
+            pinBtn.classList.toggle('is-pinned', Boolean(msg.is_pinned));
+            pinBtn.title = msg.is_pinned ? 'Desfijar mensaje' : 'Fijar mensaje';
+        }
+
         const reactsWrap = bubble.querySelector('.pchat-reactions-wrap');
         if (reactsWrap) {
             const prevJson = JSON.stringify([row._msgData?.reactions || {}, row._msgData?.user_reactions || []]);
@@ -948,14 +1233,88 @@ export function initPrivateChatSystem() {
         return true;
     }
 
+    let scrollFloatingUnreadCount = 0;
+
+    function refreshScrollBottomButton() {
+        if (!messagesList || !scrollBottomBtn) return;
+        const distFromBottom = messagesList.scrollHeight - messagesList.scrollTop - messagesList.clientHeight;
+        const show = distFromBottom > 180;
+        scrollBottomBtn.hidden = !show;
+        if (!show) {
+            scrollFloatingUnreadCount = 0;
+            if (scrollBottomBadge) scrollBottomBadge.hidden = true;
+        }
+    }
+
+    scrollBottomBtn?.addEventListener('click', () => {
+        if (!messagesList) return;
+        messagesList.scrollTo({ top: messagesList.scrollHeight, behavior: 'smooth' });
+        scrollFloatingUnreadCount = 0;
+        if (scrollBottomBadge) scrollBottomBadge.hidden = true;
+    });
+
+    function createDateSeparatorEl(dateLabel) {
+        const sep = document.createElement('div');
+        sep.className = 'pchat-date-separator';
+        sep.dataset.dateLabel = dateLabel || '';
+        const span = document.createElement('span');
+        span.textContent = dateLabel || 'Hoy';
+        sep.appendChild(span);
+        return sep;
+    }
+
+    function applyMessageGroupingAndDates() {
+        if (!messagesList) return;
+        messagesList.querySelectorAll('.pchat-date-separator').forEach((el) => el.remove());
+
+        const rows = [...messagesList.querySelectorAll('.pchat-msg-row')];
+        let prevDate = '';
+        rows.forEach((row, idx) => {
+            const msg = row._msgData;
+            const dLabel = msg?.date_label || '';
+            if (dLabel && dLabel !== prevDate) {
+                messagesList.insertBefore(createDateSeparatorEl(dLabel), row);
+                prevDate = dLabel;
+            }
+
+            const prevMsg = idx > 0 ? rows[idx - 1]._msgData : null;
+            const nextMsg = idx < rows.length - 1 ? rows[idx + 1]._msgData : null;
+
+            const canGroup = (m) => m && !m.is_deleted && m.message_type !== 'call';
+            const samePrev = canGroup(msg) && canGroup(prevMsg)
+                && prevMsg.sender_role === msg.sender_role
+                && (prevMsg.date_label || '') === (msg.date_label || '');
+            const sameNext = canGroup(msg) && canGroup(nextMsg)
+                && nextMsg.sender_role === msg.sender_role
+                && (nextMsg.date_label || '') === (msg.date_label || '');
+
+            row.classList.toggle('is-grouped-prev', Boolean(samePrev));
+            row.classList.toggle('is-grouped-next', Boolean(sameNext));
+        });
+    }
+
+    function renderLoadingSkeleton() {
+        if (!messagesList) return;
+        messagesList.innerHTML = `
+            <div class="pchat-skeleton-stack" aria-hidden="true">
+                <div class="pchat-skel-bubble is-other" style="width: 62%;"></div>
+                <div class="pchat-skel-bubble is-own" style="width: 54%;"></div>
+                <div class="pchat-skel-bubble is-own" style="width: 38%;"></div>
+                <div class="pchat-skel-bubble is-other" style="width: 70%;"></div>
+                <div class="pchat-skel-bubble is-own" style="width: 48%;"></div>
+            </div>
+        `;
+    }
+
     function upsertRenderedMessages(items, { prepend = false, scrollBottom = false } = {}) {
         if (!messagesList || !Array.isArray(items) || items.length === 0) return;
 
-        const emptyEl = messagesList.querySelector('.pchat-empty-state');
+        const emptyEl = messagesList.querySelector('.pchat-empty-state, .pchat-skeleton-stack');
         if (emptyEl) emptyEl.remove();
 
         const wasNearBottom = (messagesList.scrollHeight - messagesList.scrollTop - messagesList.clientHeight) < 80;
         let hasAppendedNew = false;
+        let newIncomingWhileScrolled = 0;
 
         items.forEach((msg) => {
             const sig = msgRenderSignature(msg);
@@ -984,13 +1343,24 @@ export function initPrivateChatSystem() {
                 } else {
                     messagesList.appendChild(newRow);
                     hasAppendedNew = true;
+                    if (!msg.is_own && !wasNearBottom) {
+                        newIncomingWhileScrolled += 1;
+                    }
                 }
             }
         });
 
+        applyMessageGroupingAndDates();
+
         if (scrollBottom || (hasAppendedNew && wasNearBottom)) {
             messagesList.scrollTop = messagesList.scrollHeight;
+            scrollFloatingUnreadCount = 0;
+        } else if (newIncomingWhileScrolled > 0 && scrollBottomBadge) {
+            scrollFloatingUnreadCount += newIncomingWhileScrolled;
+            scrollBottomBadge.textContent = scrollFloatingUnreadCount > 99 ? '99+' : String(scrollFloatingUnreadCount);
+            scrollBottomBadge.hidden = false;
         }
+        refreshScrollBottomButton();
     }
 
     function renderEmptyRoom() {
@@ -1007,7 +1377,7 @@ export function initPrivateChatSystem() {
 
     async function loadInitialMessages() {
         if (!messagesList) return;
-        messagesList.innerHTML = '<p class="pchat-loading">Cargando historial privado...</p>';
+        renderLoadingSkeleton();
         messagesMap.clear();
         lastMessageId = 0;
         firstMessageId = 0;
@@ -1032,6 +1402,7 @@ export function initPrivateChatSystem() {
             if (data.theme) applyPersonalTheme(data.theme);
             if (data.theater) theaterCtrl.applyTheaterState(data.theater, { force: true, timing: { t0, t1 } });
             if (data.voice) voiceCtrl.applyVoiceState(data.voice);
+            if ('active_call' in data) callsCtrl?.applyCallState?.(data.active_call);
             if ('pinned_message' in data) renderPinnedBar(data.pinned_message);
 
             const msgs = Array.isArray(data.messages) ? data.messages : [];
@@ -1068,7 +1439,8 @@ export function initPrivateChatSystem() {
         isIncrementalPollInFlight = true;
         const t0 = Date.now();
         try {
-            const url = `/private-chat/messages?after_id=${lastMessageId}&mark_read=1`;
+            const shouldMarkRead = !document.hidden ? '1' : '0';
+            const url = `/private-chat/messages?after_id=${lastMessageId}&mark_read=${shouldMarkRead}`;
             const res = await fetch(url, { headers: { 'Accept': 'application/json' } });
             const t1 = Date.now();
             if (res.status === 401) {
@@ -1082,17 +1454,32 @@ export function initPrivateChatSystem() {
             if (!res.ok || !data.success) return;
 
             if (data.csrf_token) syncCsrfToken(data.csrf_token);
-            syncUnreadBadgesUI(0);
+            if (!document.hidden) syncUnreadBadgesUI(0);
             if (data.peer_presence) updatePeerPresenceUI(data.peer_presence);
             if (data.wallpaper) applyWallpaper(data.wallpaper);
             if (data.theme) applyPersonalTheme(data.theme);
             if (data.theater) theaterCtrl.applyTheaterState(data.theater, { timing: { t0, t1 } });
             if (data.voice) voiceCtrl.applyVoiceState(data.voice);
+            if ('active_call' in data) callsCtrl?.applyCallState?.(data.active_call);
             if (Array.isArray(data.updates) && data.updates.length > 0) {
                 upsertRenderedMessages(data.updates);
             }
             if (Array.isArray(data.messages) && data.messages.length > 0) {
                 upsertRenderedMessages(data.messages, { scrollBottom: true });
+                if (document.hidden) {
+                    const incomingMsgs = data.messages.filter((m) => !m.is_own);
+                    const latestIncoming = incomingMsgs[incomingMsgs.length - 1];
+                    if (latestIncoming) {
+                        syncUnreadBadgesUI(lastUnreadCount + incomingMsgs.length, {
+                            notifyIfIncreased: true,
+                            latestUnread: {
+                                id: latestIncoming.id,
+                                sender_name: latestIncoming.sender_name,
+                                preview: latestIncoming.body || (latestIncoming.message_type === 'audio' ? '🎤 Nota de voz' : 'Nuevo mensaje'),
+                            },
+                        });
+                    }
+                }
             }
         } catch (_) {
         } finally {
@@ -1665,6 +2052,8 @@ export function initPrivateChatSystem() {
             sseSource = new EventSource('/private-chat/stream');
             sseSource.addEventListener('sync', () => {
                 syncIncrementalMessages();
+                voiceCtrl?.triggerSignalSync?.();
+                callsCtrl?.triggerSignalSync?.();
             });
             sseSource.addEventListener('error', () => {
                 // Si el hosting bloquea SSE, el polling adaptativo mantiene la sincronía sin cortes
@@ -1791,7 +2180,7 @@ export function initPrivateChatSystem() {
     });
     setInterval(flushOfflineOutbox, 5000);
 
-    async function submitFormDataMessage(fd) {
+    async function submitFormDataMessage(fd, { localAudioObjectUrl = null } = {}) {
         setFeedback('');
         if (sendBtn) sendBtn.disabled = true;
         try {
@@ -1824,6 +2213,9 @@ export function initPrivateChatSystem() {
                 const err = data?.errors ? Object.values(data.errors).flat()[0] : data.message;
                 setFeedback(err || 'No se pudo enviar el mensaje.', true);
                 return false;
+            }
+            if (localAudioObjectUrl && data.message?.id) {
+                sentAudioObjectUrls.set(data.message.id, localAudioObjectUrl);
             }
             upsertRenderedMessages([data.message], { scrollBottom: true });
             setReplyMode(null);
@@ -1878,6 +2270,9 @@ export function initPrivateChatSystem() {
                     setFeedback(data.message || 'No se pudo actualizar el mensaje.', true);
                     return;
                 }
+                if (editedAudioReplacement?.objectUrl && data.message?.id) {
+                    sentAudioObjectUrls.set(data.message.id, editedAudioReplacement.objectUrl);
+                }
                 upsertRenderedMessages([data.message]);
                 setEditMode(null);
             } catch (_) {
@@ -1911,12 +2306,27 @@ export function initPrivateChatSystem() {
 
     messagesList?.addEventListener('scroll', () => {
         messagesList.querySelectorAll('.pchat-react-palette:not([hidden])').forEach((p) => { p.hidden = true; });
+        messagesList.querySelectorAll('.pchat-msg-bubble.is-actions-open').forEach((b) => b.classList.remove('is-actions-open'));
+        refreshScrollBottomButton();
     }, { passive: true });
 
     // Delegación de eventos dentro de los mensajes
     messagesList?.addEventListener('click', async (e) => {
         if (!e.target.closest('.pchat-react-picker-wrap')) {
             messagesList.querySelectorAll('.pchat-react-palette:not([hidden])').forEach((p) => { p.hidden = true; });
+        }
+
+        const menuToggle = e.target.closest('.pchat-msg-menu-toggle');
+        if (menuToggle) {
+            e.stopPropagation();
+            const bubble = menuToggle.closest('.pchat-msg-bubble');
+            const wasOpen = bubble?.classList.contains('is-actions-open');
+            messagesList.querySelectorAll('.pchat-msg-bubble.is-actions-open').forEach((b) => b.classList.remove('is-actions-open'));
+            if (bubble && !wasOpen) bubble.classList.add('is-actions-open');
+            return;
+        }
+        if (!e.target.closest('.pchat-msg-actions')) {
+            messagesList.querySelectorAll('.pchat-msg-bubble.is-actions-open').forEach((b) => b.classList.remove('is-actions-open'));
         }
 
         const replyBtn = e.target.closest('[data-pchat-reply]');
@@ -2068,10 +2478,30 @@ export function initPrivateChatSystem() {
         }
     });
 
-    unpairBtn?.addEventListener('click', async () => {
+    unpairBtn?.addEventListener('click', () => {
+        if (!isPaired) return;
+        openExitConfirm('unpair');
+    });
+
+    async function performUnpair() {
+        closeExitConfirm();
         discardWallpaperDraft();
         discardThemeDraft();
         voiceCtrl.cleanupOnClose();
+        theaterCtrl.cleanupOnClose();
+        saveDraft('');
+        setOutbox([]);
+        sentAudioObjectUrls.forEach((url) => {
+            try { URL.revokeObjectURL(url); } catch (_) {}
+        });
+        sentAudioObjectUrls.clear();
+        messagesMap.clear();
+        if (messagesList) messagesList.innerHTML = '';
+        if (messageInput) {
+            messageInput.value = '';
+            autoResizeMessageInput();
+        }
+        if (liveMsgAlert) liveMsgAlert.hidden = true;
         await fetch('/private-chat/unpair', {
             method: 'POST',
             headers: { 'X-CSRF-TOKEN': getCsrf(), 'Accept': 'application/json' },
@@ -2079,23 +2509,33 @@ export function initPrivateChatSystem() {
         isPaired = false;
         updateHeaderBadge({ paired: false, unread_count: 0 });
         showPairingView();
-    });
+    }
 
     function closePickersInChat() {
         closeStickerPicker();
+        closeMoreMenu();
+        closeAttachMenu();
         const ep = document.getElementById('garden-emoji-picker');
         if (ep) ep.hidden = true;
     }
 
+    const MAXIMIZE_SVG = '<svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="15 3 21 3 21 9"/><polyline points="9 21 3 21 3 15"/><line x1="21" y1="3" x2="14" y2="10"/><line x1="3" y1="21" x2="10" y2="14"/></svg>';
+    const RESTORE_SVG = '<svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="4 14 10 14 10 20"/><polyline points="20 10 14 10 14 4"/><line x1="14" y1="10" x2="21" y2="3"/><line x1="3" y1="21" x2="10" y2="14"/></svg>';
+
     function syncMaximizeUI() {
         dialog.classList.toggle('is-maximized', isMaximized);
-        [maximizePairBtn, maximizeRoomBtn].forEach((btn) => {
-            if (!btn) return;
-            btn.textContent = isMaximized ? '🗗' : '⛶';
-            btn.title = isMaximized ? 'Restaurar tamaño' : 'Maximizar chat';
-            btn.setAttribute('aria-label', isMaximized ? 'Restaurar tamaño del chat' : 'Maximizar chat');
-            btn.setAttribute('aria-pressed', isMaximized ? 'true' : 'false');
-        });
+        if (maximizePairBtn) {
+            maximizePairBtn.textContent = isMaximized ? '🗗' : '⛶';
+            maximizePairBtn.title = isMaximized ? 'Restaurar tamaño' : 'Maximizar chat';
+            maximizePairBtn.setAttribute('aria-label', isMaximized ? 'Restaurar tamaño del chat' : 'Maximizar chat');
+            maximizePairBtn.setAttribute('aria-pressed', isMaximized ? 'true' : 'false');
+        }
+        if (maximizeRoomBtn) {
+            maximizeRoomBtn.innerHTML = isMaximized ? RESTORE_SVG : MAXIMIZE_SVG;
+            maximizeRoomBtn.title = isMaximized ? 'Restaurar tamaño' : 'Maximizar chat';
+            maximizeRoomBtn.setAttribute('aria-label', isMaximized ? 'Restaurar tamaño del chat' : 'Maximizar chat');
+            maximizeRoomBtn.setAttribute('aria-pressed', isMaximized ? 'true' : 'false');
+        }
     }
 
     function toggleMaximize(forceState = null) {
@@ -2117,7 +2557,7 @@ export function initPrivateChatSystem() {
         closeExitConfirm();
         closePickersInChat();
         if (recorder.isRecording()) recorder.cancel();
-        if (isPaired) sendTypingHeartbeat(false, 'text');
+        if (isPaired) sendTypingHeartbeat(false, 'text', false);
         isMinimized = true;
         if (typeof dialog.close === 'function' && dialog.open) dialog.close();
         else dialog.removeAttribute('open');
@@ -2139,7 +2579,7 @@ export function initPrivateChatSystem() {
         theaterCtrl.cleanupOnClose();
         voiceCtrl.cleanupOnClose();
         if (recorder.isRecording()) recorder.cancel();
-        if (isPaired) sendTypingHeartbeat(false, 'text');
+        if (isPaired) sendTypingHeartbeat(false, 'text', false);
         if (typeof dialog.close === 'function' && dialog.open) dialog.close();
         else dialog.removeAttribute('open');
         releaseChatHistoryGuard();
@@ -2233,7 +2673,64 @@ export function initPrivateChatSystem() {
         pushBtn.title = subscribed
             ? 'Notificaciones en el celular activas (clic para gestionar/probar)'
             : 'Activar notificaciones en el visor del celular';
+        refreshPushPromptBanner(subscribed);
     }
+
+    function refreshPushPromptBanner(subscribed) {
+        if (!pushPromptBar) return;
+        try {
+            if (sessionStorage.getItem('pchat_push_prompt_dismissed') === '1') {
+                pushPromptBar.hidden = true;
+                return;
+            }
+        } catch (_) {}
+
+        const isIOS = /iPad|iPhone|iPod/i.test(navigator.userAgent || '');
+        const isStandalone = window.matchMedia?.('(display-mode: standalone)')?.matches || window.navigator.standalone === true;
+        const supportsPush = 'Notification' in window && 'serviceWorker' in navigator && 'PushManager' in window;
+
+        if (!supportsPush) {
+            if (isIOS && !isStandalone) {
+                if (pushPromptText) {
+                    pushPromptText.textContent = '📲 En iPhone: toca Compartir (⬆) → "Agregar a pantalla de inicio" para recibir notificaciones y llamadas.';
+                }
+                if (pushPromptEnableBtn) pushPromptEnableBtn.hidden = true;
+                pushPromptBar.hidden = false;
+            } else {
+                pushPromptBar.hidden = true;
+            }
+            return;
+        }
+
+        if (subscribed && Notification.permission === 'granted') {
+            pushPromptBar.hidden = true;
+            return;
+        }
+
+        if (Notification.permission === 'denied') {
+            if (pushPromptText) {
+                pushPromptText.textContent = '⛔ Notificaciones bloqueadas en este navegador. Habilítalas en el candado de la URL.';
+            }
+            if (pushPromptEnableBtn) pushPromptEnableBtn.hidden = true;
+            pushPromptBar.hidden = false;
+            return;
+        }
+
+        if (pushPromptText) {
+            pushPromptText.textContent = '🔔 Activa las notificaciones para enterarte al instante cuando te escriban o llamen.';
+        }
+        if (pushPromptEnableBtn) pushPromptEnableBtn.hidden = false;
+        pushPromptBar.hidden = false;
+    }
+
+    pushPromptDismissBtn?.addEventListener('click', () => {
+        if (pushPromptBar) pushPromptBar.hidden = true;
+        try { sessionStorage.setItem('pchat_push_prompt_dismissed', '1'); } catch (_) {}
+    });
+
+    pushPromptEnableBtn?.addEventListener('click', () => {
+        pushBtn?.click();
+    });
 
     async function syncPrivateChatPushStatus({ autoSync = false } = {}) {
         if (!pushBtn || !('serviceWorker' in navigator) || !('PushManager' in window)) return;
@@ -2330,15 +2827,29 @@ export function initPrivateChatSystem() {
     maximizePairBtn?.addEventListener('click', () => toggleMaximize());
     maximizeRoomBtn?.addEventListener('click', () => toggleMaximize());
     closePairBtn?.addEventListener('click', closeDialog);
-    closeRoomBtn?.addEventListener('click', closeDialog);
+    closeRoomBtn?.addEventListener('click', () => {
+        if (isPaired) {
+            openExitConfirm('close');
+        } else {
+            closeDialog();
+        }
+    });
 
     miniRestoreTrigger?.addEventListener('click', () => openOrRestoreDialog());
     miniExpandBtn?.addEventListener('click', () => openOrRestoreDialog({ maximize: true }));
-    miniCloseBtn?.addEventListener('click', closeDialog);
+    miniCloseBtn?.addEventListener('click', async () => {
+        if (isPaired) {
+            await openOrRestoreDialog();
+            openExitConfirm('close');
+        } else {
+            closeDialog();
+        }
+    });
 
-    // ── Protección del botón Atrás del celular (evitar cierre accidental) ──────
+    // ── Protección universal contra salida accidental (✕, Atrás, Esc, Bloquear, Recargar) ──
     let hasHistoryGuard = false;
     let ignoringNextPopstate = false;
+    let pendingExitAction = 'close'; // 'close' | 'unpair'
 
     function pushChatHistoryGuard() {
         if (hasHistoryGuard) return;
@@ -2364,20 +2875,37 @@ export function initPrivateChatSystem() {
     }
 
     function closeExitConfirm() {
+        pendingExitAction = 'close';
         if (exitConfirmOverlay) exitConfirmOverlay.hidden = true;
     }
 
-    function openExitConfirm() {
+    function openExitConfirm(mode = 'close') {
         if (!exitConfirmOverlay) {
-            closeDialog();
+            if (mode === 'unpair') performUnpair();
+            else closeDialog();
             return;
         }
+        pendingExitAction = mode;
         const hasLiveActivity = (voiceCallBarEl && !voiceCallBarEl.hidden)
-            || (theaterDockEl && !theaterDockEl.hidden);
-        if (exitConfirmDesc) {
-            exitConfirmDesc.textContent = hasLiveActivity
-                ? 'Hay una llamada o transmisión activa; si sales ahora, se detendrá.'
-                : 'Si sales ahora, se cerrará la ventana del chat privado.';
+            || (theaterDockEl && !theaterDockEl.hidden)
+            || Boolean(callsCtrl?.isCallActive?.());
+
+        if (mode === 'unpair') {
+            if (exitConfirmTitle) exitConfirmTitle.textContent = '¿Bloquear y cerrar sesión?';
+            if (exitConfirmDesc) {
+                exitConfirmDesc.textContent = hasLiveActivity
+                    ? 'Hay una llamada o transmisión activa. Si bloqueas el chat, se cerrará tu sesión y deberás ingresar la contraseña de nuevo.'
+                    : 'Se cerrará tu sesión actual del chat y tendrás que ingresar la contraseña para volver a entrar.';
+            }
+            if (exitConfirmYesBtn) exitConfirmYesBtn.textContent = 'Sí, bloquear';
+        } else {
+            if (exitConfirmTitle) exitConfirmTitle.textContent = '¿Deseas salir del chat?';
+            if (exitConfirmDesc) {
+                exitConfirmDesc.textContent = hasLiveActivity
+                    ? 'Hay una llamada o transmisión activa; si sales ahora, se detendrá.'
+                    : 'Si sales ahora, se cerrará la ventana del chat privado.';
+            }
+            if (exitConfirmYesBtn) exitConfirmYesBtn.textContent = 'Sí, salir';
         }
         exitConfirmOverlay.hidden = false;
         exitConfirmNoBtn?.focus();
@@ -2398,6 +2926,11 @@ export function initPrivateChatSystem() {
         if ((stickerPop && !stickerPop.hidden) || (emojiPop && !emojiPop.hidden) || (reactPalette && !reactPalette.hidden)) {
             closePickersInChat();
             if (reactPalette) reactPalette.hidden = true;
+            return true;
+        }
+        if ((moreMenu && !moreMenu.hidden) || (attachMenu && !attachMenu.hidden)) {
+            closeMoreMenu();
+            closeAttachMenu();
             return true;
         }
         if (theaterPanelEl && !theaterPanelEl.hidden) {
@@ -2433,9 +2966,30 @@ export function initPrivateChatSystem() {
     }
 
     exitConfirmNoBtn?.addEventListener('click', closeExitConfirm);
-    exitConfirmYesBtn?.addEventListener('click', closeDialog);
+    exitConfirmYesBtn?.addEventListener('click', () => {
+        if (pendingExitAction === 'unpair') {
+            performUnpair();
+        } else {
+            closeDialog();
+        }
+    });
     exitConfirmOverlay?.addEventListener('click', (e) => {
         if (e.target === exitConfirmOverlay) closeExitConfirm();
+    });
+
+    // Evitar cierre por clic fuera del cuadro o por cierre/recarga de pestaña mientras está dentro del chat
+    dialog.addEventListener('click', (e) => {
+        if (e.target === dialog && isPaired && !roomView?.hidden) {
+            e.preventDefault();
+            openExitConfirm('close');
+        }
+    });
+
+    window.addEventListener('beforeunload', (e) => {
+        if (dialog.open && isPaired && !roomView?.hidden) {
+            e.preventDefault();
+            e.returnValue = '';
+        }
     });
 
     dialog.addEventListener('cancel', (e) => {
@@ -2554,7 +3108,7 @@ export function initPrivateChatSystem() {
         }
     });
 
-    // Apertura directa desde acceso directo PWA o notificación Push (con respuesta rápida opcional)
+    // Apertura directa desde acceso directo PWA o notificación Push (con respuesta rápida o llamada)
     window.addEventListener('carla-open-private-chat', async (ev) => {
         await openOrRestoreDialog();
         const quickReply = ev?.detail?.inlineReply;
@@ -2562,6 +3116,11 @@ export function initPrivateChatSystem() {
             messageInput.value = quickReply;
             updateSendMicButtons();
             messageInput.focus();
+        }
+        const callUuid = ev?.detail?.incomingCallUuid;
+        const callAction = ev?.detail?.callAction;
+        if (callUuid && callAction === 'answer' && isPaired) {
+            await callsCtrl?.acceptCallByUuid?.(callUuid);
         }
     });
     const urlParams = new URLSearchParams(window.location.search);
@@ -2578,7 +3137,7 @@ export function initPrivateChatSystem() {
         }, 350);
     }
 
-    // Polling de fondo para mostrar badge de no leídos e indicador en línea fuera del chat y al minimizar
+    // Polling + SSE ligero en segundo plano cuando está emparejado para alertas instantáneas y llamadas entrantes
     let isBgStatusInFlight = false;
     async function refreshBackgroundChatStatus() {
         if (dialog.open || isBgStatusInFlight) return;
@@ -2586,12 +3145,17 @@ export function initPrivateChatSystem() {
         if (!inicioVisible && !isMinimized && !isPaired) return;
         isBgStatusInFlight = true;
         try {
-            const res = await fetch('/private-chat/status', { headers: { 'Accept': 'application/json' } });
+            const res = await fetch('/private-chat/status?chat_focused=0', { headers: { 'Accept': 'application/json' } });
             if (res.ok) {
                 const st = await res.json();
                 if (st.csrf_token) syncCsrfToken(st.csrf_token);
                 isPaired = Boolean(st.paired);
                 updateHeaderBadge(st);
+                if (isPaired) {
+                    startBackgroundSse();
+                } else {
+                    stopBackgroundSse();
+                }
             }
         } catch (_) {
         } finally {
@@ -2599,9 +3163,39 @@ export function initPrivateChatSystem() {
         }
     }
 
+    function startBackgroundSse() {
+        if (bgSseSource || dialog.open || !isPaired || typeof EventSource !== 'function') return;
+        try {
+            bgSseSource = new EventSource('/private-chat/stream');
+            bgSseSource.addEventListener('sync', () => {
+                refreshBackgroundChatStatus();
+                callsCtrl?.triggerSignalSync?.();
+            });
+            bgSseSource.addEventListener('error', () => {
+                if (bgSseSource?.readyState === EventSource.CLOSED) {
+                    stopBackgroundSse();
+                }
+            });
+        } catch (_) {
+            stopBackgroundSse();
+        }
+    }
+
+    function stopBackgroundSse() {
+        if (bgSseSource) {
+            try { bgSseSource.close(); } catch (_) {}
+            bgSseSource = null;
+        }
+    }
+
     function scheduleBackgroundStatusPoll() {
         if (bgStatusTimer) clearTimeout(bgStatusTimer);
-        const delayMs = isPaired ? 3800 : 12000;
+        if (dialog.open) {
+            stopBackgroundSse();
+            return;
+        }
+        if (isPaired) startBackgroundSse();
+        const delayMs = isPaired ? 3200 : 12000;
         bgStatusTimer = setTimeout(async () => {
             await refreshBackgroundChatStatus();
             scheduleBackgroundStatusPoll();
@@ -2611,8 +3205,14 @@ export function initPrivateChatSystem() {
     document.addEventListener('visibilitychange', () => {
         if (!document.hidden && !dialog.open) {
             refreshBackgroundChatStatus();
+        } else if (dialog.open && isPaired) {
+            sendTypingHeartbeat(false, 'text', !document.hidden);
+            if (!document.hidden) syncIncrementalMessages();
         }
     });
 
+    if (isPaired) {
+        refreshBackgroundChatStatus();
+    }
     scheduleBackgroundStatusPoll();
 }

@@ -6470,7 +6470,13 @@ function initGardenPwaInstall() {
         navigator.serviceWorker.addEventListener('message', (event) => {
             if (event.data?.type === 'CARLA_OPEN_PRIVATE_CHAT') {
                 if (typeof showScreen === 'function') showScreen('inicio');
-                window.dispatchEvent(new CustomEvent('carla-open-private-chat'));
+                window.dispatchEvent(new CustomEvent('carla-open-private-chat', {
+                    detail: {
+                        inlineReply: event.data.inlineReply || '',
+                        incomingCallUuid: event.data.incomingCallUuid || null,
+                        callAction: event.data.callAction || '',
+                    },
+                }));
             }
         });
     }

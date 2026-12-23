@@ -1522,7 +1522,11 @@ export function createPrivateChatTheaterController({ getCsrf, getMyRole, setFeed
         try {
             const stream = await navigator.mediaDevices.getDisplayMedia({
                 video: { frameRate: { ideal: 30, max: 60 } },
-                audio: true,
+                audio: {
+                    echoCancellation: false,
+                    noiseSuppression: false,
+                    autoGainControl: false,
+                },
             });
             await startBroadcastStream(stream, 'Pantalla compartida en vivo');
         } catch (err) {

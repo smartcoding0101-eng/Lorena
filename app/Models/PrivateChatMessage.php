@@ -58,6 +58,10 @@ class PrivateChatMessage extends Model
             return null;
         }
 
+        if ($this->id) {
+            return '/private-chat/media/' . $this->id;
+        }
+
         return asset('storage/' . ltrim((string) $this->media_path, '/'));
     }
 

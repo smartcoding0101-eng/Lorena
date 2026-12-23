@@ -87,8 +87,12 @@ class MediaStickerSecurity
 
         if ($requestedType === 'audio') {
             $validExt = $ext === '' || in_array($ext, self::ALLOWED_AUDIO_EXT, true);
+            $clientMime = strtolower((string) ($file->getClientMimeType() ?: ''));
             $validMime = str_starts_with($mime, 'audio/')
-                || in_array($mime, ['video/webm', 'video/mp4', 'application/ogg'], true);
+                || in_array($mime, ['video/webm', 'video/mp4', 'application/ogg'], true)
+                || ($mime === 'application/octet-stream'
+                    && in_array($ext, ['webm', 'ogg', 'oga', 'm4a', 'aac', 'mp3', 'wav'], true)
+                    && (str_starts_with($clientMime, 'audio/') || $clientMime === 'video/webm'));
 
             return ($validExt && $validMime) ? 'audio' : null;
         }

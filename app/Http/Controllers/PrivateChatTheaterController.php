@@ -3,6 +3,7 @@
 namespace App\Http\Controllers;
 
 use App\Models\GardenSetting;
+use App\Models\PrivateChatCall;
 use App\Models\PrivateChatRtcSignal;
 use App\Models\PrivateChatTheaterState;
 use App\Services\WebPushNotificationService;
@@ -19,7 +20,14 @@ class PrivateChatTheaterController extends Controller
     public static function iceServersPayload(): array
     {
         $servers = [
-            ['urls' => ['stun:stun.l.google.com:19302', 'stun:stun1.l.google.com:19302']],
+            [
+                'urls' => [
+                    'stun:stun.l.google.com:19302',
+                    'stun:stun1.l.google.com:19302',
+                    'stun:stun2.l.google.com:19302',
+                    'stun:stun.cloudflare.com:3478',
+                ],
+            ],
         ];
 
         $turnUrls = trim((string) (env('WEBRTC_TURN_URLS', '') ?: (GardenSetting::getValue('webrtc_turn_urls') ?? '')));
@@ -37,6 +45,25 @@ class PrivateChatTheaterController extends Controller
                     $turnEntry['credential'] = $turnCred;
                 }
                 $servers[] = $turnEntry;
+            }
+        }
+
+        // Soporte opcional para API dinámica de credenciales TURN (ej. Metered Open Relay en cPanel)
+        $turnApiUrl = trim((string) (env('WEBRTC_TURN_API_URL', '') ?: (GardenSetting::getValue('webrtc_turn_api_url') ?? '')));
+        if ($turnApiUrl !== '' && preg_match('/^https:\/\//i', $turnApiUrl) && ! app()->runningUnitTests()) {
+            try {
+                $dynamicServers = Cache::remember('webrtc_dynamic_ice_' . sha1($turnApiUrl), now()->addMinutes(45), function () use ($turnApiUrl) {
+                    $res = Http::timeout(3)->get($turnApiUrl);
+                    return ($res->successful() && is_array($res->json())) ? $res->json() : [];
+                });
+                if (! empty($dynamicServers)) {
+                    foreach ($dynamicServers as $entry) {
+                        if (is_array($entry) && ! empty($entry['urls'])) {
+                            $servers[] = $entry;
+                        }
+                    }
+                }
+            } catch (\Throwable) {
             }
         }
 
@@ -606,6 +633,31 @@ class PrivateChatTheaterController extends Controller
         ]);
     }
 
+    private static function isAuthorizedSessionToken(string $token): bool
+    {
+        $state = PrivateChatTheaterState::singleton();
+        if ($state->mode === 'screen_share' && $state->rtc_session_token === $token) {
+            return true;
+        }
+        if ($state->voice_status === 'active' && $state->voice_session_token === $token) {
+            return true;
+        }
+        if (Schema::hasTable('private_chat_calls')) {
+            $callMatch = PrivateChatCall::query()
+                ->where('session_token', $token)
+                ->where(function ($q) {
+                    $q->whereIn('status', ['ringing', 'accepted'])
+                        ->orWhere('ended_at', '>=', now()->subSeconds(30));
+                })
+                ->exists();
+            if ($callMatch) {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
     public function sendSignal(Request $request): JsonResponse
     {
         $paired = PrivateChatController::resolvePairedSession($request);
@@ -618,6 +670,13 @@ class PrivateChatTheaterController extends Controller
             'signal_type' => ['required', 'string', 'in:offer,answer,ice,hangup,ready'],
             'payload' => ['nullable', 'string', 'max:25000'],
         ]);
+
+        if (! self::isAuthorizedSessionToken($validated['session_token'])) {
+            return response()->json([
+                'success' => false,
+                'message' => 'Sesión WebRTC inválida o finalizada.',
+            ], 422);
+        }
 
         $signal = PrivateChatRtcSignal::create([
             'session_token' => $validated['session_token'],
@@ -643,6 +702,13 @@ class PrivateChatTheaterController extends Controller
             'session_token' => ['required', 'string', 'max:64'],
             'after_id' => ['nullable', 'integer', 'min:0'],
         ]);
+
+        if (! self::isAuthorizedSessionToken($validated['session_token'])) {
+            return response()->json([
+                'success' => false,
+                'message' => 'Sesión WebRTC inválida o finalizada.',
+            ], 422);
+        }
 
         $afterId = (int) ($validated['after_id'] ?? 0);
         $signals = PrivateChatRtcSignal::query()

@@ -3,9 +3,12 @@
 namespace App\Http\Controllers;
 
 use App\Models\GardenSetting;
+use App\Models\PrivateChatCall;
 use App\Models\PrivateChatMessage;
 use App\Models\PrivateChatPresence;
 use App\Models\PrivateChatPushSubscription;
+use App\Models\PrivateChatRtcSignal;
+use App\Models\PrivateChatTheaterState;
 use App\Services\WebPushNotificationService;
 use App\Support\MediaStickerSecurity;
 use Illuminate\Http\JsonResponse;
@@ -76,13 +79,44 @@ class PrivateChatController extends Controller
             ->whereNull('deleted_for_everyone_at')
             ->count();
 
+        $latestUnread = null;
+        if ($unread > 0) {
+            $latestMsg = PrivateChatMessage::query()
+                ->where('sender_role', $peerRole)
+                ->whereNull('read_at')
+                ->whereNull('deleted_for_everyone_at')
+                ->orderByDesc('id')
+                ->first();
+
+            if ($latestMsg) {
+                $preview = match ($latestMsg->message_type) {
+                    'audio' => '🎤 Nota de voz',
+                    'image' => '📷 Foto' . ($latestMsg->body ? ': ' . Str::limit((string) $latestMsg->body, 55) : ''),
+                    'video' => '🎬 Video',
+                    'sticker' => '✨ Sticker',
+                    'call' => (string) ($latestMsg->body ?: '📞 Llamada'),
+                    default => Str::limit((string) $latestMsg->body, 85),
+                };
+
+                $latestUnread = [
+                    'id' => $latestMsg->id,
+                    'sender_name' => $latestMsg->sender_name,
+                    'message_type' => $latestMsg->message_type ?: 'text',
+                    'preview' => $preview,
+                    'time_label' => $latestMsg->time_label,
+                ];
+            }
+        }
+
         return [
             'paired' => true,
             'role' => $myRole,
             'display_name' => $paired['name'],
             'unread_count' => $unread,
+            'latest_unread' => $latestUnread,
             'auto_admin_hint' => $isSiteAdmin,
             'peer_presence' => self::presencePayload($peerRole),
+            'active_call' => PrivateChatCallController::activeCallPayload($myRole),
         ];
     }
 
@@ -90,13 +124,21 @@ class PrivateChatController extends Controller
     {
         $paired = self::resolvePairedSession($request);
         if ($paired) {
-            $this->touchPresence($paired['role'], $paired['name']);
+            $chatFocused = $request->has('chat_focused')
+                ? ($request->boolean('chat_focused') ? true : false)
+                : null;
+            $this->touchPresence($paired['role'], $paired['name'], null, 'text', $chatFocused);
         }
+
+        $summary = self::sessionSummary($request);
 
         return response()->json([
             'success' => true,
             'csrf_token' => csrf_token(),
-            ...self::sessionSummary($request),
+            ...$summary,
+            'ice_servers' => ! empty($summary['active_call'])
+                ? PrivateChatTheaterController::iceServersPayload()
+                : [],
         ]);
     }
 
@@ -106,7 +148,8 @@ class PrivateChatController extends Controller
     public function pair(Request $request): JsonResponse
     {
         $throttleKey = 'private-chat-pair|' . $request->ip();
-        if (RateLimiter::tooManyAttempts($throttleKey, 8)) {
+        $globalThrottleKey = 'private-chat-pair|global';
+        if (RateLimiter::tooManyAttempts($throttleKey, 8) || RateLimiter::tooManyAttempts($globalThrottleKey, 25)) {
             return response()->json([
                 'success' => false,
                 'message' => 'Demasiados intentos de emparejamiento. Espera un minuto antes de volver a intentar.',
@@ -130,6 +173,7 @@ class PrivateChatController extends Controller
 
         if (! Hash::check($data['password'], $hash)) {
             RateLimiter::hit($throttleKey, 60);
+            RateLimiter::hit($globalThrottleKey, 300);
 
             return response()->json([
                 'success' => false,
@@ -138,6 +182,7 @@ class PrivateChatController extends Controller
         }
 
         RateLimiter::clear($throttleKey);
+        RateLimiter::clear($globalThrottleKey);
 
         $user = $request->user();
         $isSiteAdmin = $user !== null && ((bool) ($user->is_admin ?? false) || in_array($user->id, [1, 2], true));
@@ -190,7 +235,11 @@ class PrivateChatController extends Controller
         if ($paired) {
             PrivateChatPresence::query()
                 ->where('role', $paired['role'])
-                ->update(['typing_until' => null, 'last_seen_at' => now()->subMinutes(5)]);
+                ->update([
+                    'typing_until' => null,
+                    'chat_open_until' => null,
+                    'last_seen_at' => now()->subMinutes(5),
+                ]);
         }
 
         if ($request->hasSession()) {
@@ -217,9 +266,10 @@ class PrivateChatController extends Controller
         $myRole = $paired['role'];
         $peerRole = $myRole === 'admin' ? 'guest' : 'admin';
 
-        $this->touchPresence($myRole, $paired['name']);
+        $isViewingChat = $request->boolean('mark_read', true);
+        $this->touchPresence($myRole, $paired['name'], null, 'text', $isViewingChat);
 
-        if ($request->boolean('mark_read', true)) {
+        if ($isViewingChat) {
             PrivateChatMessage::query()
                 ->where('sender_role', $peerRole)
                 ->whereNull('read_at')
@@ -263,6 +313,7 @@ class PrivateChatController extends Controller
                 'theme' => self::themePayload($myRole),
                 'theater' => PrivateChatTheaterController::theaterPayload(),
                 'voice' => PrivateChatTheaterController::voicePayload(),
+                'active_call' => PrivateChatCallController::activeCallPayload($myRole),
                 'pinned_message' => $this->pinnedMessagePayload($myRole),
             ]);
         }
@@ -294,6 +345,7 @@ class PrivateChatController extends Controller
             'theme' => self::themePayload($myRole),
             'theater' => PrivateChatTheaterController::theaterPayload(),
             'voice' => PrivateChatTheaterController::voicePayload(),
+            'active_call' => PrivateChatCallController::activeCallPayload($myRole),
             'pinned_message' => $this->pinnedMessagePayload($myRole),
         ]);
     }
@@ -309,7 +361,7 @@ class PrivateChatController extends Controller
         }
 
         $myRole = $paired['role'];
-        $this->touchPresence($myRole, $paired['name'], false);
+        $this->touchPresence($myRole, $paired['name'], false, 'text', true);
 
         $messageType = strtolower(trim((string) $request->input('message_type', '')));
         if (! in_array($messageType, ['text', 'audio', 'image', 'video', 'sticker'], true)) {
@@ -396,7 +448,7 @@ class PrivateChatController extends Controller
                 'video' => 'mp4',
                 default => 'jpg',
             });
-            $mediaPath = $file->storeAs('private-chat/' . $verifiedCategory, Str::uuid()->toString() . '.' . $ext, 'public');
+            $mediaPath = $file->storeAs('private-chat/' . $verifiedCategory, Str::uuid()->toString() . '.' . $ext, 'local');
             $mediaMime = $file->getMimeType();
             $mediaDuration = $verifiedCategory === 'audio' && isset($validated['media_duration'])
                 ? (int) $validated['media_duration']
@@ -420,7 +472,17 @@ class PrivateChatController extends Controller
 
         $message->load('replyTo:id,sender_role,sender_name,message_type,body,deleted_for_everyone_at');
 
-        app(WebPushNotificationService::class)->sendPrivateChatMessageAlert($message);
+        if (app()->runningUnitTests()) {
+            app(WebPushNotificationService::class)->sendPrivateChatMessageAlert($message);
+        } else {
+            $msgId = $message->id;
+            app()->terminating(function () use ($msgId) {
+                $fresh = PrivateChatMessage::query()->find($msgId);
+                if ($fresh) {
+                    app(WebPushNotificationService::class)->sendPrivateChatMessageAlert($fresh);
+                }
+            });
+        }
 
         return response()->json([
             'success' => true,
@@ -446,7 +508,7 @@ class PrivateChatController extends Controller
             ], 422);
         }
 
-        if ($privateChatMessage->sender_role !== $myRole && $myRole !== 'admin') {
+        if ($privateChatMessage->sender_role !== $myRole) {
             return response()->json([
                 'success' => false,
                 'message' => 'Solo puedes editar tus propios mensajes.',
@@ -488,15 +550,15 @@ class PrivateChatController extends Controller
 
                 $oldPath = $privateChatMessage->media_path;
                 $ext = strtolower($newAudio->getClientOriginalExtension() ?: 'webm');
-                $newPath = $newAudio->storeAs('private-chat/audio', Str::uuid()->toString() . '.' . $ext, 'public');
+                $newPath = $newAudio->storeAs('private-chat/audio', Str::uuid()->toString() . '.' . $ext, 'local');
 
-                if ($oldPath && Storage::disk('public')->exists($oldPath)) {
+                if ($oldPath) {
                     $sharedElsewhere = PrivateChatMessage::query()
                         ->where('id', '!=', $privateChatMessage->id)
                         ->where('media_path', $oldPath)
                         ->exists();
                     if (! $sharedElsewhere) {
-                        Storage::disk('public')->delete($oldPath);
+                        $this->deleteStoredPrivatePath($oldPath);
                     }
                 }
 
@@ -544,12 +606,16 @@ class PrivateChatController extends Controller
         }
 
         $copiedPath = null;
-        if ($privateChatMessage->media_path && Storage::disk('public')->exists($privateChatMessage->media_path)) {
-            $ext = pathinfo($privateChatMessage->media_path, PATHINFO_EXTENSION) ?: 'bin';
-            $folder = dirname($privateChatMessage->media_path);
-            $target = $folder . '/' . Str::uuid()->toString() . '.' . $ext;
-            Storage::disk('public')->copy($privateChatMessage->media_path, $target);
-            $copiedPath = $target;
+        if ($privateChatMessage->media_path) {
+            $sourceDisk = $this->resolvePrivateDiskForPath($privateChatMessage->media_path);
+            if ($sourceDisk) {
+                $ext = pathinfo($privateChatMessage->media_path, PATHINFO_EXTENSION) ?: 'bin';
+                $folder = dirname($privateChatMessage->media_path);
+                $target = $folder . '/' . Str::uuid()->toString() . '.' . $ext;
+                $contents = Storage::disk($sourceDisk)->get($privateChatMessage->media_path);
+                Storage::disk('local')->put($target, $contents);
+                $copiedPath = $target;
+            }
         }
 
         $forwarded = PrivateChatMessage::create([
@@ -627,20 +693,20 @@ class PrivateChatController extends Controller
         }
 
         $myRole = $paired['role'];
-        if ($privateChatMessage->sender_role !== $myRole && $myRole !== 'admin') {
+        if ($privateChatMessage->sender_role !== $myRole) {
             return response()->json([
                 'success' => false,
                 'message' => 'Solo puedes eliminar tus propios mensajes.',
             ], 403);
         }
 
-        if ($privateChatMessage->media_path && Storage::disk('public')->exists($privateChatMessage->media_path)) {
+        if ($privateChatMessage->media_path) {
             $sharedElsewhere = PrivateChatMessage::query()
                 ->where('id', '!=', $privateChatMessage->id)
                 ->where('media_path', $privateChatMessage->media_path)
                 ->exists();
             if (! $sharedElsewhere) {
-                Storage::disk('public')->delete($privateChatMessage->media_path);
+                $this->deleteStoredPrivatePath($privateChatMessage->media_path);
             }
         }
 
@@ -687,11 +753,11 @@ class PrivateChatController extends Controller
 
             $oldPath = GardenSetting::getValue('private_chat_wallpaper_path');
             $ext = strtolower($file->getClientOriginalExtension() ?: 'jpg');
-            $newPath = $file->storeAs('private-chat/wallpaper', Str::uuid()->toString() . '.' . $ext, 'public');
+            $newPath = $file->storeAs('private-chat/wallpaper', Str::uuid()->toString() . '.' . $ext, 'local');
             GardenSetting::setValue('private_chat_wallpaper_path', $newPath);
 
-            if ($oldPath && Storage::disk('public')->exists($oldPath)) {
-                Storage::disk('public')->delete($oldPath);
+            if ($oldPath) {
+                $this->deleteStoredPrivatePath($oldPath);
             }
         }
 
@@ -721,8 +787,8 @@ class PrivateChatController extends Controller
         }
 
         $oldPath = GardenSetting::getValue('private_chat_wallpaper_path');
-        if ($oldPath && Storage::disk('public')->exists($oldPath)) {
-            Storage::disk('public')->delete($oldPath);
+        if ($oldPath) {
+            $this->deleteStoredPrivatePath($oldPath);
         }
 
         GardenSetting::setValue('private_chat_wallpaper_path', null);
@@ -745,10 +811,38 @@ class PrivateChatController extends Controller
         }
 
         return [
-            'url' => $path !== '' ? asset('storage/' . ltrim($path, '/')) : null,
+            'url' => $path !== '' ? '/private-chat/wallpaper/image?v=' . substr(sha1($path), 0, 10) : null,
             'dim' => $dim,
             'fit' => $fit,
         ];
+    }
+
+    public function streamWallpaper(Request $request)
+    {
+        $paired = self::resolvePairedSession($request);
+        if (! $paired) {
+            abort(401);
+        }
+
+        $path = trim((string) (GardenSetting::getValue('private_chat_wallpaper_path') ?? ''));
+        if ($path === '') {
+            abort(404);
+        }
+
+        $diskName = $this->resolvePrivateDiskForPath($path);
+        if (! $diskName) {
+            abort(404);
+        }
+
+        $disk = Storage::disk($diskName);
+        $fullPath = $disk->path($path);
+        $mime = $disk->mimeType($path) ?: 'image/jpeg';
+
+        return response()->file($fullPath, [
+            'Content-Type' => $mime,
+            'Cache-Control' => 'private, max-age=86400',
+            'X-Content-Type-Options' => 'nosniff',
+        ]);
     }
 
     /**
@@ -870,6 +964,7 @@ class PrivateChatController extends Controller
         $validated = $request->validate([
             'is_typing' => ['required', 'boolean'],
             'mode' => ['nullable', 'string', 'in:text,audio'],
+            'chat_focused' => ['nullable', 'boolean'],
         ]);
 
         $myRole = $paired['role'];
@@ -879,12 +974,16 @@ class PrivateChatController extends Controller
             $myRole,
             $paired['name'],
             (bool) $validated['is_typing'],
-            $validated['mode'] ?? 'text'
+            $validated['mode'] ?? 'text',
+            array_key_exists('chat_focused', $validated) ? (bool) $validated['chat_focused'] : true
         );
 
         return response()->json([
             'success' => true,
             'peer_presence' => self::presencePayload($peerRole),
+            'theater' => PrivateChatTheaterController::theaterPayload(),
+            'voice' => PrivateChatTheaterController::voicePayload(),
+            'active_call' => PrivateChatCallController::activeCallPayload($myRole),
         ]);
     }
 
@@ -1060,8 +1159,13 @@ class PrivateChatController extends Controller
         ];
     }
 
-    private function touchPresence(string $role, string $displayName, ?bool $isTyping = null, string $mode = 'text'): void
-    {
+    private function touchPresence(
+        string $role,
+        string $displayName,
+        ?bool $isTyping = null,
+        string $mode = 'text',
+        ?bool $chatFocused = null
+    ): void {
         $existing = PrivateChatPresence::query()->find($role);
         $wasOffline = ! $existing || ! $existing->last_seen_at || $existing->last_seen_at->lt(now()->subMinutes(2));
 
@@ -1075,10 +1179,18 @@ class PrivateChatController extends Controller
             $attrs['typing_mode'] = $mode === 'audio' ? 'audio' : 'text';
         }
 
+        if ($chatFocused !== null && Schema::hasColumn('private_chat_presences', 'chat_open_until')) {
+            $attrs['chat_open_until'] = $chatFocused ? now()->addSeconds(15) : null;
+        }
+
         PrivateChatPresence::query()->updateOrCreate(['role' => $role], $attrs);
 
-        if ($wasOffline) {
-            app(WebPushNotificationService::class)->sendPrivateChatOnlineAlert($role, $displayName);
+        if ($wasOffline && ! app()->runningUnitTests()) {
+            $r = $role;
+            $n = $displayName;
+            app()->terminating(function () use ($r, $n) {
+                app(WebPushNotificationService::class)->sendPrivateChatOnlineAlert($r, $n);
+            });
         }
     }
 
@@ -1146,8 +1258,8 @@ class PrivateChatController extends Controller
             'reactions' => $isDeleted ? [] : $reactionCounts,
             'user_reactions' => $isDeleted ? [] : $userReactions,
             'is_own' => $isOwn,
-            'can_edit' => ! $isDeleted && ($isOwn || $viewerRole === 'admin') && $type !== 'sticker' && ! $isViewOnce,
-            'can_delete' => ! $isDeleted && ($isOwn || $viewerRole === 'admin'),
+            'can_edit' => ! $isDeleted && $isOwn && ! in_array($type, ['sticker', 'call'], true) && ! $isViewOnce,
+            'can_delete' => ! $isDeleted && $isOwn,
             'is_edited' => ! $isDeleted && $msg->edited_at !== null,
             'is_deleted' => $isDeleted,
             'is_read' => $msg->read_at !== null,
@@ -1214,7 +1326,7 @@ class PrivateChatController extends Controller
             $privateChatMessage->save();
 
             if ($oldPath) {
-                Storage::disk('public')->delete($oldPath);
+                $this->deleteStoredPrivatePath($oldPath);
             }
         }
 
@@ -1262,6 +1374,47 @@ class PrivateChatController extends Controller
     }
 
     /**
+     * Streaming autenticado de multimedia del chat privado con soporte nativo HTTP Range (206).
+     */
+    public function streamMedia(Request $request, PrivateChatMessage $privateChatMessage)
+    {
+        $paired = self::resolvePairedSession($request);
+        if (! $paired) {
+            abort(401);
+        }
+
+        if ($privateChatMessage->deleted_for_everyone_at !== null || ! $privateChatMessage->media_path) {
+            abort(404);
+        }
+
+        if ($privateChatMessage->view_once && $privateChatMessage->viewed_by_recipient_at !== null) {
+            abort(404);
+        }
+
+        $diskName = $this->resolvePrivateDiskForPath($privateChatMessage->media_path);
+        if (! $diskName) {
+            abort(404);
+        }
+
+        $disk = Storage::disk($diskName);
+        $fullPath = $disk->path($privateChatMessage->media_path);
+        $mime = $privateChatMessage->media_mime ?: ($disk->mimeType($privateChatMessage->media_path) ?: 'application/octet-stream');
+        if ($privateChatMessage->message_type === 'audio') {
+            if (str_starts_with($mime, 'video/webm')) {
+                $mime = 'audio/webm';
+            } elseif (str_starts_with($mime, 'video/mp4')) {
+                $mime = 'audio/mp4';
+            }
+        }
+
+        return response()->file($fullPath, [
+            'Content-Type' => $mime,
+            'Cache-Control' => 'private, max-age=86400',
+            'X-Content-Type-Options' => 'nosniff',
+        ]);
+    }
+
+    /**
      * Stream ligero SSE (máx. ~12 s por ráfaga sin bloquear sesión) para baja latencia en cPanel.
      */
     public function stream(Request $request)
@@ -1282,6 +1435,12 @@ class PrivateChatController extends Controller
             $msgSig = PrivateChatMessage::query()->selectRaw('COALESCE(MAX(id), 0) as max_id, MAX(updated_at) as max_upd')->first();
             $presSig = PrivateChatPresence::query()->selectRaw('MAX(updated_at) as max_upd')->first();
             $thSig = PrivateChatTheaterState::query()->where('id', 1)->select('version', 'updated_at', 'voice_status', 'voice_admin_muted', 'voice_guest_muted')->first();
+            $callSig = Schema::hasTable('private_chat_calls')
+                ? PrivateChatCall::query()->selectRaw('COALESCE(MAX(id), 0) as max_id, MAX(updated_at) as max_upd')->first()
+                : null;
+            $rtcSig = Schema::hasTable('private_chat_rtc_signals')
+                ? PrivateChatRtcSignal::query()->selectRaw('COALESCE(MAX(id), 0) as max_id')->first()
+                : null;
 
             return implode('|', [
                 (string) ($msgSig->max_id ?? 0),
@@ -1292,6 +1451,9 @@ class PrivateChatController extends Controller
                 (string) ($thSig->voice_status ?? ''),
                 (string) ($thSig->voice_admin_muted ?? 0),
                 (string) ($thSig->voice_guest_muted ?? 0),
+                (string) ($callSig->max_id ?? 0),
+                (string) ($callSig->max_upd ?? ''),
+                (string) ($rtcSig->max_id ?? 0),
             ]);
         };
 
@@ -1329,6 +1491,28 @@ class PrivateChatController extends Controller
             'Cache-Control' => 'no-cache, no-store, must-revalidate',
             'X-Accel-Buffering' => 'no',
         ]);
+    }
+
+    private function resolvePrivateDiskForPath(string $path): ?string
+    {
+        if (Storage::disk('local')->exists($path)) {
+            return 'local';
+        }
+        if (Storage::disk('public')->exists($path)) {
+            return 'public';
+        }
+
+        return null;
+    }
+
+    private function deleteStoredPrivatePath(string $path): void
+    {
+        if (Storage::disk('local')->exists($path)) {
+            Storage::disk('local')->delete($path);
+        }
+        if (Storage::disk('public')->exists($path)) {
+            Storage::disk('public')->delete($path);
+        }
     }
 
     private function unpairedResponse(): JsonResponse

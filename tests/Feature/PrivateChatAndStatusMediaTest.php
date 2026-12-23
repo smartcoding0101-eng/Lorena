@@ -103,6 +103,7 @@ class PrivateChatAndStatusMediaTest extends TestCase
 
     public function test_private_chat_pairing_persistence_strict_media_edit_forward_delete_and_password_change(): void
     {
+        Storage::fake('local');
         Storage::fake('public');
 
         // Sin emparejar no puede entrar
@@ -151,7 +152,7 @@ class PrivateChatAndStatusMediaTest extends TestCase
 
         $audId = $audRes->json('message.id');
         $oldMediaPath = PrivateChatMessage::find($audId)->media_path;
-        Storage::disk('public')->assertExists($oldMediaPath);
+        Storage::disk('local')->assertExists($oldMediaPath);
 
         $audio2 = UploadedFile::fake()->create('nota2.mp3', 90, 'audio/mpeg');
         $this->postJson("/private-chat/messages/{$audId}", [
@@ -163,9 +164,9 @@ class PrivateChatAndStatusMediaTest extends TestCase
             ->assertJsonPath('message.body', 'Audio corregido')
             ->assertJsonPath('message.is_edited', true);
 
-        Storage::disk('public')->assertMissing($oldMediaPath);
+        Storage::disk('local')->assertMissing($oldMediaPath);
         $newMediaPath = PrivateChatMessage::find($audId)->media_path;
-        Storage::disk('public')->assertExists($newMediaPath);
+        Storage::disk('local')->assertExists($newMediaPath);
 
         // Reenviar mensaje
         $fwdRes = $this->postJson("/private-chat/messages/{$audId}/forward")
@@ -184,8 +185,8 @@ class PrivateChatAndStatusMediaTest extends TestCase
             ->assertOk()
             ->assertJsonPath('message.is_deleted', true);
 
-        // El audio original del mensaje original sigue intacto
-        Storage::disk('public')->assertExists($newMediaPath);
+        // El audio original del mensaje original sigue intacto en disco privado
+        Storage::disk('local')->assertExists($newMediaPath);
 
         // Admin cambia la contraseña de emparejamiento desde Configuraciones
         $admin = User::factory()->create(['is_admin' => true]);

@@ -20,10 +20,12 @@ class PrivateChatPresence extends Model
         'last_seen_at',
         'typing_until',
         'typing_mode',
+        'chat_open_until',
     ];
 
     protected $casts = [
         'last_seen_at' => 'datetime',
         'typing_until' => 'datetime',
+        'chat_open_until' => 'datetime',
     ];
 }

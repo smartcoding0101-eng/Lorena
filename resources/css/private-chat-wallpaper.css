@@ -1749,3 +1749,1169 @@
     background: rgba(16, 185, 129, 0.25);
     border-color: rgba(52, 211, 153, 0.65);
 }
+
+
+/* ==========================================================================
+   NOTIFICACIONES EN VIVO, OPT-IN PUSH Y LLAMADAS ESTILO WHATSAPP
+   ========================================================================== */
+
+.wa-voice-player.is-error .wa-voice-play-btn {
+    background: #fef2f2 !important;
+    color: #be123c !important;
+    border: 1px solid rgba(225, 29, 72, 0.35);
+}
+
+.pchat-call-log-pill {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    padding: 4px 10px;
+    border-radius: 999px;
+    background: rgba(255, 255, 255, 0.16);
+    font-size: 12px;
+    font-weight: 700;
+}
+
+.pchat-msg-bubble.is-other .pchat-call-log-pill {
+    background: #fff1f5;
+    color: #881337;
+}
+
+#pchat-call-audio-btn.is-busy,
+#pchat-call-video-btn.is-busy {
+    background: #10b981 !important;
+    color: #ffffff !important;
+    border-color: rgba(255, 255, 255, 0.8) !important;
+}
+
+/* Barra discreta de activación Push dentro del chat */
+.pchat-push-prompt-bar {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    padding: 7px 14px;
+    background: linear-gradient(90deg, #fffbeb, #fff1f5);
+    border-bottom: 1px solid rgba(244, 114, 182, 0.25);
+    font-size: 11.5px;
+    color: #881337;
+    z-index: 15;
+}
+
+.pchat-push-prompt-bar[hidden] {
+    display: none !important;
+}
+
+.pchat-push-prompt-text {
+    flex: 1;
+    min-width: 0;
+    font-weight: 600;
+    line-height: 1.3;
+}
+
+.pchat-push-prompt-actions {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    flex-shrink: 0;
+}
+
+.pchat-push-prompt-btn {
+    border: none;
+    border-radius: 999px;
+    padding: 4px 11px;
+    background: linear-gradient(135deg, #db2777, #be185d);
+    color: #ffffff;
+    font-size: 11px;
+    font-weight: 800;
+    cursor: pointer;
+    white-space: nowrap;
+}
+
+/* Banner flotante global de nuevo mensaje en el Chat Privado */
+.pchat-live-msg-alert {
+    position: fixed;
+    top: 76px;
+    right: 18px;
+    z-index: 100025;
+    width: min(360px, calc(100vw - 24px));
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    padding: 11px 14px;
+    border-radius: 18px;
+    background: rgba(255, 253, 252, 0.98);
+    border: 1.5px solid #db2777;
+    box-shadow: 0 18px 44px rgba(136, 19, 55, 0.28);
+    backdrop-filter: blur(14px);
+    -webkit-backdrop-filter: blur(14px);
+}
+
+.pchat-live-msg-alert[hidden] {
+    display: none !important;
+}
+
+.pchat-live-alert-icon {
+    width: 38px;
+    height: 38px;
+    border-radius: 50%;
+    background: linear-gradient(135deg, #fce7f3, #fbcfe8);
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    font-size: 19px;
+    flex-shrink: 0;
+}
+
+.pchat-live-alert-text {
+    flex: 1;
+    min-width: 0;
+    display: flex;
+    flex-direction: column;
+}
+
+.pchat-live-alert-text strong {
+    font-size: 12.5px;
+    color: #831843;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+}
+
+.pchat-live-alert-text small {
+    font-size: 11.5px;
+    color: #4b5563;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+}
+
+.pchat-live-alert-actions {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    flex-shrink: 0;
+}
+
+.pchat-live-alert-open {
+    border: none;
+    background: linear-gradient(135deg, #db2777, #be185d);
+    color: #ffffff;
+    border-radius: 999px;
+    padding: 5px 12px;
+    font-size: 11px;
+    font-weight: 800;
+    cursor: pointer;
+}
+
+.pchat-live-alert-close {
+    border: none;
+    background: transparent;
+    color: #6b7280;
+    font-size: 14px;
+    cursor: pointer;
+}
+
+/* Overlay Global de Llamada Entrante estilo WhatsApp */
+.pchat-incoming-call-overlay {
+    position: fixed;
+    inset: 0;
+    z-index: 100080;
+    background: rgba(17, 5, 13, 0.78);
+    backdrop-filter: blur(10px);
+    -webkit-backdrop-filter: blur(10px);
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    padding: 20px;
+}
+
+.pchat-incoming-call-overlay[hidden] {
+    display: none !important;
+}
+
+.pchat-incall-card {
+    width: min(360px, 100%);
+    background: linear-gradient(160deg, #2d091d 0%, #14050e 100%);
+    border: 1.5px solid rgba(244, 114, 182, 0.4);
+    border-radius: 28px;
+    padding: 32px 24px 26px;
+    text-align: center;
+    color: #ffffff;
+    box-shadow: 0 28px 70px rgba(0, 0, 0, 0.55);
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 12px;
+}
+
+@keyframes pchatRingPulse {
+    0% { box-shadow: 0 0 0 0 rgba(16, 185, 129, 0.55); }
+    70% { box-shadow: 0 0 0 22px rgba(16, 185, 129, 0); }
+    100% { box-shadow: 0 0 0 0 rgba(16, 185, 129, 0); }
+}
+
+.pchat-incall-pulse-ring {
+    width: 86px;
+    height: 86px;
+    border-radius: 50%;
+    background: rgba(255, 255, 255, 0.12);
+    border: 2px solid rgba(52, 211, 153, 0.75);
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    animation: pchatRingPulse 1.6s infinite;
+}
+
+.pchat-incall-avatar {
+    font-size: 40px;
+}
+
+.pchat-incall-card h3 {
+    margin: 4px 0 0;
+    font-size: 21px;
+    font-weight: 800;
+    color: #ffffff;
+}
+
+.pchat-incall-card p {
+    margin: 0 0 10px;
+    font-size: 13.5px;
+    color: #fbcfe8;
+}
+
+.pchat-incall-actions {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    gap: 34px;
+    width: 100%;
+    margin-top: 6px;
+}
+
+.pchat-incall-btn {
+    border: none;
+    background: transparent;
+    color: #ffffff;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 6px;
+    cursor: pointer;
+}
+
+.pchat-incall-btn span {
+    width: 62px;
+    height: 62px;
+    border-radius: 50%;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    font-size: 26px;
+    transition: transform 0.15s ease;
+}
+
+.pchat-incall-btn.is-reject span {
+    background: linear-gradient(135deg, #e11d48, #be123c);
+    box-shadow: 0 10px 26px rgba(225, 29, 72, 0.45);
+}
+
+.pchat-incall-btn.is-accept span {
+    background: linear-gradient(135deg, #10b981, #059669);
+    box-shadow: 0 10px 26px rgba(16, 185, 129, 0.45);
+}
+
+.pchat-incall-btn:hover span {
+    transform: scale(1.08);
+}
+
+.pchat-incall-btn small {
+    font-size: 12px;
+    font-weight: 700;
+    color: #f9a8d4;
+}
+
+/* Pantalla de Llamada / Videollamada Activa estilo WhatsApp */
+.pchat-active-call-overlay {
+    position: fixed;
+    inset: 0;
+    z-index: 100075;
+    background: rgba(14, 4, 11, 0.84);
+    backdrop-filter: blur(10px);
+    -webkit-backdrop-filter: blur(10px);
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    padding: 14px;
+}
+
+.pchat-active-call-overlay[hidden] {
+    display: none !important;
+}
+
+.pchat-acall-shell {
+    width: min(560px, 100%);
+    height: min(700px, calc(100dvh - 24px));
+    background: linear-gradient(170deg, #240717 0%, #0f030a 100%);
+    border: 1.5px solid rgba(244, 114, 182, 0.35);
+    border-radius: 26px;
+    overflow: hidden;
+    display: flex;
+    flex-direction: column;
+    color: #ffffff;
+    box-shadow: 0 30px 80px rgba(0, 0, 0, 0.6);
+}
+
+.pchat-acall-header {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    padding: 14px 18px;
+    background: rgba(255, 255, 255, 0.06);
+    border-bottom: 1px solid rgba(255, 255, 255, 0.1);
+}
+
+.pchat-acall-meta {
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+}
+
+.pchat-acall-meta strong {
+    font-size: 16px;
+    color: #ffffff;
+}
+
+.pchat-acall-sub {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    font-size: 12px;
+    color: #fbcfe8;
+}
+
+.pchat-acall-timer {
+    font-variant-numeric: tabular-nums;
+    font-weight: 800;
+    color: #34d399;
+}
+
+.pchat-acall-min-btn {
+    width: 34px;
+    height: 34px;
+    border-radius: 50%;
+    border: 1px solid rgba(255, 255, 255, 0.28);
+    background: rgba(255, 255, 255, 0.12);
+    color: #ffffff;
+    font-size: 15px;
+    cursor: pointer;
+}
+
+.pchat-acall-stage {
+    position: relative;
+    flex: 1;
+    min-height: 0;
+    background: #0a0207;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    overflow: hidden;
+}
+
+.pchat-acall-remote-video {
+    width: 100%;
+    height: 100%;
+    object-fit: cover;
+    background: #000000;
+}
+
+.pchat-acall-remote-video[hidden],
+.pchat-acall-local-video[hidden],
+.pchat-acall-voice-stage[hidden] {
+    display: none !important;
+}
+
+.pchat-acall-local-video {
+    position: absolute;
+    right: 14px;
+    bottom: 14px;
+    width: 112px;
+    height: 154px;
+    border-radius: 16px;
+    object-fit: cover;
+    border: 2px solid rgba(255, 255, 255, 0.75);
+    box-shadow: 0 10px 26px rgba(0, 0, 0, 0.5);
+    z-index: 5;
+    background: #1a0611;
+}
+
+.pchat-acall-voice-stage {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    gap: 16px;
+    padding: 24px;
+    text-align: center;
+}
+
+.pchat-acall-avatar-ring {
+    width: 116px;
+    height: 116px;
+    border-radius: 50%;
+    background: radial-gradient(circle, rgba(219, 39, 119, 0.35), rgba(15, 3, 10, 0.85));
+    border: 2px solid rgba(244, 114, 182, 0.65);
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    box-shadow: 0 0 40px rgba(219, 39, 119, 0.28);
+}
+
+.pchat-acall-avatar {
+    font-size: 52px;
+}
+
+.pchat-acall-hint {
+    margin: 0;
+    font-size: 12.5px;
+    color: rgba(251, 207, 232, 0.75);
+}
+
+.pchat-acall-controls {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    gap: 8px;
+    flex-wrap: wrap;
+    padding: 14px 16px;
+    background: rgba(255, 255, 255, 0.06);
+    border-top: 1px solid rgba(255, 255, 255, 0.1);
+}
+
+.pchat-acall-vol {
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    padding: 6px 10px;
+    border-radius: 999px;
+    background: rgba(255, 255, 255, 0.12);
+    font-size: 12px;
+}
+
+.pchat-acall-vol input[type="range"] {
+    width: 68px;
+    accent-color: #34d399;
+}
+
+.pchat-acall-ctrl-btn {
+    border: 1px solid rgba(255, 255, 255, 0.28);
+    background: rgba(255, 255, 255, 0.14);
+    color: #ffffff;
+    border-radius: 999px;
+    padding: 8px 14px;
+    font-size: 12px;
+    font-weight: 700;
+    cursor: pointer;
+}
+
+.pchat-acall-ctrl-btn[hidden] {
+    display: none !important;
+}
+
+.pchat-acall-ctrl-btn.is-off {
+    background: rgba(225, 29, 72, 0.4);
+    border-color: rgba(251, 113, 133, 0.75);
+}
+
+.pchat-acall-hangup-btn {
+    border: none;
+    background: linear-gradient(135deg, #e11d48, #be123c);
+    color: #ffffff;
+    border-radius: 999px;
+    padding: 9px 18px;
+    font-size: 12.5px;
+    font-weight: 800;
+    cursor: pointer;
+    box-shadow: 0 6px 18px rgba(225, 29, 72, 0.4);
+}
+
+/* Píldora flotante cuando la llamada está minimizada */
+.pchat-call-mini-pill {
+    position: fixed;
+    top: 16px;
+    left: 50%;
+    transform: translateX(-50%);
+    z-index: 100078;
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    padding: 6px 10px 6px 12px;
+    border-radius: 999px;
+    background: linear-gradient(135deg, #065f46, #047857);
+    color: #ffffff;
+    border: 1.5px solid rgba(167, 243, 208, 0.65);
+    box-shadow: 0 12px 32px rgba(6, 78, 59, 0.42);
+}
+
+.pchat-call-mini-pill[hidden] {
+    display: none !important;
+}
+
+.pchat-call-mini-restore {
+    border: none;
+    background: transparent;
+    color: #ffffff;
+    display: inline-flex;
+    align-items: center;
+    gap: 8px;
+    cursor: pointer;
+    padding: 0;
+    font-size: 12.5px;
+}
+
+.pchat-call-mini-timer {
+    font-variant-numeric: tabular-nums;
+    font-weight: 800;
+    color: #a7f3d0;
+}
+
+.pchat-call-mini-btn {
+    width: 28px;
+    height: 28px;
+    border-radius: 50%;
+    border: 1px solid rgba(255, 255, 255, 0.3);
+    background: rgba(255, 255, 255, 0.16);
+    color: #ffffff;
+    font-size: 12px;
+    cursor: pointer;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+}
+
+.pchat-call-mini-btn.is-hangup {
+    background: #e11d48;
+    border-color: transparent;
+}
+
+
+/* ==========================================================================
+   REDISENO UI/UX MODERNO DEL CHAT PRIVADO (CABECERA, BURBUJAS, WAVEFORM, COMPOSER)
+   ========================================================================== */
+
+/* ── 1. Cabecera Limpia con Identidad Protegida y Menú ⋯ ─────────────────── */
+.pchat-room-header {
+    padding: 10px 12px !important;
+    gap: 10px !important;
+    flex-wrap: nowrap !important;
+    min-height: 58px;
+    box-sizing: border-box;
+    position: relative;
+    z-index: 30;
+}
+
+.pchat-room-peer {
+    flex: 1 1 auto !important;
+    min-width: 115px !important;
+    gap: 10px !important;
+    overflow: hidden;
+}
+
+.pchat-peer-avatar-wrap {
+    position: relative;
+    flex-shrink: 0;
+    display: inline-flex;
+}
+
+.pchat-peer-online-dot {
+    position: absolute;
+    right: -1px;
+    bottom: -1px;
+    width: 11px;
+    height: 11px;
+    border-radius: 50%;
+    background: #94a3b8;
+    border: 2px solid #9d174d;
+    transition: background-color 0.2s ease, transform 0.2s ease;
+}
+
+.pchat-peer-online-dot.is-online {
+    background: #10b981;
+    box-shadow: 0 0 0 2px rgba(16, 185, 129, 0.3);
+}
+
+.pchat-peer-meta {
+    flex: 1;
+    min-width: 0;
+    gap: 1px;
+}
+
+.pchat-peer-name-row {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    min-width: 0;
+}
+
+.pchat-peer-name-row strong {
+    font-size: 14.5px;
+    font-weight: 800;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+}
+
+.pchat-role-chip {
+    font-size: 9.5px !important;
+    padding: 1px 6px !important;
+    line-height: 1.35;
+    letter-spacing: 0.04em;
+    flex-shrink: 0;
+    opacity: 0.9;
+}
+
+.pchat-room-actions {
+    display: flex;
+    align-items: center;
+    gap: 6px !important;
+    flex-shrink: 0 !important;
+    margin-left: auto;
+}
+
+.pchat-primary-actions,
+.pchat-window-actions {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+}
+
+.pchat-hdr-divider {
+    width: 1px;
+    height: 20px;
+    background: rgba(255, 255, 255, 0.28);
+    margin: 0 1px;
+    flex-shrink: 0;
+}
+
+.pchat-hdr-btn {
+    width: 34px;
+    height: 34px;
+    border-radius: 50%;
+    border: 1px solid rgba(255, 255, 255, 0.16);
+    background: rgba(255, 255, 255, 0.14);
+    color: var(--pchat-header-text, #ffffff);
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    cursor: pointer;
+    padding: 0;
+    flex-shrink: 0;
+    transition: background 0.15s ease, transform 0.15s ease, border-color 0.15s ease;
+}
+
+.pchat-hdr-btn:hover {
+    background: rgba(255, 255, 255, 0.26);
+    border-color: rgba(255, 255, 255, 0.36);
+    transform: translateY(-1px);
+}
+
+.pchat-hdr-btn:active {
+    transform: scale(0.95);
+}
+
+.pchat-hdr-btn:focus-visible {
+    outline: 2px solid #ffffff;
+    outline-offset: 2px;
+}
+
+.pchat-hdr-btn.is-win {
+    width: 30px;
+    height: 30px;
+    background: rgba(255, 255, 255, 0.1);
+    border-color: transparent;
+}
+
+.pchat-hdr-btn.is-win.is-close:hover {
+    background: rgba(225, 29, 72, 0.85);
+    color: #ffffff;
+}
+
+.pchat-hdr-btn.is-busy {
+    background: #10b981 !important;
+    border-color: rgba(255, 255, 255, 0.85) !important;
+    color: #ffffff !important;
+}
+
+/* Menú desplegable "Más opciones" (⋯) */
+.pchat-more-wrap {
+    position: relative;
+}
+
+.pchat-more-menu {
+    position: absolute;
+    top: calc(100% + 8px);
+    right: 0;
+    min-width: 225px;
+    background: rgba(255, 253, 254, 0.98);
+    backdrop-filter: blur(18px);
+    -webkit-backdrop-filter: blur(18px);
+    border: 1px solid rgba(219, 39, 119, 0.24);
+    border-radius: 16px;
+    box-shadow: 0 18px 46px rgba(59, 10, 42, 0.26);
+    padding: 6px;
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+    z-index: 90;
+    color: #1f2937;
+}
+
+.pchat-more-menu[hidden] {
+    display: none !important;
+}
+
+.pchat-menu-item {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    width: 100%;
+    border: none;
+    background: transparent;
+    color: #374151;
+    font-size: 13px;
+    font-weight: 600;
+    padding: 9px 11px;
+    border-radius: 10px;
+    cursor: pointer;
+    text-align: left;
+    transition: background 0.14s ease, color 0.14s ease;
+}
+
+.pchat-menu-item:hover {
+    background: #fdf2f8;
+    color: #9d174d;
+}
+
+.pchat-menu-item.is-danger {
+    color: #be123c;
+}
+
+.pchat-menu-item.is-danger:hover {
+    background: #ffe4e6;
+}
+
+.pchat-menu-icon {
+    font-size: 15px;
+    width: 20px;
+    text-align: center;
+    flex-shrink: 0;
+}
+
+.pchat-menu-status-dot {
+    width: 8px;
+    height: 8px;
+    border-radius: 50%;
+    background: #cbd5e1;
+    margin-left: auto;
+    flex-shrink: 0;
+}
+
+#pchat-push-btn.is-subscribed {
+    background: transparent !important;
+    color: #065f46 !important;
+    border-color: transparent !important;
+}
+
+#pchat-push-btn.is-subscribed .pchat-menu-status-dot {
+    background: #10b981;
+    box-shadow: 0 0 0 3px rgba(16, 185, 129, 0.2);
+}
+
+#pchat-voice-call-btn.is-live {
+    background: #ecfdf5 !important;
+    color: #065f46 !important;
+}
+
+@media (max-width: 768px) {
+    .pchat-hdr-btn.is-maximize-btn {
+        display: none !important;
+    }
+}
+
+@media (max-width: 480px) {
+    .pchat-room-header {
+        padding: 8px 10px !important;
+        gap: 6px !important;
+        flex-wrap: nowrap !important;
+    }
+
+    .pchat-room-peer {
+        min-width: 90px !important;
+        gap: 8px !important;
+    }
+
+    .pchat-peer-avatar {
+        width: 34px !important;
+        height: 34px !important;
+        font-size: 16px !important;
+    }
+
+    .pchat-peer-name-row strong {
+        font-size: 13.5px !important;
+    }
+
+    .pchat-room-actions {
+        gap: 4px !important;
+    }
+
+    .pchat-hdr-btn {
+        width: 31px;
+        height: 31px;
+    }
+
+    .pchat-hdr-btn.is-win {
+        width: 28px;
+        height: 28px;
+    }
+
+    .pchat-hdr-divider {
+        height: 16px;
+    }
+
+    .pchat-role-chip {
+        display: none !important;
+    }
+}
+
+/* ── 2. Área de Mensajes: Skeletons, Fechas, Agrupación y Menú Contextual ─── */
+.pchat-skeleton-stack {
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+    padding: 8px 4px;
+}
+
+.pchat-skel-bubble {
+    height: 42px;
+    border-radius: 16px;
+    background: linear-gradient(90deg, rgba(244, 114, 182, 0.14) 25%, rgba(255, 255, 255, 0.65) 50%, rgba(244, 114, 182, 0.14) 75%);
+    background-size: 200% 100%;
+    animation: pchatSkelShimmer 1.35s infinite linear;
+}
+
+.pchat-skel-bubble.is-own {
+    align-self: flex-end;
+    border-bottom-right-radius: 4px;
+}
+
+.pchat-skel-bubble.is-other {
+    align-self: flex-start;
+    border-bottom-left-radius: 4px;
+}
+
+@keyframes pchatSkelShimmer {
+    0% { background-position: 200% 0; }
+    100% { background-position: -200% 0; }
+}
+
+.pchat-date-separator {
+    display: flex;
+    justify-content: center;
+    margin: 6px 0 4px;
+    pointer-events: none;
+}
+
+.pchat-date-separator span {
+    background: rgba(255, 255, 255, 0.88);
+    backdrop-filter: blur(8px);
+    -webkit-backdrop-filter: blur(8px);
+    color: #881337;
+    font-size: 10.5px;
+    font-weight: 800;
+    padding: 3px 12px;
+    border-radius: 999px;
+    border: 1px solid rgba(244, 114, 182, 0.24);
+    box-shadow: 0 2px 8px rgba(88, 28, 56, 0.08);
+    text-transform: capitalize;
+}
+
+.pchat-msg-row.is-grouped-prev {
+    margin-top: -5px;
+}
+
+.pchat-msg-row.is-grouped-prev .pchat-msg-sender {
+    display: none;
+}
+
+.pchat-msg-row.is-grouped-prev .pchat-msg-head {
+    margin-bottom: 0;
+}
+
+.pchat-msg-head {
+    position: relative;
+    min-height: 14px;
+}
+
+.pchat-msg-menu-toggle {
+    border: none;
+    background: transparent;
+    color: inherit;
+    opacity: 0.55;
+    font-size: 12px;
+    line-height: 1;
+    padding: 0 4px;
+    border-radius: 6px;
+    cursor: pointer;
+    margin-left: auto;
+    transition: opacity 0.15s ease, background 0.15s ease;
+}
+
+.pchat-msg-bubble:hover .pchat-msg-menu-toggle,
+.pchat-msg-bubble.is-actions-open .pchat-msg-menu-toggle {
+    opacity: 1;
+    background: rgba(127, 127, 127, 0.15);
+}
+
+.pchat-msg-actions {
+    position: absolute;
+    top: -12px;
+    right: 22px;
+    z-index: 25;
+    background: rgba(255, 253, 254, 0.97);
+    border: 1px solid rgba(244, 114, 182, 0.3);
+    border-radius: 999px;
+    padding: 3px 6px;
+    box-shadow: 0 8px 20px rgba(59, 10, 42, 0.22);
+    opacity: 0 !important;
+    pointer-events: none;
+    transform: translateY(3px) scale(0.96);
+    transition: opacity 0.14s ease, transform 0.14s ease;
+}
+
+.pchat-msg-bubble:hover .pchat-msg-actions,
+.pchat-msg-bubble:focus-within .pchat-msg-actions,
+.pchat-msg-bubble.is-actions-open .pchat-msg-actions {
+    opacity: 1 !important;
+    pointer-events: auto;
+    transform: translateY(0) scale(1);
+}
+
+.pchat-msg-actions .pchat-act-btn {
+    color: #881337 !important;
+    background: transparent !important;
+    padding: 3px 6px;
+    border-radius: 999px;
+}
+
+.pchat-msg-actions .pchat-act-btn:hover {
+    background: #fdf2f8 !important;
+}
+
+.pchat-msg-actions .pchat-act-btn.is-danger:hover {
+    background: #ffe4e6 !important;
+    color: #be123c !important;
+}
+
+.pchat-msg-actions .pchat-act-btn.is-pinned {
+    background: #fce7f3 !important;
+}
+
+/* Botón flotante "Ir al final" */
+.pchat-scroll-bottom-btn {
+    position: absolute;
+    right: 14px;
+    bottom: 14px;
+    z-index: 22;
+    width: 38px;
+    height: 38px;
+    border-radius: 50%;
+    border: 1px solid rgba(219, 39, 119, 0.32);
+    background: rgba(255, 253, 254, 0.96);
+    color: #9d174d;
+    box-shadow: 0 8px 22px rgba(88, 28, 56, 0.22);
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    cursor: pointer;
+    transition: transform 0.15s ease, background 0.15s ease;
+}
+
+.pchat-scroll-bottom-btn:hover {
+    transform: translateY(-2px);
+    background: #fff1f5;
+}
+
+.pchat-scroll-bottom-btn[hidden] {
+    display: none !important;
+}
+
+.pchat-scroll-bottom-badge {
+    position: absolute;
+    top: -6px;
+    right: -4px;
+    min-width: 18px;
+    height: 18px;
+    padding: 0 5px;
+    border-radius: 999px;
+    background: #e11d48;
+    color: #ffffff;
+    font-size: 10px;
+    font-weight: 800;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+}
+
+.pchat-scroll-bottom-badge[hidden] {
+    display: none !important;
+}
+
+/* ── 3. Waveform Interactivo en Notas de Voz ─────────────────────────────── */
+.wa-voice-wave-wrap {
+    position: relative;
+    height: 24px;
+    display: flex;
+    align-items: center;
+}
+
+.wa-voice-wave-bars {
+    width: 100%;
+    height: 22px;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 2px;
+    pointer-events: none;
+}
+
+.wa-voice-wave-bar {
+    flex: 1;
+    min-width: 2px;
+    max-width: 4px;
+    border-radius: 999px;
+    background: rgba(157, 23, 77, 0.26);
+    transition: background-color 0.12s ease;
+}
+
+.wa-voice-wave-bar.is-active {
+    background: #db2777;
+}
+
+.wa-voice-player.is-own .wa-voice-wave-bar {
+    background: rgba(255, 255, 255, 0.35);
+}
+
+.wa-voice-player.is-own .wa-voice-wave-bar.is-active {
+    background: #ffffff;
+}
+
+.wa-voice-wave-wrap .wa-voice-seek {
+    position: absolute;
+    inset: 0;
+    width: 100%;
+    height: 100%;
+    margin: 0;
+    opacity: 0;
+    cursor: pointer;
+}
+
+/* ── 4. Composer Moderno: Textarea Auto-Expansible & Menú Adjuntar (+) ─────── */
+.pchat-composer-footer {
+    position: relative;
+}
+
+.pchat-composer-form {
+    align-items: flex-end !important;
+}
+
+textarea.pchat-message-input {
+    resize: none;
+    overflow-y: auto;
+    min-height: 36px;
+    max-height: 108px;
+    line-height: 1.38;
+    border-radius: 20px !important;
+    padding: 8px 14px !important;
+    font-family: inherit;
+    box-sizing: border-box;
+}
+
+#pchat-attach-plus-btn svg {
+    transition: transform 0.18s ease;
+}
+
+#pchat-attach-plus-btn.is-open svg {
+    transform: rotate(45deg);
+}
+
+.pchat-attach-menu {
+    position: absolute;
+    bottom: calc(100% + 6px);
+    left: 12px;
+    min-width: 200px;
+    background: rgba(255, 253, 254, 0.98);
+    backdrop-filter: blur(18px);
+    -webkit-backdrop-filter: blur(18px);
+    border: 1px solid rgba(219, 39, 119, 0.25);
+    border-radius: 16px;
+    padding: 6px;
+    box-shadow: 0 16px 40px rgba(59, 10, 42, 0.24);
+    display: flex;
+    flex-direction: column;
+    gap: 3px;
+    z-index: 65;
+}
+
+.pchat-attach-menu[hidden] {
+    display: none !important;
+}
+
+.pchat-attach-item {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    width: 100%;
+    border: none;
+    background: transparent;
+    color: #374151;
+    font-size: 13px;
+    font-weight: 700;
+    padding: 8px 11px;
+    border-radius: 10px;
+    cursor: pointer;
+    text-align: left;
+    transition: background 0.14s ease, color 0.14s ease;
+}
+
+.pchat-attach-item:hover {
+    background: #fdf2f8;
+    color: #9d174d;
+}
+
+.pchat-attach-item-ico {
+    width: 28px;
+    height: 28px;
+    border-radius: 50%;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    font-size: 14px;
+    flex-shrink: 0;
+}
+
+.pchat-attach-item-ico.is-photo { background: #fce7f3; }
+.pchat-attach-item-ico.is-audio { background: #ede9fe; }
+.pchat-attach-item-ico.is-sticker { background: #fef3c7; }
+
+@media (prefers-reduced-motion: reduce) {
+    .pchat-skel-bubble,
+    .pchat-incall-pulse-ring,
+    .pchat-vcall-pulse {
+        animation: none !important;
+    }
+    .pchat-hdr-btn,
+    .pchat-msg-actions,
+    #pchat-attach-plus-btn svg {
+        transition: none !important;
+    }
+}

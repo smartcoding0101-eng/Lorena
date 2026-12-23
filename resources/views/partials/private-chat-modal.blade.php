@@ -67,27 +67,95 @@
         <div class="pchat-room-view" id="pchat-room-view" hidden>
             <header class="pchat-room-header">
                 <div class="pchat-room-peer">
-                    <span class="pchat-peer-avatar" id="pchat-peer-avatar">🌹</span>
+                    <div class="pchat-peer-avatar-wrap">
+                        <span class="pchat-peer-avatar" id="pchat-peer-avatar">🌹</span>
+                        <span class="pchat-peer-online-dot" id="pchat-peer-online-dot" aria-hidden="true"></span>
+                    </div>
                     <div class="pchat-peer-meta">
-                        <strong id="pchat-peer-name">Chat Privado</strong>
+                        <div class="pchat-peer-name-row">
+                            <strong id="pchat-peer-name">Chat Privado</strong>
+                            <span class="pchat-role-chip" id="pchat-my-role-chip">Admin</span>
+                        </div>
                         <span class="pchat-peer-status" id="pchat-peer-status">conectando...</span>
                     </div>
                 </div>
+
                 <div class="pchat-room-actions">
-                    <span class="pchat-role-chip" id="pchat-my-role-chip">Admin</span>
-                    <button type="button" class="pchat-ctrl-btn" id="pchat-search-btn" title="Buscar mensajes en el chat" aria-label="Buscar mensajes">🔍</button>
-                    <button type="button" class="pchat-ctrl-btn" id="pchat-push-btn" title="Activar notificaciones en el visor del celular" aria-label="Notificaciones del chat">🔔</button>
-                    <button type="button" class="pchat-ctrl-btn" id="pchat-voice-call-btn" title="Audio en vivo para hablar o cantar juntos" aria-label="Audio en vivo">🎙️</button>
-                    <button type="button" class="pchat-ctrl-btn" id="pchat-theater-btn" title="Ver película juntos / Compartir pantalla" aria-label="Cine y compartir pantalla">🎬</button>
-                    <button type="button" class="pchat-ctrl-btn" id="pchat-theme-btn" title="Mis colores del chat (personal)" aria-label="Personalizar colores del chat">🎨</button>
-                    <button type="button" class="pchat-ctrl-btn" id="pchat-wallpaper-btn" title="Cambiar fondo del chat" aria-label="Cambiar imagen de fondo">🖼️</button>
-                    <button type="button" class="pchat-ctrl-btn" id="pchat-quick-hide-btn" title="Ocultar rápido (privacidad)" aria-label="Ocultar rápido">🫣</button>
-                    <button type="button" class="pchat-ctrl-btn" id="pchat-unpair-btn" title="Bloquear chat / Cerrar sesión de emparejamiento" aria-label="Bloquear chat">🔒</button>
-                    <button type="button" class="pchat-ctrl-btn" id="pchat-minimize-room-btn" title="Minimizar chat" aria-label="Minimizar chat">—</button>
-                    <button type="button" class="pchat-ctrl-btn" id="pchat-maximize-room-btn" title="Maximizar chat" aria-label="Maximizar chat" aria-pressed="false">⛶</button>
-                    <button type="button" class="pchat-ctrl-btn" id="pchat-close-room-btn" title="Cerrar ventana" aria-label="Cerrar ventana">✕</button>
+                    <div class="pchat-primary-actions">
+                        <button type="button" class="pchat-hdr-btn" id="pchat-call-audio-btn" title="Llamada de voz" aria-label="Llamada de voz">
+                            <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M22 16.92v3a2 2 0 0 1-2.18 2 19.79 19.79 0 0 1-8.63-3.07 19.5 19.5 0 0 1-6-6 19.79 19.79 0 0 1-3.07-8.67A2 2 0 0 1 4.11 2h3a2 2 0 0 1 2 1.72c.127.96.361 1.903.7 2.81a2 2 0 0 1-.45 2.11L8.09 9.91a16 16 0 0 0 6 6l1.27-1.27a2 2 0 0 1 2.11-.45c.907.339 1.85.573 2.81.7A2 2 0 0 1 22 16.92z"/></svg>
+                        </button>
+                        <button type="button" class="pchat-hdr-btn" id="pchat-call-video-btn" title="Videollamada" aria-label="Videollamada">
+                            <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polygon points="23 7 16 12 23 17 23 7"/><rect x="1" y="5" width="15" height="14" rx="2" ry="2"/></svg>
+                        </button>
+                        <button type="button" class="pchat-hdr-btn" id="pchat-theater-btn" title="Cine sincronizado y pantalla" aria-label="Cine y compartir pantalla">
+                            <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="2" y="3" width="20" height="14" rx="2" ry="2"/><line x1="8" y1="21" x2="16" y2="21"/><line x1="12" y1="17" x2="12" y2="21"/></svg>
+                        </button>
+
+                        <div class="pchat-more-wrap" id="pchat-more-wrap">
+                            <button type="button" class="pchat-hdr-btn" id="pchat-more-btn" title="Más opciones del chat" aria-label="Más opciones" aria-expanded="false" aria-controls="pchat-more-menu">
+                                <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="5" r="1"/><circle cx="12" cy="12" r="1"/><circle cx="12" cy="19" r="1"/></svg>
+                            </button>
+                            <div class="pchat-more-menu" id="pchat-more-menu" role="menu" hidden>
+                                <button type="button" class="pchat-menu-item" id="pchat-voice-call-btn" role="menuitem">
+                                    <span class="pchat-menu-icon" aria-hidden="true">🎙️</span>
+                                    <span>Audio compartido (Cine)</span>
+                                </button>
+                                <button type="button" class="pchat-menu-item" id="pchat-search-btn" role="menuitem">
+                                    <span class="pchat-menu-icon" aria-hidden="true">🔍</span>
+                                    <span>Buscar mensajes</span>
+                                </button>
+                                <button type="button" class="pchat-menu-item" id="pchat-push-btn" role="menuitem">
+                                    <span class="pchat-menu-icon" aria-hidden="true">🔔</span>
+                                    <span>Notificaciones</span>
+                                    <span class="pchat-menu-status-dot" aria-hidden="true"></span>
+                                </button>
+                                <div class="pchat-menu-divider" role="separator"></div>
+                                <button type="button" class="pchat-menu-item" id="pchat-theme-btn" role="menuitem">
+                                    <span class="pchat-menu-icon" aria-hidden="true">🎨</span>
+                                    <span>Mis colores del chat</span>
+                                </button>
+                                <button type="button" class="pchat-menu-item" id="pchat-wallpaper-btn" role="menuitem">
+                                    <span class="pchat-menu-icon" aria-hidden="true">🖼️</span>
+                                    <span>Fondo de pantalla</span>
+                                </button>
+                                <div class="pchat-menu-divider" role="separator"></div>
+                                <button type="button" class="pchat-menu-item" id="pchat-quick-hide-btn" role="menuitem">
+                                    <span class="pchat-menu-icon" aria-hidden="true">🫣</span>
+                                    <span>Ocultar rápido</span>
+                                </button>
+                                <button type="button" class="pchat-menu-item is-danger" id="pchat-unpair-btn" role="menuitem">
+                                    <span class="pchat-menu-icon" aria-hidden="true">🔒</span>
+                                    <span>Bloquear / Cerrar sesión</span>
+                                </button>
+                            </div>
+                        </div>
+                    </div>
+
+                    <span class="pchat-hdr-divider" aria-hidden="true"></span>
+
+                    <div class="pchat-window-actions">
+                        <button type="button" class="pchat-hdr-btn is-win" id="pchat-minimize-room-btn" title="Minimizar chat" aria-label="Minimizar chat">
+                            <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" aria-hidden="true"><line x1="5" y1="12" x2="19" y2="12"/></svg>
+                        </button>
+                        <button type="button" class="pchat-hdr-btn is-win is-maximize-btn" id="pchat-maximize-room-btn" title="Maximizar chat" aria-label="Maximizar chat" aria-pressed="false">
+                            <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="15 3 21 3 21 9"/><polyline points="9 21 3 21 3 15"/><line x1="21" y1="3" x2="14" y2="10"/><line x1="3" y1="21" x2="10" y2="14"/></svg>
+                        </button>
+                        <button type="button" class="pchat-hdr-btn is-win is-close" id="pchat-close-room-btn" title="Cerrar ventana" aria-label="Cerrar ventana">
+                            <svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" aria-hidden="true"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg>
+                        </button>
+                    </div>
                 </div>
             </header>
+
+            <!-- Aviso amigable para activar notificaciones Push de mensajes y llamadas -->
+            <div class="pchat-push-prompt-bar" id="pchat-push-prompt-bar" hidden>
+                <span class="pchat-push-prompt-text" id="pchat-push-prompt-text">🔔 Activa las notificaciones para enterarte cuando te escriban o llamen.</span>
+                <div class="pchat-push-prompt-actions">
+                    <button type="button" class="pchat-push-prompt-btn" id="pchat-push-prompt-enable">Activar avisos</button>
+                    <button type="button" class="pchat-ctx-close" id="pchat-push-prompt-dismiss" aria-label="Ocultar aviso">✕</button>
+                </div>
+            </div>
 
             <!-- Barra de Búsqueda en el historial del chat -->
             <div class="pchat-search-bar" id="pchat-search-bar" hidden>
@@ -123,16 +191,16 @@
                     </div>
                 </div>
                 <div class="pchat-vcall-actions">
-                    <label class="pchat-vcall-vol-wrap" id="pchat-vcall-vol-wrap" title="Volumen de la voz de tu pareja" hidden>
+                    <label class="pchat-vcall-vol-wrap" id="pchat-vcall-vol-wrap" title="Volumen de la voz de tu pareja (hasta 200%)" hidden>
                         <span aria-hidden="true">🔊</span>
-                        <input type="range" id="pchat-vcall-volume" min="0" max="1" step="0.05" value="1">
+                        <input type="range" id="pchat-vcall-volume" min="0" max="2" step="0.05" value="1.25">
                     </label>
                     <button type="button" class="pchat-vcall-btn is-join" id="pchat-vcall-join-btn" hidden>🎧 Unirse y hablar</button>
                     <button type="button" class="pchat-vcall-btn is-unblock" id="pchat-vcall-unblock-btn" hidden>🔊 Activar sonido</button>
                     <button type="button" class="pchat-vcall-btn" id="pchat-vcall-mute-btn" hidden>🎙️ Mic activo</button>
-                    <button type="button" class="pchat-vcall-btn" id="pchat-vcall-mode-btn" hidden>🗣️ Voz</button>
-                    <button type="button" class="pchat-vcall-btn is-duck-on" id="pchat-vcall-duck-btn" title="Bajar volumen del video automáticamente al hablar" hidden>🎚️ Ducking</button>
-                    <button type="button" class="pchat-vcall-btn is-hangup" id="pchat-vcall-hangup-btn" title="Salir de voz en vivo" aria-label="Colgar audio en vivo" hidden>☎️ Colgar</button>
+                    <button type="button" class="pchat-vcall-btn" id="pchat-vcall-mode-btn" hidden>🗣️ Voz Nítida</button>
+                    <button type="button" class="pchat-vcall-btn" id="pchat-vcall-duck-btn" title="Mantener música al 100% o bajarla al hablar" hidden>🎚️ Música 100%</button>
+                    <button type="button" class="pchat-vcall-btn is-hangup" id="pchat-vcall-hangup-btn" title="Salir de voz en vivo" aria-label="Colgar audio en vivo" hidden>☎️ Salir</button>
                 </div>
             </div>
 
@@ -316,6 +384,11 @@
                 <div class="pchat-wallpaper-bg" id="pchat-wallpaper-bg" aria-hidden="true"></div>
                 <div class="pchat-wallpaper-scrim" id="pchat-wallpaper-scrim" aria-hidden="true"></div>
                 <div class="pchat-messages-list" id="pchat-messages-list" role="log" aria-live="polite"></div>
+
+                <button type="button" class="pchat-scroll-bottom-btn" id="pchat-scroll-bottom-btn" title="Ir al mensaje más reciente" aria-label="Ir al final del chat" hidden>
+                    <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="6 9 12 15 18 9"/></svg>
+                    <span class="pchat-scroll-bottom-badge" id="pchat-scroll-bottom-badge" hidden>0</span>
+                </button>
             </div>
 
             <!-- Barra de Previsualización de Imagen / Video antes de enviar -->
@@ -363,19 +436,40 @@
                     </div>
                 </div>
 
+                <!-- Menú compacto de adjuntos y stickers (+) -->
+                <div class="pchat-attach-menu" id="pchat-attach-menu" role="menu" hidden>
+                    <button type="button" class="pchat-attach-item" id="pchat-attach-photo-btn" role="menuitem">
+                        <span class="pchat-attach-item-ico is-photo" aria-hidden="true">📷</span>
+                        <span>Foto o Video</span>
+                    </button>
+                    <button type="button" class="pchat-attach-item" id="pchat-attach-audio-btn" role="menuitem">
+                        <span class="pchat-attach-item-ico is-audio" aria-hidden="true">🎵</span>
+                        <span>Archivo de Audio</span>
+                    </button>
+                    <button type="button" class="pchat-attach-item" id="btn-pchat-sticker" role="menuitem">
+                        <span class="pchat-attach-item-ico is-sticker" aria-hidden="true">✨</span>
+                        <span>Stickers</span>
+                    </button>
+                </div>
+
+                <input type="file" id="pchat-media-input" accept="image/jpeg,image/png,image/webp,image/gif,video/mp4,video/webm,video/quicktime,audio/mpeg,audio/mp3,audio/wav,audio/ogg,audio/mp4,audio/aac,audio/webm" hidden>
+
                 <form class="pchat-composer-form" id="pchat-composer-form">
-                    <button type="button" class="pchat-tool-btn btn-emoji-picker-trigger" id="btn-pchat-emoji" data-emoji-target="pchat-message-input" title="Emojis" aria-label="Insertar emoji">😊</button>
-                    <button type="button" class="pchat-tool-btn" id="btn-pchat-sticker" title="Stickers Open Source" aria-label="Enviar sticker">✨</button>
+                    <button type="button" class="pchat-tool-btn btn-emoji-picker-trigger" id="btn-pchat-emoji" data-emoji-target="pchat-message-input" title="Emojis" aria-label="Insertar emoji">
+                        <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="10"/><path d="M8 14s1.5 2 4 2 4-2 4-2"/><line x1="9" y1="9" x2="9.01" y2="9"/><line x1="15" y1="9" x2="15.01" y2="9"/></svg>
+                    </button>
+                    <button type="button" class="pchat-tool-btn" id="pchat-attach-plus-btn" title="Adjuntar foto, video, audio o stickers" aria-label="Adjuntar" aria-expanded="false" aria-controls="pchat-attach-menu">
+                        <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><line x1="12" y1="5" x2="12" y2="19"/><line x1="5" y1="12" x2="19" y2="12"/></svg>
+                    </button>
 
-                    <label class="pchat-tool-btn pchat-attach-label" title="Adjuntar imagen, video o audio (sin documentos)" aria-label="Adjuntar foto, video o audio">
-                        <span>📎</span>
-                        <input type="file" id="pchat-media-input" accept="image/jpeg,image/png,image/webp,image/gif,video/mp4,video/webm,video/quicktime,audio/mpeg,audio/mp3,audio/wav,audio/ogg,audio/mp4,audio/aac,audio/webm" hidden>
-                    </label>
+                    <textarea id="pchat-message-input" class="pchat-message-input" rows="1" maxlength="2000" placeholder="Escribe un mensaje..." autocomplete="off"></textarea>
 
-                    <input type="text" id="pchat-message-input" class="pchat-message-input" maxlength="2000" placeholder="Escribe un mensaje..." autocomplete="off">
-
-                    <button type="button" class="pchat-mic-btn" id="btn-pchat-voice" title="Grabar nota de voz" aria-label="Grabar nota de voz">🎤</button>
-                    <button type="submit" class="pchat-send-btn" id="btn-pchat-send" title="Enviar mensaje" aria-label="Enviar mensaje">➤</button>
+                    <button type="button" class="pchat-mic-btn" id="btn-pchat-voice" title="Grabar nota de voz" aria-label="Grabar nota de voz">
+                        <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 1a3 3 0 0 0-3 3v8a3 3 0 0 0 6 0V4a3 3 0 0 0-3-3z"/><path d="M19 10v2a7 7 0 0 1-14 0v-2"/><line x1="12" y1="19" x2="12" y2="23"/><line x1="8" y1="23" x2="16" y2="23"/></svg>
+                    </button>
+                    <button type="submit" class="pchat-send-btn" id="btn-pchat-send" title="Enviar mensaje" aria-label="Enviar mensaje" hidden>
+                        <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><line x1="22" y1="2" x2="11" y2="13"/><polygon points="22 2 15 22 11 13 2 9 22 2"/></svg>
+                    </button>
                 </form>
 
                 <p class="pchat-feedback" id="pchat-feedback" hidden></p>
@@ -413,3 +507,88 @@
     </div>
 </div>
 <audio id="pchat-vcall-remote-audio" autoplay playsinline hidden></audio>
+<audio id="pchat-acall-remote-audio" autoplay playsinline hidden></audio>
+
+<!-- Banner flotante global de nuevo mensaje en el Chat Privado (fuera del modal) -->
+<div class="pchat-live-msg-alert" id="pchat-live-msg-alert" role="status" aria-live="polite" hidden>
+    <div class="pchat-live-alert-icon" aria-hidden="true">💌</div>
+    <div class="pchat-live-alert-text">
+        <strong id="pchat-live-alert-title">Nuevo mensaje</strong>
+        <small id="pchat-live-alert-body">Tienes un mensaje en el chat privado</small>
+    </div>
+    <div class="pchat-live-alert-actions">
+        <button type="button" class="pchat-live-alert-open" id="pchat-live-alert-open">Abrir</button>
+        <button type="button" class="pchat-live-alert-close" id="pchat-live-alert-close" aria-label="Cerrar aviso">✕</button>
+    </div>
+</div>
+
+<!-- Overlay global de Llamada Entrante estilo WhatsApp -->
+<div class="pchat-incoming-call-overlay" id="pchat-incoming-call-overlay" hidden role="alertdialog" aria-modal="true" aria-labelledby="pchat-incall-title">
+    <div class="pchat-incall-card">
+        <div class="pchat-incall-pulse-ring">
+            <span class="pchat-incall-avatar" id="pchat-incall-avatar">🌹</span>
+        </div>
+        <h3 id="pchat-incall-title">Carla Lorena</h3>
+        <p id="pchat-incall-subtitle">📞 Llamada de voz entrante...</p>
+        <div class="pchat-incall-actions">
+            <button type="button" class="pchat-incall-btn is-reject" id="pchat-incall-reject-btn" aria-label="Rechazar llamada">
+                <span>📵</span>
+                <small>Rechazar</small>
+            </button>
+            <button type="button" class="pchat-incall-btn is-accept" id="pchat-incall-accept-btn" aria-label="Contestar llamada">
+                <span>📞</span>
+                <small>Contestar</small>
+            </button>
+        </div>
+    </div>
+</div>
+
+<!-- Pantalla de Llamada / Videollamada Activa estilo WhatsApp -->
+<div class="pchat-active-call-overlay" id="pchat-active-call-overlay" hidden role="dialog" aria-modal="true" aria-labelledby="pchat-acall-peer-name">
+    <div class="pchat-acall-shell">
+        <header class="pchat-acall-header">
+            <div class="pchat-acall-meta">
+                <strong id="pchat-acall-peer-name">Chat Privado</strong>
+                <div class="pchat-acall-sub">
+                    <span id="pchat-acall-status">📞 Llamando...</span>
+                    <span class="pchat-acall-timer" id="pchat-acall-timer">00:00</span>
+                </div>
+            </div>
+            <button type="button" class="pchat-acall-min-btn" id="pchat-acall-minimize-btn" title="Minimizar llamada para seguir chateando" aria-label="Minimizar llamada">—</button>
+        </header>
+
+        <div class="pchat-acall-stage">
+            <video id="pchat-acall-remote-video" class="pchat-acall-remote-video" autoplay playsinline hidden></video>
+            <video id="pchat-acall-local-video" class="pchat-acall-local-video" autoplay muted playsinline hidden></video>
+
+            <div class="pchat-acall-voice-stage" id="pchat-acall-voice-stage">
+                <div class="pchat-acall-avatar-ring">
+                    <span class="pchat-acall-avatar" id="pchat-acall-avatar">🌹</span>
+                </div>
+                <p class="pchat-acall-hint">Llamada cifrada 1-a-1 en tiempo real</p>
+            </div>
+        </div>
+
+        <footer class="pchat-acall-controls">
+            <label class="pchat-acall-vol" title="Volumen de llamada">
+                <span>🔊</span>
+                <input type="range" id="pchat-acall-volume" min="0" max="2" step="0.05" value="1.25">
+            </label>
+            <button type="button" class="pchat-acall-ctrl-btn" id="pchat-acall-mute-btn">🎙️ Mic</button>
+            <button type="button" class="pchat-acall-ctrl-btn" id="pchat-acall-camera-btn" hidden>📹 Cámara ON</button>
+            <button type="button" class="pchat-acall-ctrl-btn" id="pchat-acall-flip-btn" hidden>🔄 Girar</button>
+            <button type="button" class="pchat-acall-hangup-btn" id="pchat-acall-hangup-btn">☎️ Colgar</button>
+        </footer>
+    </div>
+</div>
+
+<!-- Píldora flotante cuando la llamada está minimizada -->
+<div class="pchat-call-mini-pill" id="pchat-call-mini-pill" hidden role="region" aria-label="Llamada en curso">
+    <button type="button" class="pchat-call-mini-restore" id="pchat-call-mini-restore" title="Volver a la pantalla de llamada">
+        <span class="pchat-vcall-pulse" aria-hidden="true"></span>
+        <strong id="pchat-call-mini-label">📞 Llamada</strong>
+        <span class="pchat-call-mini-timer" id="pchat-call-mini-timer">00:00</span>
+    </button>
+    <button type="button" class="pchat-call-mini-btn" id="pchat-call-mini-mute" title="Silenciar micrófono">🎙️</button>
+    <button type="button" class="pchat-call-mini-btn is-hangup" id="pchat-call-mini-hangup" title="Colgar llamada">☎️</button>
+</div>

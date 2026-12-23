@@ -6,6 +6,7 @@ use App\Models\AdminPushSubscription;
 use App\Models\GardenSetting;
 use App\Models\GardenStatus;
 use App\Models\GardenStatusComment;
+use App\Models\PrivateChatCall;
 use App\Models\PrivateChatMessage;
 use App\Models\PrivateChatPresence;
 use App\Models\PrivateChatPushSubscription;
@@ -130,9 +131,9 @@ class WebPushNotificationService
             return 0;
         }
 
-        // Si el destinatario estuvo activo en el chat hace <= 8 segundos, omitir push redundante
+        // Solo omitir Push si el destinatario tiene el chat abierto y visible en este instante
         $peerPresence = PrivateChatPresence::query()->find($peerRole);
-        if ($peerPresence?->last_seen_at && $peerPresence->last_seen_at->gt(now()->subSeconds(8))) {
+        if ($peerPresence?->chat_open_until && $peerPresence->chat_open_until->gt(now())) {
             return 0;
         }
 
@@ -141,15 +142,50 @@ class WebPushNotificationService
             'image' => '📷 Envió una foto' . ($message->body ? ': ' . Str::limit((string) $message->body, 70) : ''),
             'video' => '🎬 Envió un video',
             'sticker' => '✨ Envió un sticker',
+            'call' => (string) ($message->body ?: '📞 Actividad de llamada'),
             default => Str::limit((string) $message->body, 110),
         };
 
         $payload = [
+            'kind' => 'chat_message',
+            'message_id' => $message->id,
+            'sender_name' => $message->sender_name ?: 'Chat Privado',
             'title' => '💌 ' . ($message->sender_name ?: 'Chat Privado'),
             'body' => $preview !== '' ? $preview : 'Nuevo mensaje en el chat privado',
             'url' => '/#inicio?open_private_chat=1',
             'tag' => 'pchat-msg-' . $message->id,
             'open_private_chat' => true,
+        ];
+
+        return $this->dispatchToSubscriptions($subscriptions, $payload, PrivateChatPushSubscription::class);
+    }
+
+    /**
+     * Notificación Push de alta prioridad para llamada entrante estilo WhatsApp.
+     */
+    public function sendPrivateChatCallAlert(PrivateChatCall $call): int
+    {
+        if (! Schema::hasTable('private_chat_push_subscriptions')) {
+            return 0;
+        }
+
+        $subscriptions = PrivateChatPushSubscription::query()->where('role', $call->callee_role)->get();
+        if ($subscriptions->isEmpty()) {
+            return 0;
+        }
+
+        $isVideo = $call->call_type === 'video';
+        $payload = [
+            'kind' => 'incoming_call',
+            'call_uuid' => $call->call_uuid,
+            'call_type' => $call->call_type,
+            'caller_name' => $call->caller_name ?: 'Chat Privado',
+            'title' => ($isVideo ? '📹 Videollamada entrante de ' : '📞 Llamada entrante de ') . ($call->caller_name ?: 'Tu pareja'),
+            'body' => 'Toca para contestar ahora en el Chat Privado.',
+            'url' => '/#inicio?open_private_chat=1&incoming_call=' . urlencode($call->call_uuid),
+            'tag' => 'pchat-call-' . $call->call_uuid,
+            'open_private_chat' => true,
+            'require_interaction' => true,
         ];
 
         return $this->dispatchToSubscriptions($subscriptions, $payload, PrivateChatPushSubscription::class);
