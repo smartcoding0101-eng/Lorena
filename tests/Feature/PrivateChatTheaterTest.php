@@ -196,12 +196,13 @@ class PrivateChatTheaterTest extends TestCase
         $voiceToken = $joinAdmin->json('voice.session_token');
         $this->assertNotEmpty($voiceToken);
 
-        // El Watch Party sigue activo en paralelo
+        // El Watch Party sigue activo en paralelo y devuelve ice_servers actualizados
         $this->getJson('/private-chat/messages')
             ->assertOk()
             ->assertJsonPath('theater.mode', 'watch_party')
             ->assertJsonPath('voice.status', 'active')
-            ->assertJsonPath('voice.session_token', $voiceToken);
+            ->assertJsonPath('voice.session_token', $voiceToken)
+            ->assertJsonStructure(['ice_servers']);
 
         // Admin silencia su mic
         $this->postJson('/private-chat/voice/state', ['muted' => true])
@@ -219,14 +220,26 @@ class PrivateChatTheaterTest extends TestCase
             ->assertJsonPath('voice.session_token', $voiceToken)
             ->assertJsonPath('voice.admin_joined', true)
             ->assertJsonPath('voice.guest_joined', true)
-            ->assertJsonPath('voice.admin_muted', true);
+            ->assertJsonPath('voice.admin_muted', true)
+            ->assertJsonPath('latest_signal_id', 0);
 
-        $this->postJson('/private-chat/rtc/signal', [
+        $readySig = $this->postJson('/private-chat/rtc/signal', [
             'session_token' => $voiceToken,
             'signal_type' => 'ready',
         ])->assertStatus(201);
+        $readyId = $readySig->json('signal_id');
 
-        // Invitado sale, luego Admin sale => sala vuelve a idle automáticamente
+        // Invitado sale y vuelve a re-unirse: latest_signal_id evita repetir señales viejas
+        $this->postJson('/private-chat/voice/leave')
+            ->assertOk()
+            ->assertJsonPath('voice.status', 'active')
+            ->assertJsonPath('voice.guest_joined', false);
+
+        $this->postJson('/private-chat/voice/join', ['muted' => false])
+            ->assertOk()
+            ->assertJsonPath('latest_signal_id', $readyId);
+
+        // Invitado sale finalmente, luego Admin sale => sala vuelve a idle automáticamente
         $this->postJson('/private-chat/voice/leave')
             ->assertOk()
             ->assertJsonPath('voice.status', 'active')

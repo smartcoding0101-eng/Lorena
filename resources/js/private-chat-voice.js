@@ -118,16 +118,21 @@ export function createPrivateChatVoiceController({ getCsrf, getMyRole, setFeedba
         return Math.max(0, Math.min(2, isNaN(raw) ? 1.25 : raw));
     }
 
-    function applyOutputGain(val) {
+    function applyOutputGain(val = currentTargetGain()) {
         const g = Math.max(0, Math.min(2, Number(val) || 0));
+        const boostOnly = g > 1.02 && usingWebAudioPlayback && playbackAudioCtx?.state === 'running';
         if (playbackGainNode && playbackAudioCtx) {
+            // El elemento <audio> nativo ya aporta 1.0x estable en móvil; WebAudio añade solo el extra (> 1.0)
+            // para no silenciar nunca el hardware si Chromium suspende createMediaStreamSource.
+            const extraGain = boostOnly ? Math.max(0, g - 1) : 0;
             try {
-                playbackGainNode.gain.setTargetAtTime(g, playbackAudioCtx.currentTime, 0.02);
+                playbackGainNode.gain.setTargetAtTime(extraGain, playbackAudioCtx.currentTime, 0.02);
             } catch (_) {
-                playbackGainNode.gain.value = g;
+                playbackGainNode.gain.value = extraGain;
             }
         }
-        if (remoteAudioEl && !usingWebAudioPlayback) {
+        if (remoteAudioEl) {
+            remoteAudioEl.muted = false;
             remoteAudioEl.volume = Math.max(0, Math.min(1, g));
         }
     }
@@ -148,65 +153,59 @@ export function createPrivateChatVoiceController({ getCsrf, getMyRole, setFeedba
 
     function attachRemoteVoiceStream(targetStream) {
         if (!remoteAudioEl || !targetStream) return;
-        const firstTrackId = targetStream.getAudioTracks()[0]?.id || null;
+        const audioTracks = targetStream.getAudioTracks();
+        audioTracks.forEach((t) => {
+            try { t.enabled = true; } catch (_) {}
+        });
+        const firstTrackId = audioTracks[0]?.id || null;
         if (firstTrackId && attachedAudioTrackId === firstTrackId && remoteAudioEl.srcObject) {
             return;
         }
         teardownPlaybackPipeline();
         attachedAudioTrackId = firstTrackId;
 
-        remoteAudioEl.srcObject = targetStream;
-        const Ctx = window.AudioContext || window.webkitAudioContext;
-        let webAudioReady = false;
+        const cleanStream = audioTracks.length > 0 ? new MediaStream(audioTracks) : targetStream;
+        remoteAudioEl.srcObject = cleanStream;
+        // SIEMPRE dejar <audio> desmuteado como salida principal nativa (evita bug silencioso de WebRTC+WebAudio en Android/iOS)
+        remoteAudioEl.muted = false;
+        remoteAudioEl.volume = Math.max(0, Math.min(1, currentTargetGain()));
 
+        const Ctx = window.AudioContext || window.webkitAudioContext;
         if (Ctx) {
             try {
                 playbackAudioCtx = new Ctx({ latencyHint: 'interactive' });
                 if (playbackAudioCtx.state === 'suspended') {
                     playbackAudioCtx.resume().catch(() => {});
                 }
-                const source = playbackAudioCtx.createMediaStreamSource(targetStream);
+                const source = playbackAudioCtx.createMediaStreamSource(cleanStream);
                 const highpass = playbackAudioCtx.createBiquadFilter();
                 highpass.type = 'highpass';
                 highpass.frequency.value = 80;
 
-                const compressor = playbackAudioCtx.createDynamicsCompressor();
-                compressor.threshold.value = -24;
-                compressor.knee.value = 18;
-                compressor.ratio.value = 3;
-                compressor.attack.value = 0.005;
-                compressor.release.value = 0.16;
-
                 const gain = playbackAudioCtx.createGain();
-                gain.gain.value = currentTargetGain();
+                const boostActive = playbackAudioCtx.state === 'running' && currentTargetGain() > 1.02;
+                gain.gain.value = boostActive ? Math.max(0, currentTargetGain() - 1) : 0;
 
                 source.connect(highpass);
-                highpass.connect(compressor);
-                compressor.connect(gain);
+                highpass.connect(gain);
                 gain.connect(playbackAudioCtx.destination);
 
                 playbackSource = source;
                 playbackGainNode = gain;
                 usingWebAudioPlayback = true;
-                webAudioReady = playbackAudioCtx.state === 'running';
             } catch (_) {
                 teardownPlaybackPipeline();
             }
-        }
-
-        // Mantener el <audio> reproduciendo: silenciado si Web Audio lo maneja, o con volumen directo como respaldo
-        remoteAudioEl.muted = usingWebAudioPlayback;
-        if (!usingWebAudioPlayback) {
-            remoteAudioEl.volume = Math.max(0, Math.min(1, currentTargetGain()));
         }
 
         remoteAudioEl.play().then(() => {
             if (playbackAudioCtx && playbackAudioCtx.state === 'suspended') {
                 playbackAudioCtx.resume().catch(() => {});
             }
+            applyOutputGain();
             if (unblockAudioBtn) unblockAudioBtn.hidden = true;
         }).catch(() => {
-            if (!webAudioReady && unblockAudioBtn) {
+            if (unblockAudioBtn) {
                 unblockAudioBtn.hidden = false;
                 setStatus('🔇 Toca "Activar sonido" para oír');
             }
@@ -434,7 +433,9 @@ export function createPrivateChatVoiceController({ getCsrf, getMyRole, setFeedba
         }
 
         pc.onnegotiationneeded = async () => {
-            if (!isJoined || activeSessionToken !== sessionToken || isPolitePeer()) return;
+            // La negociación inicial la dirige explícitamente joinOrStartVoice / ready para evitar doble Offer
+            if (!isJoined || activeSessionToken !== sessionToken || isPolitePeer() || makingOffer) return;
+            if (!pc.currentLocalDescription) return;
             try {
                 makingOffer = true;
                 const offer = await pc.createOffer({ offerToReceiveAudio: true });
@@ -485,7 +486,13 @@ export function createPrivateChatVoiceController({ getCsrf, getMyRole, setFeedba
             const st = pc.connectionState;
             if (st === 'connected') {
                 if (iceRestartTimer) { clearTimeout(iceRestartTimer); iceRestartTimer = null; }
-                setStatus(isSingingMode ? '🎤 En vivo · Modo Música' : '🟢 En vivo · Voz conectada');
+                setStatus(isSingingMode ? '🎤 En vivo · Modo Música' : '🟢 En vivo · Escuchándose');
+                if (remoteAudioEl && remoteAudioEl.srcObject && remoteAudioEl.paused) {
+                    remoteAudioEl.muted = false;
+                    remoteAudioEl.play().catch(() => {
+                        if (unblockAudioBtn) unblockAudioBtn.hidden = false;
+                    });
+                }
             } else if (st === 'connecting') {
                 setStatus('🟡 Conectando audio...');
             } else if (st === 'failed') {
@@ -545,9 +552,10 @@ export function createPrivateChatVoiceController({ getCsrf, getMyRole, setFeedba
         }
     }
 
-    function startSignalPolling(sessionToken) {
+    function startSignalPolling(sessionToken, startAfterId = 0) {
         stopSignalPolling();
-        lastSignalId = 0;
+        lastSignalId = Math.max(0, Number(startAfterId) || 0);
+        pollSignalsOnce(sessionToken);
 
         signalPollTimer = setInterval(() => {
             if (!isJoined || !activeSessionToken || activeSessionToken !== sessionToken) {
@@ -555,7 +563,7 @@ export function createPrivateChatVoiceController({ getCsrf, getMyRole, setFeedba
                 return;
             }
             pollSignalsOnce(sessionToken);
-        }, 550);
+        }, 500);
     }
 
     async function handleIncomingSignal(sessionToken, sig) {
@@ -573,7 +581,11 @@ export function createPrivateChatVoiceController({ getCsrf, getMyRole, setFeedba
         const polite = isPolitePeer();
 
         if (type === 'ready' && !polite) {
-            await emitOffer(sessionToken, { iceRestart: Boolean(peerConnection?.remoteDescription) }).catch(() => {});
+            if (peerConnection && (peerConnection.remoteDescription || peerConnection.iceConnectionState === 'disconnected' || peerConnection.iceConnectionState === 'failed')) {
+                cleanupVoicePeer();
+            }
+            ensureVoicePeerConnection(sessionToken);
+            await emitOffer(sessionToken).catch(() => {});
             return;
         }
 
@@ -673,6 +685,7 @@ export function createPrivateChatVoiceController({ getCsrf, getMyRole, setFeedba
             startMicMeter(localMicStream);
 
             const token = currentVoice.session_token;
+            const startAfterId = Number(data.latest_signal_id || 0);
             syncControlsUI();
 
             ensureVoicePeerConnection(token);
@@ -685,7 +698,7 @@ export function createPrivateChatVoiceController({ getCsrf, getMyRole, setFeedba
                 await sendRtcSignal(token, 'ready', { ts: Date.now() });
             }
 
-            startSignalPolling(token);
+            startSignalPolling(token, startAfterId);
         } catch (_) {
             cleanupVoiceMedia();
             setFeedback?.('Error de conexión al entrar al audio compartido.', true);
@@ -806,7 +819,10 @@ export function createPrivateChatVoiceController({ getCsrf, getMyRole, setFeedba
         setTimeout(() => setFeedback?.(''), 2600);
     });
 
-    function applyVoiceState(voice) {
+    function applyVoiceState(voice, serverIce = null) {
+        if (Array.isArray(serverIce) && serverIce.length > 0) {
+            iceServers = serverIce;
+        }
         if (!voice) return;
         currentVoice = voice;
 

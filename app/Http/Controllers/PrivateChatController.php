@@ -347,6 +347,7 @@ class PrivateChatController extends Controller
             'theater' => PrivateChatTheaterController::theaterPayload(),
             'voice' => PrivateChatTheaterController::voicePayload(),
             'active_call' => PrivateChatCallController::activeCallPayload($myRole),
+            'ice_servers' => ($afterId === 0 && $beforeId === 0) ? PrivateChatTheaterController::iceServersPayload() : null,
             'pinned_message' => $this->pinnedMessagePayload($myRole),
         ]);
     }

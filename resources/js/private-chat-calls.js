@@ -288,13 +288,16 @@ export function createPrivateChatCallsController({
 
     function updateVolumeBoost(val = currentVolumeBoost()) {
         const g = effectiveGainMultiplier(val);
+        const boostActive = g > 1.02 && usingWebAudioGain && voiceCtx?.state === 'running';
         if (voiceGainNode && voiceCtx) {
-            try { voiceGainNode.gain.setTargetAtTime(g, voiceCtx.currentTime, 0.02); } catch (_) { voiceGainNode.gain.value = g; }
+            const extra = boostActive ? Math.max(0, g - 1) : 0;
+            try { voiceGainNode.gain.setTargetAtTime(extra, voiceCtx.currentTime, 0.02); } catch (_) { voiceGainNode.gain.value = extra; }
         }
-        if (activeRemoteAudio && !usingWebAudioGain) {
+        if (activeRemoteAudio) {
+            activeRemoteAudio.muted = false;
             activeRemoteAudio.volume = Math.max(0, Math.min(1, g));
         }
-        if (activeRemoteVideo && !usingWebAudioGain) {
+        if (activeRemoteVideo) {
             activeRemoteVideo.volume = Math.max(0, Math.min(1, g));
         }
     }
@@ -321,8 +324,11 @@ export function createPrivateChatCallsController({
         if (audioTracks.length > 0 && activeRemoteAudio && (!firstTrackId || attachedAudioTrackId !== firstTrackId)) {
             teardownVoicePipeline();
             attachedAudioTrackId = firstTrackId;
+            audioTracks.forEach((t) => { try { t.enabled = true; } catch (_) {} });
             const audioOnlyStream = new MediaStream(audioTracks);
             activeRemoteAudio.srcObject = audioOnlyStream;
+            activeRemoteAudio.muted = false;
+            activeRemoteAudio.volume = Math.max(0, Math.min(1, effectiveGainMultiplier()));
 
             const Ctx = window.AudioContext || window.webkitAudioContext;
             if (Ctx) {
@@ -333,15 +339,12 @@ export function createPrivateChatCallsController({
                     const hp = voiceCtx.createBiquadFilter();
                     hp.type = 'highpass';
                     hp.frequency.value = 80;
-                    const comp = voiceCtx.createDynamicsCompressor();
-                    comp.threshold.value = -24;
-                    comp.ratio.value = 3;
                     const gain = voiceCtx.createGain();
-                    gain.gain.value = effectiveGainMultiplier();
+                    const mult = effectiveGainMultiplier();
+                    gain.gain.value = (voiceCtx.state === 'running' && mult > 1.02) ? Math.max(0, mult - 1) : 0;
 
                     src.connect(hp);
-                    hp.connect(comp);
-                    comp.connect(gain);
+                    hp.connect(gain);
                     gain.connect(voiceCtx.destination);
 
                     voiceSourceNode = src;
@@ -352,12 +355,8 @@ export function createPrivateChatCallsController({
                 }
             }
 
-            activeRemoteAudio.muted = usingWebAudioGain;
-            if (!usingWebAudioGain) {
-                activeRemoteAudio.volume = Math.max(0, Math.min(1, effectiveGainMultiplier()));
-            }
             applyAudioOutputSink();
-            activeRemoteAudio.play().catch(() => {});
+            activeRemoteAudio.play().then(() => updateVolumeBoost()).catch(() => {});
         }
     }
 

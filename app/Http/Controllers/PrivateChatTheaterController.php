@@ -200,6 +200,7 @@ class PrivateChatTheaterController extends Controller
         $role = $paired['role'] === 'admin' ? 'admin' : 'guest';
         $state = PrivateChatTheaterState::singleton();
         $isNewVoiceRoom = $state->voice_status !== 'active' || ! $state->voice_session_token;
+        $latestSignalId = 0;
 
         if ($isNewVoiceRoom) {
             PrivateChatRtcSignal::query()
@@ -214,6 +215,11 @@ class PrivateChatTheaterController extends Controller
             $state->voice_admin_muted = $role === 'admin' ? (bool) ($validated['muted'] ?? false) : false;
             $state->voice_guest_muted = $role === 'guest' ? (bool) ($validated['muted'] ?? false) : false;
         } else {
+            // Tomar el último signal_id previo al reingreso para no reproducir ofertas/ICE viejos
+            $latestSignalId = (int) PrivateChatRtcSignal::query()
+                ->where('session_token', $state->voice_session_token)
+                ->max('id');
+
             if ($role === 'admin') {
                 $state->voice_admin_joined = true;
                 if (array_key_exists('muted', $validated)) {
@@ -230,17 +236,21 @@ class PrivateChatTheaterController extends Controller
         $state->save();
 
         if ($isNewVoiceRoom) {
-            app(WebPushNotificationService::class)->sendPrivateChatLiveActivityAlert(
-                $role,
-                '🎙️ ' . $paired['name'] . ' abrió audio en vivo',
-                'Toca para hablar o cantar juntos en tiempo real.',
-                'pchat-voice-' . $state->voice_session_token
-            );
+            try {
+                app(WebPushNotificationService::class)->sendPrivateChatLiveActivityAlert(
+                    $role,
+                    '🎙️ ' . $paired['name'] . ' abrió audio en vivo',
+                    'Toca para hablar o cantar juntos en tiempo real.',
+                    'pchat-voice-' . $state->voice_session_token
+                );
+            } catch (\Throwable) {
+            }
         }
 
         return response()->json([
             'success' => true,
             'voice' => self::voicePayload(),
+            'latest_signal_id' => $latestSignalId,
             'ice_servers' => self::iceServersPayload(),
         ]);
     }

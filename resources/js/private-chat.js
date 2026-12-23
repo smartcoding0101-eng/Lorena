@@ -1410,8 +1410,8 @@ export function initPrivateChatSystem() {
             if (data.wallpaper) applyWallpaper(data.wallpaper);
             if (data.theme) applyPersonalTheme(data.theme);
             if (data.theater) theaterCtrl.applyTheaterState(data.theater, { force: true, timing: { t0, t1 } });
-            if (data.voice) voiceCtrl.applyVoiceState(data.voice);
-            if ('active_call' in data) callsCtrl?.applyCallState?.(data.active_call);
+            if (data.voice) voiceCtrl.applyVoiceState(data.voice, data.ice_servers);
+            if ('active_call' in data) callsCtrl?.applyCallState?.(data.active_call, data.ice_servers);
             if ('pinned_message' in data) renderPinnedBar(data.pinned_message);
 
             const msgs = Array.isArray(data.messages) ? data.messages : [];
@@ -1468,8 +1468,8 @@ export function initPrivateChatSystem() {
             if (data.wallpaper) applyWallpaper(data.wallpaper);
             if (data.theme) applyPersonalTheme(data.theme);
             if (data.theater) theaterCtrl.applyTheaterState(data.theater, { timing: { t0, t1 } });
-            if (data.voice) voiceCtrl.applyVoiceState(data.voice);
-            if ('active_call' in data) callsCtrl?.applyCallState?.(data.active_call);
+            if (data.voice) voiceCtrl.applyVoiceState(data.voice, data.ice_servers);
+            if ('active_call' in data) callsCtrl?.applyCallState?.(data.active_call, data.ice_servers);
             if (Array.isArray(data.updates) && data.updates.length > 0) {
                 upsertRenderedMessages(data.updates);
             }

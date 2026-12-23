@@ -2,6 +2,8 @@
 
 .pchat-messages-stage {
     position: relative;
+    z-index: 1 !important;
+    isolation: isolate;
     flex: 1;
     min-height: 0;
     display: flex;
@@ -2933,7 +2935,10 @@ dialog.pchat-active-call-overlay:not([open]) {
 
 /* ── 4. Composer Moderno: Textarea Auto-Expansible & Menú Adjuntar (+) ─────── */
 .pchat-composer-footer {
-    position: relative;
+    position: relative !important;
+    z-index: 180 !important;
+    overflow: visible !important;
+    isolation: isolate;
 }
 
 .pchat-composer-form {
@@ -2961,21 +2966,19 @@ textarea.pchat-message-input {
 }
 
 .pchat-attach-menu {
-    position: absolute;
-    bottom: calc(100% + 6px);
+    position: absolute !important;
+    bottom: calc(100% + 8px);
     left: 12px;
-    min-width: 200px;
-    background: rgba(255, 253, 254, 0.98);
-    backdrop-filter: blur(18px);
-    -webkit-backdrop-filter: blur(18px);
-    border: 1px solid rgba(219, 39, 119, 0.25);
+    min-width: 210px;
+    background: #ffffff !important;
+    border: 1.5px solid rgba(219, 39, 119, 0.34);
     border-radius: 16px;
     padding: 6px;
-    box-shadow: 0 16px 40px rgba(59, 10, 42, 0.24);
+    box-shadow: 0 18px 44px rgba(59, 10, 42, 0.32);
     display: flex;
     flex-direction: column;
     gap: 3px;
-    z-index: 65;
+    z-index: 250 !important;
 }
 
 .pchat-attach-menu[hidden] {
