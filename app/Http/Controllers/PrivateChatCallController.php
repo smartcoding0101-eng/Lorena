@@ -8,44 +8,54 @@ use App\Models\PrivateChatRtcSignal;
 use App\Services\WebPushNotificationService;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
+use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\Schema;
 use Illuminate\Support\Str;
 
 class PrivateChatCallController extends Controller
 {
+    private static ?bool $callsTableExists = null;
+
     public static function activeCallPayload(string $viewerRole): ?array
     {
-        if (! Schema::hasTable('private_chat_calls')) {
-            return null;
+        if (self::$callsTableExists !== true) {
+            self::$callsTableExists = Schema::hasTable('private_chat_calls');
+            if (! self::$callsTableExists) {
+                return null;
+            }
         }
 
         // Expirar automáticamente llamadas sin respuesta (> 48s) o sesiones abandonadas (> 6h)
-        $expiredRinging = PrivateChatCall::query()
-            ->where('status', 'ringing')
-            ->where('created_at', '<', now()->subSeconds(48))
-            ->get();
+        // Throttle en producción para evitar consultas redundantes en cada polling cada 2s
+        $shouldSweep = app()->runningUnitTests() || Cache::add('pchat_call_cleanup_lock', 1, 8);
+        if ($shouldSweep) {
+            $expiredRinging = PrivateChatCall::query()
+                ->where('status', 'ringing')
+                ->where('created_at', '<', now()->subSeconds(48))
+                ->get();
 
-        foreach ($expiredRinging as $stale) {
-            $stale->forceFill([
-                'status' => 'missed',
-                'ended_at' => now(),
-                'end_reason' => 'timeout',
-            ])->save();
+            foreach ($expiredRinging as $stale) {
+                $stale->forceFill([
+                    'status' => 'missed',
+                    'ended_at' => now(),
+                    'end_reason' => 'timeout',
+                ])->save();
 
-            self::recordCallHistoryMessage(
-                $stale,
-                $stale->call_type === 'video' ? '📹 Videollamada perdida' : '📞 Llamada perdida'
-            );
+                self::recordCallHistoryMessage(
+                    $stale,
+                    $stale->call_type === 'video' ? '📹 Videollamada perdida' : '📞 Llamada perdida'
+                );
+            }
+
+            PrivateChatCall::query()
+                ->where('status', 'accepted')
+                ->where('answered_at', '<', now()->subHours(6))
+                ->update([
+                    'status' => 'ended',
+                    'ended_at' => now(),
+                    'end_reason' => 'timeout',
+                ]);
         }
-
-        PrivateChatCall::query()
-            ->where('status', 'accepted')
-            ->where('answered_at', '<', now()->subHours(6))
-            ->update([
-                'status' => 'ended',
-                'ended_at' => now(),
-                'end_reason' => 'timeout',
-            ]);
 
         $call = PrivateChatCall::query()
             ->whereIn('status', ['ringing', 'accepted'])
@@ -139,16 +149,9 @@ class PrivateChatCallController extends Controller
             'session_token' => Str::uuid()->toString(),
         ]);
 
-        if (app()->runningUnitTests()) {
+        try {
             app(WebPushNotificationService::class)->sendPrivateChatCallAlert($call);
-        } else {
-            $callId = $call->id;
-            app()->terminating(function () use ($callId) {
-                $fresh = PrivateChatCall::query()->find($callId);
-                if ($fresh && $fresh->status === 'ringing') {
-                    app(WebPushNotificationService::class)->sendPrivateChatCallAlert($fresh);
-                }
-            });
+        } catch (\Throwable) {
         }
 
         return response()->json([

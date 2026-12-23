@@ -69,6 +69,18 @@ return [
 
     /*
     |--------------------------------------------------------------------------
+    | Display Timezone (Hora Bolivia 24h)
+    |--------------------------------------------------------------------------
+    |
+    | Zona horaria usada para mostrar horas y fechas al usuario (UTC-4 Bolivia)
+    | conservando UTC en la persistencia para no desfasar registros previos.
+    |
+    */
+
+    'display_timezone' => env('APP_DISPLAY_TIMEZONE', 'America/La_Paz'),
+
+    /*
+    |--------------------------------------------------------------------------
     | Application Locale Configuration
     |--------------------------------------------------------------------------
     |

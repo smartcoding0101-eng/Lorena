@@ -352,6 +352,16 @@ Route::prefix('private-chat')->name('private-chat.')->group(function () {
     Route::post('/theater/stop', [\App\Http\Controllers\PrivateChatTheaterController::class, 'stopTheater'])
         ->middleware('throttle:30,1')
         ->name('theater.stop');
+    Route::get('/music/tracks', [\App\Http\Controllers\PrivateChatTheaterController::class, 'musicTracks'])
+        ->name('music.tracks.index');
+    Route::post('/music/tracks', [\App\Http\Controllers\PrivateChatTheaterController::class, 'storeMusicTrack'])
+        ->middleware('throttle:20,1')
+        ->name('music.tracks.store');
+    Route::get('/music/tracks/{privateChatTrack}/stream', [\App\Http\Controllers\PrivateChatTheaterController::class, 'streamMusicTrack'])
+        ->name('music.tracks.stream');
+    Route::delete('/music/tracks/{privateChatTrack}', [\App\Http\Controllers\PrivateChatTheaterController::class, 'destroyMusicTrack'])
+        ->middleware('throttle:30,1')
+        ->name('music.tracks.destroy');
     Route::post('/voice/join', [\App\Http\Controllers\PrivateChatTheaterController::class, 'joinVoiceRoom'])
         ->middleware('throttle:30,1')
         ->name('voice.join');

@@ -22,6 +22,7 @@ self.addEventListener('push', (event) => {
     }
 
     const isIncomingCall = data.kind === 'incoming_call';
+    const isMusicSync = data.kind === 'music_sync';
     const title = data.title || '💬 El Jardín de Carla Lorena';
     const options = {
         body: data.body || 'Tienes una nueva actividad.',
@@ -38,6 +39,7 @@ self.addEventListener('push', (event) => {
             status_id: data.status_id || null,
             comment_id: data.comment_id || null,
             call_uuid: data.call_uuid || null,
+            sync_music: Boolean(data.sync_music || isMusicSync),
             open_private_chat: Boolean(data.open_private_chat),
         },
     };
@@ -46,6 +48,10 @@ self.addEventListener('push', (event) => {
         options.actions = [
             { action: 'answer', title: '📞 Contestar' },
             { action: 'open', title: 'Abrir chat' },
+        ];
+    } else if (isMusicSync) {
+        options.actions = [
+            { action: 'listen', title: '🎧 Escuchar juntos' },
         ];
     } else if (data.open_private_chat) {
         options.actions = [
@@ -63,6 +69,7 @@ self.addEventListener('notificationclick', (event) => {
     const statusId = payload.status_id || null;
     const openPrivateChat = Boolean(payload.open_private_chat);
     const callUuid = payload.call_uuid || null;
+    const syncMusic = Boolean(payload.sync_music || event.action === 'listen');
     const action = event.action || '';
     const inlineReply = action === 'reply' && typeof event.reply === 'string'
         ? event.reply.trim()
@@ -79,6 +86,7 @@ self.addEventListener('notificationclick', (event) => {
                             inlineReply,
                             incomingCallUuid: callUuid,
                             callAction: action === 'answer' ? 'answer' : '',
+                            syncMusic,
                         });
                     } else if (statusId) {
                         client.postMessage({ type: 'CARLA_OPEN_STATUS_CHAT', statusId });
@@ -87,10 +95,13 @@ self.addEventListener('notificationclick', (event) => {
                 }
             }
             if (self.clients.openWindow) {
-                const urlWithReply = inlineReply
-                    ? `${targetUrl}${targetUrl.includes('?') ? '&' : '?'}quick_reply=${encodeURIComponent(inlineReply)}`
-                    : targetUrl;
-                return self.clients.openWindow(urlWithReply);
+                const extras = [];
+                if (inlineReply) extras.push(`quick_reply=${encodeURIComponent(inlineReply)}`);
+                if (action === 'answer' && callUuid) extras.push('call_action=answer');
+                if (syncMusic) extras.push('sync_music=1');
+                const sep = targetUrl.includes('?') ? '&' : '?';
+                const finalUrl = extras.length > 0 ? `${targetUrl}${sep}${extras.join('&')}` : targetUrl;
+                return self.clients.openWindow(finalUrl);
             }
         })
     );

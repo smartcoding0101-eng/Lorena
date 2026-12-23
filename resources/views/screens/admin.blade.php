@@ -1331,6 +1331,10 @@
                                         <input class="ap-input" type="password" id="setting-webrtc-turn-credential" name="webrtc_turn_credential" maxlength="200" placeholder="Déjalo vacío para mantener actual" autocomplete="new-password">
                                     </div>
                                     <div class="ap-field ap-field-full">
+                                        <label class="ap-label" for="setting-webrtc-turn-api-url">API TURN Gratuita Dinámica (ej. Metered Open Relay 50GB gratis: https://tu-app.metered.live/api/v1/turn/credentials?apiKey=...)</label>
+                                        <input class="ap-input" type="url" id="setting-webrtc-turn-api-url" name="webrtc_turn_api_url" maxlength="500" placeholder="https://tuapp.metered.live/api/v1/turn/credentials?apiKey=...">
+                                    </div>
+                                    <div class="ap-field ap-field-full">
                                         <label class="ap-label" for="setting-youtube-api-key">YouTube Data API v3 Key (Opcional para buscar canciones en Cine Sincronizado)</label>
                                         <input class="ap-input" type="password" id="setting-youtube-api-key" name="youtube_api_key" maxlength="200" placeholder="Opcional: funciona sin clave; pégala solo si YouTube bloquea tu IP" autocomplete="new-password">
                                     </div>

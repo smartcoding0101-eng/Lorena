@@ -15,6 +15,7 @@ use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Cookie;
 use Illuminate\Support\Facades\Crypt;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Hash;
 use Illuminate\Support\Facades\RateLimiter;
 use Illuminate\Support\Facades\Schema;
@@ -1145,9 +1146,21 @@ class PrivateChatController extends Controller
         $isTyping = $presence->typing_until !== null && $presence->typing_until->gt(now());
         $typingMode = $presence->typing_mode === 'audio' ? 'audio' : 'text';
 
+        $tz = config('app.display_timezone', 'America/La_Paz');
+        $localSeen = $presence->last_seen_at->copy()->timezone($tz);
+        $nowLocal = now()->timezone($tz);
+
+        if ($localSeen->isSameDay($nowLocal)) {
+            $seenText = 'últ. vez hoy ' . $localSeen->format('H:i');
+        } elseif ($localSeen->isSameDay($nowLocal->copy()->subDay())) {
+            $seenText = 'últ. vez ayer ' . $localSeen->format('H:i');
+        } else {
+            $seenText = 'últ. vez ' . $localSeen->format('d/m H:i');
+        }
+
         $label = $isTyping
             ? ($typingMode === 'audio' ? 'grabando audio...' : 'escribiendo...')
-            : ($isOnline ? 'en línea' : 'últ. vez ' . $presence->last_seen_at->locale('es')->diffForHumans());
+            : ($isOnline ? 'en línea' : $seenText);
 
         return [
             'role' => $role,
@@ -1169,6 +1182,27 @@ class PrivateChatController extends Controller
         $existing = PrivateChatPresence::query()->find($role);
         $wasOffline = ! $existing || ! $existing->last_seen_at || $existing->last_seen_at->lt(now()->subMinutes(2));
 
+        $hasChatOpenCol = Schema::hasColumn('private_chat_presences', 'chat_open_until');
+        $focusChanged = false;
+        if ($chatFocused !== null && $hasChatOpenCol && $existing) {
+            $currentlyFocused = $existing->chat_open_until !== null && $existing->chat_open_until->isFuture();
+            $needsRefreshSoon = $chatFocused && (! $existing->chat_open_until || $existing->chat_open_until->lt(now()->addSeconds(7)));
+            $focusChanged = ($currentlyFocused !== $chatFocused) || $needsRefreshSoon;
+        }
+
+        // Evitar escrituras MySQL redundantes en cada polling cada ~2s cuando no hay cambios recientes
+        if (
+            ! app()->runningUnitTests()
+            && $existing
+            && ! $wasOffline
+            && $isTyping === null
+            && ! $focusChanged
+            && $existing->display_name === $displayName
+            && $existing->last_seen_at->gt(now()->subSeconds(5))
+        ) {
+            return;
+        }
+
         $attrs = [
             'display_name' => $displayName,
             'last_seen_at' => now(),
@@ -1179,7 +1213,7 @@ class PrivateChatController extends Controller
             $attrs['typing_mode'] = $mode === 'audio' ? 'audio' : 'text';
         }
 
-        if ($chatFocused !== null && Schema::hasColumn('private_chat_presences', 'chat_open_until')) {
+        if ($chatFocused !== null && $hasChatOpenCol) {
             $attrs['chat_open_until'] = $chatFocused ? now()->addSeconds(15) : null;
         }
 
@@ -1264,7 +1298,21 @@ class PrivateChatController extends Controller
             'is_deleted' => $isDeleted,
             'is_read' => $msg->read_at !== null,
             'time_label' => $msg->time_label,
-            'date_label' => $msg->created_at ? $msg->created_at->locale('es')->isoFormat('D MMM YYYY') : '',
+            'date_label' => $msg->created_at
+                ? (function () use ($msg): string {
+                    $tz = config('app.display_timezone', 'America/La_Paz');
+                    $localDate = $msg->created_at->copy()->timezone($tz);
+                    $todayBo = now()->timezone($tz);
+                    if ($localDate->isSameDay($todayBo)) {
+                        return 'Hoy';
+                    }
+                    if ($localDate->isSameDay($todayBo->copy()->subDay())) {
+                        return 'Ayer';
+                    }
+
+                    return $localDate->locale('es')->isoFormat('D MMM YYYY');
+                })()
+                : '',
         ];
     }
 
@@ -1431,15 +1479,25 @@ class PrivateChatController extends Controller
             @session_write_close();
         }
 
-        $computeFingerprint = static function (): string {
-            $msgSig = PrivateChatMessage::query()->selectRaw('COALESCE(MAX(id), 0) as max_id, MAX(updated_at) as max_upd')->first();
-            $presSig = PrivateChatPresence::query()->selectRaw('MAX(updated_at) as max_upd')->first();
-            $thSig = PrivateChatTheaterState::query()->where('id', 1)->select('version', 'updated_at', 'voice_status', 'voice_admin_muted', 'voice_guest_muted')->first();
-            $callSig = Schema::hasTable('private_chat_calls')
-                ? PrivateChatCall::query()->selectRaw('COALESCE(MAX(id), 0) as max_id, MAX(updated_at) as max_upd')->first()
+        $hasCallsTable = Schema::hasTable('private_chat_calls');
+        $hasRtcTable = Schema::hasTable('private_chat_rtc_signals');
+
+        $computeFingerprint = static function () use ($hasCallsTable, $hasRtcTable): string {
+            $msgSig = DB::table('private_chat_messages')
+                ->selectRaw('COALESCE(MAX(id), 0) as max_id, MAX(updated_at) as max_upd')
+                ->first();
+            $presSig = DB::table('private_chat_presences')
+                ->selectRaw('MAX(updated_at) as max_upd')
+                ->first();
+            $thSig = DB::table('private_chat_theater_states')
+                ->where('id', 1)
+                ->select('version', 'updated_at', 'voice_status', 'voice_admin_muted', 'voice_guest_muted')
+                ->first();
+            $callSig = $hasCallsTable
+                ? DB::table('private_chat_calls')->selectRaw('COALESCE(MAX(id), 0) as max_id, MAX(updated_at) as max_upd')->first()
                 : null;
-            $rtcSig = Schema::hasTable('private_chat_rtc_signals')
-                ? PrivateChatRtcSignal::query()->selectRaw('COALESCE(MAX(id), 0) as max_id')->first()
+            $rtcSig = $hasRtcTable
+                ? DB::table('private_chat_rtc_signals')->selectRaw('COALESCE(MAX(id), 0) as max_id')->first()
                 : null;
 
             return implode('|', [
@@ -1464,18 +1522,18 @@ class PrivateChatController extends Controller
             $lastFp = $computeFingerprint();
             $startedAt = microtime(true);
 
-            echo "retry: 1200\n";
+            echo "retry: 1500\n";
             echo "event: ready\ndata: {\"ok\":true}\n\n";
             if (ob_get_level() > 0) {
                 @ob_flush();
             }
             @flush();
 
-            while ((microtime(true) - $startedAt) < 12.0) {
+            while ((microtime(true) - $startedAt) < 8.0) {
                 if (connection_aborted()) {
                     break;
                 }
-                usleep(450000);
+                usleep(650000);
                 $fp = $computeFingerprint();
                 if ($fp !== $lastFp) {
                     $lastFp = $fp;

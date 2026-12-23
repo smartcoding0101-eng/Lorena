@@ -32,10 +32,61 @@ export function createPrivateChatTheaterController({ getCsrf, getMyRole, setFeed
 
     const ytWrapper = document.getElementById('pchat-theater-yt-wrap');
     const wpVideoEl = document.getElementById('pchat-theater-wp-video');
+    const wpAudioEl = document.getElementById('pchat-theater-wp-audio');
     const rtcVideoEl = document.getElementById('pchat-theater-rtc-video');
     const rtcJoinBanner = document.getElementById('pchat-theater-rtc-join');
     const rtcJoinBtn = document.getElementById('pchat-theater-rtc-join-btn');
     const localSourceVideoEl = document.getElementById('pchat-theater-local-src');
+
+    // Copia del Reproductor MP3 Flotante dentro del Chat (Sincronizado + 6 audios visibles)
+    const musicHeaderBtn = document.getElementById('pchat-music-btn');
+    const musicPanelEl = document.getElementById('pchat-music-panel');
+    const musicCloseBtn = document.getElementById('pchat-mp-close-btn');
+    const musicVinylEl = document.getElementById('pchat-mp-vinyl');
+    const musicTitleEl = document.getElementById('pchat-mp-title');
+    const musicStatusEl = document.getElementById('pchat-mp-status');
+    const musicSyncPillEl = document.getElementById('pchat-mp-sync-pill');
+    const musicCurTimeEl = document.getElementById('pchat-mp-cur-time');
+    const musicDurTimeEl = document.getElementById('pchat-mp-dur-time');
+    const musicSeekEl = document.getElementById('pchat-mp-seek');
+    const musicPrevBtn = document.getElementById('pchat-mp-prev-btn');
+    const musicPlayBtn = document.getElementById('pchat-mp-play-btn');
+    const musicNextBtn = document.getElementById('pchat-mp-next-btn');
+    const musicLoopBtn = document.getElementById('pchat-mp-loop-btn');
+    const musicResyncBtn = document.getElementById('pchat-mp-resync-btn');
+    const musicMuteBtn = document.getElementById('pchat-mp-mute-btn');
+    const musicVolSlider = document.getElementById('pchat-mp-volume');
+    const musicStopBtn = document.getElementById('pchat-mp-stop-btn');
+    const musicSearchInput = document.getElementById('pchat-mp-search');
+    const musicUploadInput = document.getElementById('pchat-mp-upload-input');
+    const musicRefreshBtn = document.getElementById('pchat-mp-refresh-btn');
+    const musicUrlForm = document.getElementById('pchat-mp-url-form');
+    const musicUrlInput = document.getElementById('pchat-mp-url-input');
+    const musicTitleInput = document.getElementById('pchat-mp-title-input');
+    const musicListCountEl = document.getElementById('pchat-mp-list-count');
+    const musicTrackListEl = document.getElementById('pchat-mp-track-list');
+
+    // Mini barra compacta de música MP3 sincronizada dentro del chat
+    const musicMiniBar = document.getElementById('pchat-music-mini-bar');
+    const musicMiniOpenBtn = document.getElementById('pchat-mmini-open-btn');
+    const musicMiniDiscEl = document.getElementById('pchat-mmini-disc');
+    const musicMiniTitleEl = document.getElementById('pchat-mmini-title');
+    const musicMiniTimeEl = document.getElementById('pchat-mmini-time');
+    const musicMiniPrevBtn = document.getElementById('pchat-mmini-prev-btn');
+    const musicMiniPlayBtn = document.getElementById('pchat-mmini-play-btn');
+    const musicMiniNextBtn = document.getElementById('pchat-mmini-next-btn');
+    const musicMiniStopBtn = document.getElementById('pchat-mmini-stop-btn');
+
+    let savedTracks = [];
+    let isTracksLoaded = false;
+    let lastTracksFetchVersion = -1;
+    let isMusicLoopOn = false;
+    let isMusicLocalMuted = false;
+    let localMusicVolume = 0.9;
+    let isAudioSeekDragging = false;
+    let wpAudioDriftTimer = null;
+    let wpAudioPendingApply = null;
+    let wpAudioAppliedRate = 1;
 
     let currentTheater = { mode: 'idle', version: 0 };
     let iceServers = [{ urls: ['stun:stun.l.google.com:19302', 'stun:stun1.l.google.com:19302'] }];
@@ -116,8 +167,33 @@ export function createPrivateChatTheaterController({ getCsrf, getMyRole, setFeed
         }
     }
 
-    toggleBtn?.addEventListener('click', () => togglePanel());
+    toggleBtn?.addEventListener('click', () => {
+        if (musicPanelEl) musicPanelEl.hidden = true;
+        togglePanel();
+    });
     panelCloseBtn?.addEventListener('click', () => togglePanel(false));
+
+    function toggleMusicPanel(forceState = null) {
+        if (!musicPanelEl) return;
+        const nextHidden = forceState === null ? !musicPanelEl.hidden : !forceState;
+        musicPanelEl.hidden = nextHidden;
+        if (!nextHidden) {
+            if (panelEl) panelEl.hidden = true;
+            if (!isTracksLoaded) loadSavedMusicTracks();
+        }
+        syncMusicMiniBarVisibility();
+    }
+
+    function syncMusicMiniBarVisibility() {
+        if (!musicMiniBar) return;
+        const isMusicSession = currentTheater?.mode === 'watch_party' && currentTheater?.media_kind === 'audio_url';
+        const showMini = Boolean(isMusicSession && (!musicPanelEl || musicPanelEl.hidden));
+        musicMiniBar.hidden = !showMini;
+    }
+
+    musicHeaderBtn?.addEventListener('click', () => toggleMusicPanel());
+    musicCloseBtn?.addEventListener('click', () => toggleMusicPanel(false));
+    musicMiniOpenBtn?.addEventListener('click', () => toggleMusicPanel(true));
 
     dockFullscreenBtn?.addEventListener('click', () => {
         if (!dockViewport) return;
@@ -960,11 +1036,11 @@ export function createPrivateChatTheaterController({ getCsrf, getMyRole, setFeed
     function looksLikeMediaUrl(value) {
         const v = String(value || '').trim();
         if (!v) return false;
-        if (/^(https?:\/\/|\/storage\/|\/audio\/)/i.test(v)) return true;
+        if (/^(https?:\/\/|\/storage\/|\/audio\/|\/private-chat\/music\/tracks\/)/i.test(v)) return true;
         return /(?:youtube(?:-nocookie)?\.com\/|youtu\.be\/)/i.test(v);
     }
 
-    async function startWatchPartyFromUrl(rawUrl, customTitle = '') {
+    async function startWatchPartyFromUrl(rawUrl, customTitle = '', mediaHint = null) {
         let url = String(rawUrl || '').trim();
         if (!url) return;
         if (!/^(https?:\/\/|\/)/i.test(url)) {
@@ -973,20 +1049,22 @@ export function createPrivateChatTheaterController({ getCsrf, getMyRole, setFeed
 
         const t0 = Date.now();
         try {
+            const payload = {
+                url,
+                title: (customTitle || wpTitleInput?.value || '').trim() || undefined,
+                position: 0,
+                is_playing: true,
+            };
+            if (mediaHint) payload.media_kind = mediaHint;
             const res = await fetch('/private-chat/theater/watch-party', {
                 method: 'POST',
                 headers: headersJson(),
-                body: JSON.stringify({
-                    url,
-                    title: (customTitle || wpTitleInput?.value || '').trim() || undefined,
-                    position: 0,
-                    is_playing: true,
-                }),
+                body: JSON.stringify(payload),
             });
             const t1 = Date.now();
             const data = await res.json();
             if (!res.ok || !data.success) {
-                setFeedback?.(data.message || 'No se pudo iniciar el Cine Sincronizado.', true);
+                setFeedback?.(data.message || 'No se pudo iniciar la reproducción sincronizada.', true);
                 return;
             }
             if (wpSearchResultsEl) {
@@ -998,9 +1076,524 @@ export function createPrivateChatTheaterController({ getCsrf, getMyRole, setFeed
             if (wpTitleInput) wpTitleInput.value = '';
             applyTheaterState(data.theater, { force: true, timing: { t0, t1 } });
         } catch (_) {
-            setFeedback?.('Error de conexión al iniciar Cine Sincronizado.', true);
+            setFeedback?.('Error de conexión al iniciar reproducción sincronizada.', true);
         }
     }
+
+    // ── REPRODUCTOR MP3 SINCRONIZADO DENTRO DEL CHAT + LISTA DE 6 AUDIOS ──────
+    function formatMmSs(seconds) {
+        const s = Math.max(0, Math.floor(Number(seconds) || 0));
+        return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`;
+    }
+
+    function updateMediaSessionMetadata(title, isPlaying) {
+        if (!('mediaSession' in navigator)) return;
+        try {
+            navigator.mediaSession.metadata = new MediaMetadata({
+                title: title || 'Música sincronizada · Chat Privado',
+                artist: 'El Jardín de Carla Lorena',
+                album: 'Escuchando juntos en tiempo real',
+                artwork: [{ src: '/icons/icon-512.png', sizes: '512x512', type: 'image/png' }],
+            });
+            navigator.mediaSession.playbackState = isPlaying ? 'playing' : 'paused';
+            navigator.mediaSession.setActionHandler('play', () => {
+                if (currentTheater.mode === 'watch_party' && wpAudioEl) {
+                    wpAudioEl.play().catch(() => {});
+                    scheduleWatchPartySync(true, wpAudioEl.currentTime || 0, intendedSharedRate(), { immediate: true });
+                }
+            });
+            navigator.mediaSession.setActionHandler('pause', () => {
+                if (currentTheater.mode === 'watch_party' && wpAudioEl) {
+                    wpAudioEl.pause();
+                    scheduleWatchPartySync(false, wpAudioEl.currentTime || 0, intendedSharedRate(), { immediate: true });
+                }
+            });
+            navigator.mediaSession.setActionHandler('previoustrack', () => playRelativeSavedTrack(-1));
+            navigator.mediaSession.setActionHandler('nexttrack', () => playRelativeSavedTrack(1));
+            navigator.mediaSession.setActionHandler('seekto', (details) => {
+                if (typeof details?.seekTime === 'number' && wpAudioEl && currentTheater.mode === 'watch_party') {
+                    wpAudioProgrammaticSeek(details.seekTime);
+                    scheduleWatchPartySync(!wpAudioEl.paused, details.seekTime, intendedSharedRate(), { immediate: true });
+                }
+            });
+        } catch (_) {}
+    }
+
+    function syncAudioPlayerWidgets(isPlaying, curSec, durSec) {
+        const playingMusic = Boolean(isPlaying && currentTheater?.mode === 'watch_party' && currentTheater?.media_kind === 'audio_url');
+        musicVinylEl?.classList.toggle('is-spinning', playingMusic);
+        musicMiniDiscEl?.classList.toggle('is-spinning', playingMusic);
+        musicHeaderBtn?.classList.toggle('is-playing', playingMusic);
+
+        if (musicPlayBtn) musicPlayBtn.textContent = playingMusic ? '⏸' : '▶';
+        if (musicMiniPlayBtn) musicMiniPlayBtn.textContent = playingMusic ? '⏸' : '▶';
+
+        const c = Math.max(0, Number(curSec) || 0);
+        const d = isFinite(durSec) && durSec > 0 ? durSec : 0;
+        if (musicCurTimeEl) musicCurTimeEl.textContent = formatMmSs(c);
+        if (musicDurTimeEl) musicDurTimeEl.textContent = formatMmSs(d);
+        if (musicMiniTimeEl) musicMiniTimeEl.textContent = `${formatMmSs(c)}${d > 0 ? ' / ' + formatMmSs(d) : ''}`;
+        if (musicSeekEl && !isAudioSeekDragging && d > 0) {
+            musicSeekEl.value = String(Math.min(100, (c / d) * 100));
+        }
+        if ('mediaSession' in navigator && typeof navigator.mediaSession.setPositionState === 'function' && d > 0) {
+            try {
+                navigator.mediaSession.setPositionState({
+                    duration: d,
+                    playbackRate: wpAudioAppliedRate || 1,
+                    position: Math.min(d, c),
+                });
+            } catch (_) {}
+        }
+    }
+
+    function stopWpAudioDriftLoop() {
+        if (wpAudioDriftTimer) {
+            clearInterval(wpAudioDriftTimer);
+            wpAudioDriftTimer = null;
+        }
+    }
+
+    function applyWpAudioRate(rate) {
+        if (!wpAudioEl) return;
+        wpAudioAppliedRate = rate;
+        if (Math.abs((wpAudioEl.playbackRate || 1) - rate) > 0.001) {
+            try { wpAudioEl.playbackRate = rate; } catch (_) {}
+        }
+    }
+
+    function wpAudioProgrammaticSeek(target) {
+        if (!wpAudioEl) return;
+        const t = Math.max(0, Number(target) || 0);
+        markProgrammaticSeek(t);
+        suppressRemoteSyncEventsUntil = Math.max(suppressRemoteSyncEventsUntil, Date.now() + 1200);
+        try { wpAudioEl.currentTime = t; } catch (_) {}
+    }
+
+    function startWpAudioDriftLoop() {
+        stopWpAudioDriftLoop();
+        wpAudioDriftTimer = setInterval(() => {
+            if (!wpAudioEl || currentTheater.mode !== 'watch_party' || currentTheater.media_kind !== 'audio_url') return;
+            syncAudioPlayerWidgets(!wpAudioEl.paused, wpAudioEl.currentTime, wpAudioEl.duration);
+
+            const base = sharedRate();
+            const restoreRate = () => {
+                if (Math.abs(wpAudioAppliedRate - base) > 0.001) applyWpAudioRate(base);
+            };
+
+            if (!currentTheater.is_playing || wpAudioEl.paused || wpAudioEl.seeking || wpAudioEl.readyState < 2
+                || hasLocalSyncPending() || Date.now() < suppressRemoteSyncEventsUntil) {
+                restoreRate();
+                return;
+            }
+
+            const target = sharedTargetPosition();
+            const dur = Number(wpAudioEl.duration || 0);
+            if (dur > 2 && target >= dur - 0.8) {
+                restoreRate();
+                return;
+            }
+
+            const drift = wpAudioEl.currentTime - target;
+            const absDrift = Math.abs(drift);
+            if (absDrift > 1.3) {
+                if (Date.now() - lastDriftCorrectionAt > 2800) {
+                    lastDriftCorrectionAt = Date.now();
+                    restoreRate();
+                    wpAudioProgrammaticSeek(target + (0.18 * base));
+                }
+                return;
+            }
+            if (absDrift > 0.14) {
+                applyWpAudioRate(base * (drift < 0 ? 1.07 : 0.93));
+            } else if (absDrift < 0.05) {
+                restoreRate();
+            }
+        }, 450);
+    }
+
+    function mountAudioWatchParty(url, theater, { force = false } = {}) {
+        if (!wpAudioEl || !url) return;
+        stopYtWatchdog();
+        stopHtml5DriftLoop();
+        if (ytWrapper) {
+            if (ytPlayerInstance?.destroy) {
+                try { ytPlayerInstance.destroy(); } catch (_) {}
+                ytPlayerInstance = null;
+            }
+            ytCurrentVideoId = null;
+            ytMountingVideoId = null;
+            ytWrapper.hidden = true;
+            ytWrapper.innerHTML = '';
+        }
+        if (wpVideoEl) {
+            wpVideoEl.pause();
+            wpVideoEl.src = '';
+            wpVideoEl.removeAttribute('data-src-url');
+            wpVideoEl.hidden = true;
+        }
+        if (rtcVideoEl) rtcVideoEl.hidden = true;
+        if (rtcJoinBanner) rtcJoinBanner.hidden = true;
+        if (dockEl) dockEl.hidden = true;
+
+        if (musicTitleEl) musicTitleEl.textContent = theater.media_title || 'Música MP3 sincronizada';
+        if (musicMiniTitleEl) musicMiniTitleEl.textContent = theater.media_title || 'Música juntos';
+        if (musicSyncPillEl) musicSyncPillEl.textContent = theater.is_playing ? '🔊 En vivo' : '⏸ Pausa';
+        if (musicStatusEl) {
+            musicStatusEl.textContent = theater.is_playing
+                ? 'Escuchando juntos en tiempo real (segundo plano activo)'
+                : 'En pausa · Pulsa ▶ para reanudar para ambos';
+        }
+        syncMusicMiniBarVisibility();
+
+        const srcChanged = wpAudioEl.getAttribute('data-src-url') !== url;
+        if (srcChanged) {
+            wpAudioEl.setAttribute('data-src-url', url);
+            wpAudioEl.src = url;
+            renderSavedTracksList();
+        }
+        wpAudioEl.volume = isMusicLocalMuted ? 0 : localMusicVolume;
+        if (!wpAudioDriftTimer) startWpAudioDriftLoop();
+
+        const incomingVersion = Number(theater.version || 0);
+        const isNewVersion = incomingVersion > lastSyncedVersion;
+        if (!force && !srcChanged && !isNewVersion) return;
+        lastSyncedVersion = Math.max(lastSyncedVersion, incomingVersion);
+        if (!force && !srcChanged && hasLocalSyncPending()) return;
+
+        applyWpAudioRate(sharedRate());
+        updateMediaSessionMetadata(theater.media_title, Boolean(theater.is_playing));
+
+        const isPlaying = Boolean(theater.is_playing);
+        const applyPos = () => {
+            const target = sharedTargetPosition();
+            const dur = Number(wpAudioEl.duration || 0);
+            const safeTarget = (dur > 2 && target >= dur - 0.8) ? 0 : target;
+            if (Math.abs((wpAudioEl.currentTime || 0) - safeTarget) > (isPlaying ? 0.5 : 0.25)) {
+                wpAudioProgrammaticSeek(safeTarget);
+            }
+        };
+
+        if (wpAudioEl.readyState >= 1) {
+            wpAudioPendingApply = null;
+            applyPos();
+        } else {
+            wpAudioPendingApply = applyPos;
+        }
+
+        if (isPlaying && wpAudioEl.paused) {
+            suppressRemoteSyncEventsUntil = Math.max(suppressRemoteSyncEventsUntil, Date.now() + 1200);
+            wpAudioEl.play().then(() => {
+                syncAudioPlayerWidgets(true, wpAudioEl.currentTime, wpAudioEl.duration);
+            }).catch(() => {
+                if (musicStatusEl) musicStatusEl.textContent = '🔇 Toca ▶ o 🔄 para activar sonido en tu dispositivo';
+                syncAudioPlayerWidgets(false, wpAudioEl.currentTime, wpAudioEl.duration);
+            });
+        } else if (!isPlaying && !wpAudioEl.paused) {
+            suppressRemoteSyncEventsUntil = Math.max(suppressRemoteSyncEventsUntil, Date.now() + 900);
+            wpAudioEl.pause();
+            syncAudioPlayerWidgets(false, wpAudioEl.currentTime, wpAudioEl.duration);
+        }
+    }
+
+    wpAudioEl?.addEventListener('loadedmetadata', () => {
+        if (typeof wpAudioPendingApply === 'function') {
+            const fn = wpAudioPendingApply;
+            wpAudioPendingApply = null;
+            fn();
+        }
+        syncAudioPlayerWidgets(!wpAudioEl.paused, wpAudioEl.currentTime, wpAudioEl.duration);
+    });
+    wpAudioEl?.addEventListener('play', () => {
+        updateMediaSessionMetadata(currentTheater?.media_title, true);
+        syncAudioPlayerWidgets(true, wpAudioEl.currentTime, wpAudioEl.duration);
+        if (currentTheater.mode !== 'watch_party' || currentTheater.media_kind !== 'audio_url') return;
+        if (Date.now() < suppressRemoteSyncEventsUntil) return;
+        if (!sharedIntentPlaying()) {
+            scheduleWatchPartySync(true, wpAudioEl.currentTime || 0, intendedSharedRate(), { immediate: true });
+        }
+    });
+    wpAudioEl?.addEventListener('pause', () => {
+        updateMediaSessionMetadata(currentTheater?.media_title, false);
+        syncAudioPlayerWidgets(false, wpAudioEl.currentTime, wpAudioEl.duration);
+        if (currentTheater.mode !== 'watch_party' || currentTheater.media_kind !== 'audio_url') return;
+        if (Date.now() < suppressRemoteSyncEventsUntil) return;
+        if (document.hidden || wpAudioEl.ended) return;
+        if (sharedIntentPlaying()) {
+            scheduleWatchPartySync(false, wpAudioEl.currentTime || 0, intendedSharedRate(), { immediate: true });
+        }
+    });
+    wpAudioEl?.addEventListener('ended', () => {
+        if (currentTheater.mode !== 'watch_party' || currentTheater.media_kind !== 'audio_url') return;
+        if (isMusicLoopOn) {
+            wpAudioProgrammaticSeek(0);
+            wpAudioEl.play().catch(() => {});
+            scheduleWatchPartySync(true, 0, intendedSharedRate(), { immediate: true });
+            return;
+        }
+        if (Array.isArray(currentTheater?.queue) && currentTheater.queue.length > 0) {
+            advanceSharedQueue();
+            return;
+        }
+        if (!playRelativeSavedTrack(1, { autoLoopList: true })) {
+            wpAudioProgrammaticSeek(0);
+            suppressRemoteSyncEventsUntil = Date.now() + 1800;
+            wpAudioEl.pause();
+            if (sharedIntentPlaying()) {
+                scheduleWatchPartySync(false, 0, intendedSharedRate(), { immediate: true });
+            }
+        }
+    });
+
+    async function loadSavedMusicTracks(notify = false) {
+        try {
+            const res = await fetch('/private-chat/music/tracks', { headers: { 'Accept': 'application/json' } });
+            if (!res.ok) return;
+            const data = await res.json();
+            if (data.success && Array.isArray(data.tracks)) {
+                savedTracks = data.tracks;
+                isTracksLoaded = true;
+                lastTracksFetchVersion = Number(currentTheater?.version || 0);
+                renderSavedTracksList();
+                if (notify) {
+                    setFeedback?.(`🎵 Lista actualizada (${savedTracks.length} pistas)`);
+                    setTimeout(() => setFeedback?.(''), 2000);
+                }
+            }
+        } catch (_) {}
+    }
+
+    function renderSavedTracksList() {
+        if (!musicTrackListEl) return;
+        const q = (musicSearchInput?.value || '').trim().toLowerCase();
+        const filtered = q
+            ? savedTracks.filter((t) => `${t.title || ''} ${t.artist || ''} ${t.origin_label || ''}`.toLowerCase().includes(q))
+            : savedTracks;
+
+        if (musicListCountEl) {
+            musicListCountEl.textContent = `Lista guardada (${savedTracks.length} audio${savedTracks.length === 1 ? '' : 's'})`;
+        }
+
+        musicTrackListEl.innerHTML = '';
+        if (filtered.length === 0) {
+            musicTrackListEl.innerHTML = '<li class="pchat-mp-empty">No hay canciones aún. Sube un MP3 o guarda un enlace arriba 🎵</li>';
+            return;
+        }
+
+        const currentUrl = currentTheater?.mode === 'watch_party' ? (currentTheater.media_url || '') : '';
+        filtered.forEach((track, idx) => {
+            const isCurrent = Boolean(currentUrl && track.url === currentUrl);
+            const li = document.createElement('li');
+            li.className = `pchat-mp-track-item${isCurrent ? ' is-current' : ''}`;
+
+            const left = document.createElement('button');
+            left.type = 'button';
+            left.className = 'pchat-mp-track-main';
+            left.title = 'Reproducir sincronizado para ambos';
+            left.innerHTML = `
+                <span class="pchat-mp-track-num">${isCurrent ? '🔊' : `${idx + 1}.`}</span>
+                <div class="pchat-mp-track-meta">
+                    <strong></strong>
+                    <small></small>
+                </div>
+            `;
+            left.querySelector('strong').textContent = track.title || 'Canción MP3';
+            left.querySelector('small').textContent = `${track.origin_label || 'MP3'} · ${track.artist || 'Chat Privado'}`;
+            left.addEventListener('click', () => {
+                startWatchPartyFromUrl(track.url, track.title, track.media_kind === 'youtube' ? 'youtube' : 'audio');
+            });
+
+            const actions = document.createElement('div');
+            actions.className = 'pchat-mp-track-actions';
+
+            const queueBtn = document.createElement('button');
+            queueBtn.type = 'button';
+            queueBtn.className = 'pchat-mp-row-btn';
+            queueBtn.textContent = '＋';
+            queueBtn.title = 'Agregar a cola siguiente';
+            queueBtn.addEventListener('click', () => addToSharedQueue(track.url, track.title));
+            actions.appendChild(queueBtn);
+
+            if (track.can_delete && track.track_id) {
+                const delBtn = document.createElement('button');
+                delBtn.type = 'button';
+                delBtn.className = 'pchat-mp-row-btn is-del';
+                delBtn.textContent = '🗑';
+                delBtn.title = 'Eliminar de la lista guardada';
+                delBtn.addEventListener('click', async () => {
+                    delBtn.disabled = true;
+                    try {
+                        const r = await fetch(`/private-chat/music/tracks/${track.track_id}`, {
+                            method: 'DELETE',
+                            headers: headersJson(),
+                        });
+                        if (r.ok) {
+                            const d = await r.json();
+                            if (Array.isArray(d.tracks)) {
+                                savedTracks = d.tracks;
+                                renderSavedTracksList();
+                            }
+                        }
+                    } finally {
+                        delBtn.disabled = false;
+                    }
+                });
+                actions.appendChild(delBtn);
+            }
+
+            li.appendChild(left);
+            li.appendChild(actions);
+            musicTrackListEl.appendChild(li);
+        });
+    }
+
+    function playRelativeSavedTrack(step, { autoLoopList = false } = {}) {
+        if (!Array.isArray(savedTracks) || savedTracks.length === 0) return false;
+        const curUrl = currentTheater?.media_url || '';
+        const idx = savedTracks.findIndex((t) => t.url === curUrl);
+        let nextIdx = idx === -1 ? 0 : idx + step;
+        if (nextIdx < 0) nextIdx = savedTracks.length - 1;
+        if (nextIdx >= savedTracks.length) {
+            if (!autoLoopList && !isMusicLoopOn) return false;
+            nextIdx = 0;
+        }
+        const next = savedTracks[nextIdx];
+        if (!next?.url) return false;
+        startWatchPartyFromUrl(next.url, next.title, next.media_kind === 'youtube' ? 'youtube' : 'audio');
+        return true;
+    }
+
+    function toggleSyncedMusicPlayPause() {
+        if (currentTheater?.mode === 'watch_party' && currentTheater.media_kind === 'audio_url' && wpAudioEl) {
+            const nextPlay = wpAudioEl.paused || !sharedIntentPlaying();
+            if (nextPlay) {
+                wpAudioEl.play().catch(() => {});
+            } else {
+                wpAudioEl.pause();
+            }
+            scheduleWatchPartySync(nextPlay, wpAudioEl.currentTime || 0, intendedSharedRate(), { immediate: true });
+            syncAudioPlayerWidgets(nextPlay, wpAudioEl.currentTime, wpAudioEl.duration);
+            return;
+        }
+        if (currentTheater?.mode === 'watch_party' && currentTheater.media_kind === 'youtube' && ytPlayerInstance) {
+            const st = ytPlayerInstance.getPlayerState?.();
+            const pos = ytPlayerInstance.getCurrentTime?.() || 0;
+            if (st === 1) {
+                ytPlayerInstance.pauseVideo?.();
+                scheduleWatchPartySync(false, pos, intendedSharedRate(), { immediate: true });
+            } else {
+                ytPlayerInstance.playVideo?.();
+                scheduleWatchPartySync(true, pos, intendedSharedRate(), { immediate: true });
+            }
+            return;
+        }
+        if (savedTracks.length > 0) {
+            playRelativeSavedTrack(0, { autoLoopList: true });
+        } else {
+            setFeedback?.('Sube un archivo MP3 o pega un enlace primero para escuchar juntos.', true);
+        }
+    }
+
+    musicPlayBtn?.addEventListener('click', toggleSyncedMusicPlayPause);
+    musicMiniPlayBtn?.addEventListener('click', toggleSyncedMusicPlayPause);
+    musicPrevBtn?.addEventListener('click', () => playRelativeSavedTrack(-1, { autoLoopList: true }));
+    musicMiniPrevBtn?.addEventListener('click', () => playRelativeSavedTrack(-1, { autoLoopList: true }));
+    musicNextBtn?.addEventListener('click', () => playRelativeSavedTrack(1, { autoLoopList: true }));
+    musicMiniNextBtn?.addEventListener('click', () => playRelativeSavedTrack(1, { autoLoopList: true }));
+    musicStopBtn?.addEventListener('click', stopTheaterForBoth);
+    musicMiniStopBtn?.addEventListener('click', stopTheaterForBoth);
+    musicResyncBtn?.addEventListener('click', forceResyncFromServer);
+    musicRefreshBtn?.addEventListener('click', () => loadSavedMusicTracks(true));
+    musicSearchInput?.addEventListener('input', renderSavedTracksList);
+
+    musicLoopBtn?.addEventListener('click', () => {
+        isMusicLoopOn = !isMusicLoopOn;
+        musicLoopBtn.classList.toggle('is-active', isMusicLoopOn);
+    });
+
+    musicMuteBtn?.addEventListener('click', () => {
+        isMusicLocalMuted = !isMusicLocalMuted;
+        const v = isMusicLocalMuted ? 0 : localMusicVolume;
+        if (wpAudioEl) wpAudioEl.volume = v;
+        if (musicMuteBtn) musicMuteBtn.textContent = isMusicLocalMuted ? '🔇' : '🔊';
+    });
+
+    musicVolSlider?.addEventListener('input', () => {
+        localMusicVolume = Math.max(0, Math.min(1, Number(musicVolSlider.value) || 0));
+        isMusicLocalMuted = localMusicVolume === 0;
+        if (wpAudioEl) wpAudioEl.volume = localMusicVolume;
+        if (musicMuteBtn) musicMuteBtn.textContent = isMusicLocalMuted ? '🔇' : '🔊';
+    });
+
+    musicSeekEl?.addEventListener('pointerdown', () => { isAudioSeekDragging = true; });
+    musicSeekEl?.addEventListener('change', () => {
+        isAudioSeekDragging = false;
+        if (!wpAudioEl || !isFinite(wpAudioEl.duration) || wpAudioEl.duration <= 0) return;
+        const pct = Math.max(0, Math.min(100, Number(musicSeekEl.value) || 0));
+        const targetSec = (pct / 100) * wpAudioEl.duration;
+        wpAudioProgrammaticSeek(targetSec);
+        scheduleWatchPartySync(!wpAudioEl.paused, targetSec, intendedSharedRate(), { immediate: true });
+    });
+
+    musicUploadInput?.addEventListener('change', async () => {
+        const file = musicUploadInput.files?.[0];
+        musicUploadInput.value = '';
+        if (!file) return;
+        const fd = new FormData();
+        fd.append('audio_file', file);
+        setFeedback?.('Subiendo MP3 a la lista guardada...');
+        try {
+            const res = await fetch('/private-chat/music/tracks', {
+                method: 'POST',
+                headers: { 'X-CSRF-TOKEN': getCsrf(), 'Accept': 'application/json' },
+                body: fd,
+            });
+            const data = await res.json();
+            if (!res.ok || !data.success) {
+                setFeedback?.(data.message || 'No se pudo guardar el audio MP3.', true);
+                return;
+            }
+            if (Array.isArray(data.tracks)) {
+                savedTracks = data.tracks;
+                isTracksLoaded = true;
+                renderSavedTracksList();
+            }
+            setFeedback?.('🎵 MP3 guardado y disponible para ambos');
+            setTimeout(() => setFeedback?.(''), 2200);
+        } catch (_) {
+            setFeedback?.('Error de conexión al subir MP3.', true);
+        }
+    });
+
+    musicUrlForm?.addEventListener('submit', async (e) => {
+        e.preventDefault();
+        const url = (musicUrlInput?.value || '').trim();
+        if (!url) return;
+        const title = (musicTitleInput?.value || '').trim();
+        try {
+            const res = await fetch('/private-chat/music/tracks', {
+                method: 'POST',
+                headers: headersJson(),
+                body: JSON.stringify({ url, title: title || undefined }),
+            });
+            const data = await res.json();
+            if (!res.ok || !data.success) {
+                setFeedback?.(data.message || 'No se pudo guardar el enlace.', true);
+                return;
+            }
+            if (musicUrlInput) musicUrlInput.value = '';
+            if (musicTitleInput) musicTitleInput.value = '';
+            if (Array.isArray(data.tracks)) {
+                savedTracks = data.tracks;
+                isTracksLoaded = true;
+                renderSavedTracksList();
+            }
+            setFeedback?.('💾 Pista guardada en la lista compartida');
+            setTimeout(() => setFeedback?.(''), 2200);
+        } catch (_) {
+            setFeedback?.('Error al guardar pista en la lista.', true);
+        }
+    });
 
     function renderYouTubeSearchResults(items = [], emptyMessage = '') {
         if (!wpSearchResultsEl) return;
@@ -1279,6 +1872,7 @@ export function createPrivateChatTheaterController({ getCsrf, getMyRole, setFeed
     function resetWatchPartyPlayers() {
         stopYtWatchdog();
         stopHtml5DriftLoop();
+        stopWpAudioDriftLoop();
         clearPendingSyncTimers();
         if (ytAutoplayCheckTimer) {
             clearTimeout(ytAutoplayCheckTimer);
@@ -1306,6 +1900,16 @@ export function createPrivateChatTheaterController({ getCsrf, getMyRole, setFeed
             wpVideoEl.removeAttribute('data-src-url');
             wpVideoEl.hidden = true;
         }
+        if (wpAudioEl) {
+            wpAudioEl.pause();
+            wpAudioEl.src = '';
+            wpAudioEl.removeAttribute('data-src-url');
+        }
+        if (musicMiniBar) musicMiniBar.hidden = true;
+        musicHeaderBtn?.classList.remove('is-playing');
+        musicVinylEl?.classList.remove('is-spinning');
+        if (musicTitleEl) musicTitleEl.textContent = 'Elige un MP3 de la lista guardada';
+        syncAudioPlayerWidgets(false, 0, 0);
     }
 
     function stopSignalPolling() {
@@ -1606,6 +2210,12 @@ export function createPrivateChatTheaterController({ getCsrf, getMyRole, setFeed
                 ytPlayerInstance.setVolume?.(100);
                 if (currentTheater.is_playing) ytPlayerInstance.playVideo?.();
             } catch (_) {}
+        } else if (currentTheater?.media_kind === 'audio_url' && wpAudioEl) {
+            try {
+                wpAudioEl.muted = false;
+                wpAudioEl.volume = isMusicLocalMuted ? 0 : localMusicVolume;
+                if (currentTheater.is_playing) wpAudioEl.play?.().catch(() => {});
+            } catch (_) {}
         } else if (wpVideoEl && !wpVideoEl.hidden) {
             try {
                 wpVideoEl.muted = false;
@@ -1634,6 +2244,10 @@ export function createPrivateChatTheaterController({ getCsrf, getMyRole, setFeed
     // ── SINCRONIZACIÓN PASIVA RECIBIDA DESDE EL POLL DEL CHAT PRIVADO ──────────
     function applyTheaterState(theater, { force = false, timing = null } = {}) {
         if (!theater) return;
+        const incomingVer = Number(theater.version || 0);
+        if (isTracksLoaded && incomingVer > lastTracksFetchVersion && musicPanelEl && !musicPanelEl.hidden) {
+            loadSavedMusicTracks();
+        }
         const prevMode = currentTheater?.mode || 'idle';
         if (!acceptTheaterPayload(theater, timing)) {
             return;
@@ -1648,10 +2262,14 @@ export function createPrivateChatTheaterController({ getCsrf, getMyRole, setFeed
             return;
         }
 
-        if (dockEl) dockEl.hidden = false;
-
         if (theater.mode === 'watch_party') {
             cleanupAllMedia();
+            if (theater.media_kind === 'audio_url' && theater.media_url) {
+                mountAudioWatchParty(theater.media_url, theater, { force });
+                return;
+            }
+            if (dockEl) dockEl.hidden = false;
+            syncMusicMiniBarVisibility();
             if (dockTitleEl) dockTitleEl.textContent = `🍿 ${theater.media_title || 'Cine Sincronizado'}`;
             if (!ytAutoplayMutedFallback) {
                 setStatusLabel(theater.is_playing ? '▶ Reproduciendo juntos' : '⏸ En pausa');
@@ -1665,6 +2283,8 @@ export function createPrivateChatTheaterController({ getCsrf, getMyRole, setFeed
             }
             return;
         }
+
+        if (dockEl) dockEl.hidden = false;
 
         if (theater.mode === 'screen_share') {
             resetWatchPartyPlayers();
@@ -1691,6 +2311,9 @@ export function createPrivateChatTheaterController({ getCsrf, getMyRole, setFeed
         if (ytPlayerInstance && !ytAutoplayMutedFallback) {
             try { ytPlayerInstance.setVolume?.(Math.round(100 * f)); } catch (_) {}
         }
+        if (wpAudioEl) {
+            try { wpAudioEl.volume = (isMusicLocalMuted ? 0 : localMusicVolume) * f; } catch (_) {}
+        }
         if (wpVideoEl && !wpVideoEl.hidden) {
             try { wpVideoEl.volume = f; } catch (_) {}
         }
@@ -1699,6 +2322,9 @@ export function createPrivateChatTheaterController({ getCsrf, getMyRole, setFeed
     return {
         applyTheaterState,
         setDuckingFactor,
+        forceResyncFromServer,
+        openMusicPlayer: () => toggleMusicPanel(true),
+        loadSavedMusicTracks,
         isWatchPartyActive: () => currentTheater?.mode === 'watch_party',
         cleanupOnClose: () => {
             if (isRtcPresenter) {

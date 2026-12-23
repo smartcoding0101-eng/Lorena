@@ -6,13 +6,18 @@ use App\Models\GardenSetting;
 use App\Models\PrivateChatCall;
 use App\Models\PrivateChatRtcSignal;
 use App\Models\PrivateChatTheaterState;
+use App\Models\PrivateChatTrack;
+use App\Models\SeasonAudio;
+use App\Services\GardenAudioLibraryService;
 use App\Services\WebPushNotificationService;
+use App\Support\MediaStickerSecurity;
 use Illuminate\Http\Client\Pool;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Schema;
+use Illuminate\Support\Facades\Storage;
 use Illuminate\Support\Str;
 
 class PrivateChatTheaterController extends Controller
@@ -25,6 +30,8 @@ class PrivateChatTheaterController extends Controller
                     'stun:stun.l.google.com:19302',
                     'stun:stun1.l.google.com:19302',
                     'stun:stun2.l.google.com:19302',
+                    'stun:stun3.l.google.com:19302',
+                    'stun:stun4.l.google.com:19302',
                     'stun:stun.cloudflare.com:3478',
                 ],
             ],
@@ -318,8 +325,40 @@ class PrivateChatTheaterController extends Controller
         ]);
     }
 
+    private static function isValidSharedMediaUrl(string $rawUrl): bool
+    {
+        if (
+            str_starts_with($rawUrl, '/storage/')
+            || str_starts_with($rawUrl, '/audio/')
+            || str_starts_with($rawUrl, '/private-chat/music/tracks/')
+        ) {
+            return true;
+        }
+
+        return (bool) filter_var($rawUrl, FILTER_VALIDATE_URL)
+            && preg_match('/^https?:\/\//i', $rawUrl);
+    }
+
+    private static function detectWatchPartyKind(string $rawUrl, ?string $hint = null): string
+    {
+        if (self::extractYoutubeId($rawUrl)) {
+            return 'youtube';
+        }
+
+        if (
+            $hint === 'audio'
+            || str_starts_with($rawUrl, '/private-chat/music/tracks/')
+            || str_starts_with($rawUrl, '/audio/')
+            || preg_match('/\.(mp3|m4a|wav|ogg|oga|aac|flac|opus)(?:\?|$)/i', $rawUrl)
+        ) {
+            return 'audio_url';
+        }
+
+        return 'video_url';
+    }
+
     /**
-     * Inicia modo Cine Sincronizado (Watch Party) con YouTube o enlace directo MP4/WebM/audio.
+     * Inicia modo Cine / Música Sincronizada (Watch Party) con YouTube o enlace directo MP3/MP4/WebM.
      */
     public function startWatchParty(Request $request): JsonResponse
     {
@@ -331,25 +370,25 @@ class PrivateChatTheaterController extends Controller
         $validated = $request->validate([
             'url' => ['required', 'string', 'max:1000'],
             'title' => ['nullable', 'string', 'max:200'],
+            'media_kind' => ['nullable', 'string', 'in:audio,video,youtube'],
             'position' => ['nullable', 'numeric', 'min:0', 'max:86400'],
             'is_playing' => ['nullable', 'boolean'],
         ]);
 
         $rawUrl = trim($validated['url']);
-        $isRelativeStorage = str_starts_with($rawUrl, '/storage/') || str_starts_with($rawUrl, '/audio/');
-        $isHttpUrl = (bool) filter_var($rawUrl, FILTER_VALIDATE_URL)
-            && preg_match('/^https?:\/\//i', $rawUrl);
-
-        if (! $isRelativeStorage && ! $isHttpUrl) {
+        if (! self::isValidSharedMediaUrl($rawUrl)) {
             return response()->json([
                 'success' => false,
-                'message' => 'Ingresa un enlace válido de YouTube o URL directa http(s) de video.',
+                'message' => 'Ingresa un enlace válido de YouTube o URL directa http(s) de audio/video.',
             ], 422);
         }
 
-        $ytId = self::extractYoutubeId($rawUrl);
-        $mediaKind = $ytId ? 'youtube' : 'video_url';
-        $title = trim(strip_tags((string) ($validated['title'] ?? ''))) ?: ($ytId ? 'Video de YouTube sincronizado' : 'Película sincronizada');
+        $mediaKind = self::detectWatchPartyKind($rawUrl, $validated['media_kind'] ?? null);
+        $title = trim(strip_tags((string) ($validated['title'] ?? ''))) ?: match ($mediaKind) {
+            'youtube' => 'Video de YouTube sincronizado',
+            'audio_url' => 'Música MP3 sincronizada',
+            default => 'Película sincronizada',
+        };
 
         $state = PrivateChatTheaterState::singleton();
         $state->forceFill([
@@ -366,12 +405,24 @@ class PrivateChatTheaterController extends Controller
             'version' => (int) $state->version + 1,
         ])->save();
 
-        app(WebPushNotificationService::class)->sendPrivateChatLiveActivityAlert(
-            $paired['role'],
-            '🍿 ' . $paired['name'] . ' inició Cine Sincronizado',
-            $title,
-            'pchat-wp-' . $state->version
-        );
+        try {
+            if ($mediaKind === 'audio_url') {
+                app(WebPushNotificationService::class)->sendPrivateChatMusicSyncAlert(
+                    $paired['role'],
+                    $paired['name'],
+                    $title,
+                    (int) $state->version
+                );
+            } else {
+                app(WebPushNotificationService::class)->sendPrivateChatLiveActivityAlert(
+                    $paired['role'],
+                    '🍿 ' . $paired['name'] . ' inició Cine Sincronizado',
+                    $title,
+                    'pchat-wp-' . $state->version
+                );
+            }
+        } catch (\Throwable) {
+        }
 
         return response()->json([
             'success' => true,
@@ -380,7 +431,7 @@ class PrivateChatTheaterController extends Controller
     }
 
     /**
-     * Añadir un video de YouTube o URL directa a la cola compartida de Cine Sincronizado.
+     * Añadir un video de YouTube o enlace MP3/MP4 a la cola compartida de Watch Party.
      */
     public function addToQueue(Request $request): JsonResponse
     {
@@ -395,11 +446,7 @@ class PrivateChatTheaterController extends Controller
         ]);
 
         $rawUrl = trim($validated['url']);
-        $isRelativeStorage = str_starts_with($rawUrl, '/storage/') || str_starts_with($rawUrl, '/audio/');
-        $isHttpUrl = (bool) filter_var($rawUrl, FILTER_VALIDATE_URL)
-            && preg_match('/^https?:\/\//i', $rawUrl);
-
-        if (! $isRelativeStorage && ! $isHttpUrl) {
+        if (! self::isValidSharedMediaUrl($rawUrl)) {
             return response()->json([
                 'success' => false,
                 'message' => 'Enlace no válido para agregar a la cola.',
@@ -407,7 +454,7 @@ class PrivateChatTheaterController extends Controller
         }
 
         $ytId = self::extractYoutubeId($rawUrl);
-        $title = trim(strip_tags((string) ($validated['title'] ?? ''))) ?: ($ytId ? 'Video de YouTube' : 'Video en cola');
+        $title = trim(strip_tags((string) ($validated['title'] ?? ''))) ?: ($ytId ? 'Video de YouTube' : 'Pista en cola');
 
         $state = PrivateChatTheaterState::singleton();
         $queue = array_values(is_array($state->queue_json ?? null) ? $state->queue_json : []);
@@ -460,13 +507,15 @@ class PrivateChatTheaterController extends Controller
         $next = array_shift($queue);
         $rawUrl = (string) ($next['url'] ?? '');
         $ytId = self::extractYoutubeId($rawUrl);
+        $mediaKind = self::detectWatchPartyKind($rawUrl);
+        $nextTitle = (string) ($next['title'] ?? 'Pista en cola');
 
         $state->forceFill([
             'mode' => 'watch_party',
             'host_role' => $paired['role'],
-            'media_kind' => $ytId ? 'youtube' : 'video_url',
+            'media_kind' => $mediaKind,
             'media_url' => $rawUrl,
-            'media_title' => (string) ($next['title'] ?? 'Video en cola'),
+            'media_title' => $nextTitle,
             'rtc_session_token' => null,
             'is_playing' => true,
             'playback_position' => 0,
@@ -475,6 +524,18 @@ class PrivateChatTheaterController extends Controller
             ...self::timeAnchorFields(),
             'version' => (int) $state->version + 1,
         ])->save();
+
+        if ($mediaKind === 'audio_url') {
+            try {
+                app(WebPushNotificationService::class)->sendPrivateChatMusicSyncAlert(
+                    $paired['role'],
+                    $paired['name'],
+                    $nextTitle,
+                    (int) $state->version
+                );
+            } catch (\Throwable) {
+            }
+        }
 
         return response()->json([
             'success' => true,
@@ -1010,6 +1071,250 @@ class PrivateChatTheaterController extends Controller
         }
 
         return [];
+    }
+
+    /**
+     * Lista unificada de pistas MP3/audio guardadas del Chat + biblioteca del servidor + estaciones.
+     */
+    private static function collectUnifiedTracks(): array
+    {
+        $items = [];
+        $seenUrls = [];
+
+        if (Schema::hasTable('private_chat_tracks')) {
+            $saved = PrivateChatTrack::query()->orderByDesc('id')->limit(60)->get();
+            foreach ($saved as $t) {
+                $url = $t->resolvedUrl();
+                if ($url === '') {
+                    continue;
+                }
+                $seenUrls[$url] = true;
+                $items[] = [
+                    'id' => 'chat_' . $t->id,
+                    'track_id' => $t->id,
+                    'title' => $t->title,
+                    'artist' => $t->artist ?: ($t->added_by_name ? 'Subido por ' . $t->added_by_name : 'Guardado en chat'),
+                    'source_type' => $t->source_type,
+                    'origin_label' => $t->source_type === 'youtube' ? 'YouTube' : 'Guardado',
+                    'url' => $url,
+                    'media_kind' => $t->source_type === 'youtube' ? 'youtube' : 'audio',
+                    'can_delete' => true,
+                ];
+            }
+        }
+
+        foreach (GardenAudioLibraryService::getPublicAudioTracks() as $pub) {
+            $url = (string) ($pub['url'] ?? '');
+            if ($url === '' || isset($seenUrls[$url])) {
+                continue;
+            }
+            $seenUrls[$url] = true;
+            $items[] = [
+                'id' => (string) ($pub['id'] ?? 'pub_' . substr(md5($url), 0, 8)),
+                'track_id' => null,
+                'title' => (string) ($pub['title'] ?? 'Pista MP3'),
+                'artist' => 'Biblioteca cPanel',
+                'source_type' => 'server',
+                'origin_label' => 'cPanel MP3',
+                'url' => $url,
+                'media_kind' => 'audio',
+                'can_delete' => false,
+            ];
+        }
+
+        if (Schema::hasTable('season_audios')) {
+            $seasonAudios = SeasonAudio::query()->where('is_active', true)->orderByDesc('id')->limit(30)->get();
+            foreach ($seasonAudios as $sa) {
+                $url = (string) ($sa->url ?? '');
+                if ($url === '' || isset($seenUrls[$url])) {
+                    continue;
+                }
+                $seenUrls[$url] = true;
+                $items[] = [
+                    'id' => 'season_' . $sa->id,
+                    'track_id' => null,
+                    'title' => (string) ($sa->title ?: 'Audio del jardín'),
+                    'artist' => 'Música del Jardín',
+                    'source_type' => 'season',
+                    'origin_label' => 'Estación',
+                    'url' => $url,
+                    'media_kind' => 'audio',
+                    'can_delete' => false,
+                ];
+            }
+        }
+
+        return $items;
+    }
+
+    public function musicTracks(Request $request): JsonResponse
+    {
+        $paired = PrivateChatController::resolvePairedSession($request);
+        if (! $paired) {
+            return $this->unpairedResponse();
+        }
+
+        $tracks = self::collectUnifiedTracks();
+
+        return response()->json([
+            'success' => true,
+            'count' => count($tracks),
+            'tracks' => $tracks,
+        ]);
+    }
+
+    public function storeMusicTrack(Request $request): JsonResponse
+    {
+        $paired = PrivateChatController::resolvePairedSession($request);
+        if (! $paired) {
+            return $this->unpairedResponse();
+        }
+
+        if (! Schema::hasTable('private_chat_tracks')) {
+            return response()->json(['success' => false, 'message' => 'Falta ejecutar php artisan migrate.'], 500);
+        }
+
+        $validated = $request->validate([
+            'title' => ['nullable', 'string', 'max:200'],
+            'artist' => ['nullable', 'string', 'max:140'],
+            'url' => ['nullable', 'string', 'max:1000'],
+            'audio_file' => ['nullable', 'file', 'max:30720'],
+        ]);
+
+        $track = null;
+        if ($request->hasFile('audio_file')) {
+            $file = $request->file('audio_file');
+            if (! MediaStickerSecurity::resolveStrictMediaCategory($file, 'audio')) {
+                return response()->json([
+                    'success' => false,
+                    'message' => 'Formato no permitido. Sube un archivo MP3, M4A, WAV, OGG o AAC.',
+                ], 422);
+            }
+
+            $ext = strtolower($file->getClientOriginalExtension() ?: 'mp3');
+            $storedPath = $file->storeAs('private-chat/music', Str::uuid()->toString() . '.' . $ext, 'local');
+            $rawName = pathinfo((string) $file->getClientOriginalName(), PATHINFO_FILENAME);
+            $cleanTitle = trim(strip_tags((string) ($validated['title'] ?? '')))
+                ?: GardenAudioLibraryService::formatTitle($rawName !== '' ? $rawName : 'Canción MP3');
+
+            $track = PrivateChatTrack::create([
+                'title' => Str::limit($cleanTitle, 190, ''),
+                'artist' => trim(strip_tags((string) ($validated['artist'] ?? ''))) ?: $paired['name'],
+                'source_type' => 'upload',
+                'file_path' => $storedPath,
+                'mime_type' => $file->getMimeType() ?: 'audio/mpeg',
+                'file_size' => (int) ($file->getSize() ?: 0),
+                'added_by_role' => $paired['role'],
+                'added_by_name' => $paired['name'],
+            ]);
+        } else {
+            $rawUrl = trim((string) ($validated['url'] ?? ''));
+            if ($rawUrl === '' || ! self::isValidSharedMediaUrl($rawUrl)) {
+                return response()->json([
+                    'success' => false,
+                    'message' => 'Selecciona un archivo MP3 o ingresa una URL válida.',
+                ], 422);
+            }
+
+            $ytId = self::extractYoutubeId($rawUrl);
+            $cleanTitle = trim(strip_tags((string) ($validated['title'] ?? '')))
+                ?: ($ytId ? 'Canción de YouTube' : 'Pista MP3 guardada');
+
+            $track = PrivateChatTrack::create([
+                'title' => Str::limit($cleanTitle, 190, ''),
+                'artist' => trim(strip_tags((string) ($validated['artist'] ?? ''))) ?: $paired['name'],
+                'source_type' => $ytId ? 'youtube' : 'url',
+                'external_url' => $rawUrl,
+                'added_by_role' => $paired['role'],
+                'added_by_name' => $paired['name'],
+            ]);
+        }
+
+        if (Schema::hasTable('private_chat_theater_states')) {
+            $state = PrivateChatTheaterState::singleton();
+            $state->increment('version');
+        }
+
+        $tracks = self::collectUnifiedTracks();
+
+        return response()->json([
+            'success' => true,
+            'track' => [
+                'id' => 'chat_' . $track->id,
+                'track_id' => $track->id,
+                'title' => $track->title,
+                'artist' => $track->artist,
+                'source_type' => $track->source_type,
+                'url' => $track->resolvedUrl(),
+                'media_kind' => $track->source_type === 'youtube' ? 'youtube' : 'audio',
+                'can_delete' => true,
+            ],
+            'tracks' => $tracks,
+        ], 201);
+    }
+
+    public function streamMusicTrack(Request $request, PrivateChatTrack $privateChatTrack)
+    {
+        $paired = PrivateChatController::resolvePairedSession($request);
+        if (! $paired) {
+            abort(401);
+        }
+
+        if ($privateChatTrack->source_type !== 'upload' || ! $privateChatTrack->file_path) {
+            abort(404);
+        }
+
+        $diskName = Storage::disk('local')->exists($privateChatTrack->file_path)
+            ? 'local'
+            : (Storage::disk('public')->exists($privateChatTrack->file_path) ? 'public' : null);
+
+        if (! $diskName) {
+            abort(404);
+        }
+
+        $disk = Storage::disk($diskName);
+        $fullPath = $disk->path($privateChatTrack->file_path);
+        $mime = $privateChatTrack->mime_type ?: ($disk->mimeType($privateChatTrack->file_path) ?: 'audio/mpeg');
+        if (str_starts_with($mime, 'video/webm')) {
+            $mime = 'audio/webm';
+        } elseif (str_starts_with($mime, 'video/mp4')) {
+            $mime = 'audio/mp4';
+        }
+
+        return response()->file($fullPath, [
+            'Content-Type' => $mime,
+            'Cache-Control' => 'private, max-age=86400',
+            'X-Content-Type-Options' => 'nosniff',
+        ]);
+    }
+
+    public function destroyMusicTrack(Request $request, PrivateChatTrack $privateChatTrack): JsonResponse
+    {
+        $paired = PrivateChatController::resolvePairedSession($request);
+        if (! $paired) {
+            return $this->unpairedResponse();
+        }
+
+        if ($privateChatTrack->file_path) {
+            if (Storage::disk('local')->exists($privateChatTrack->file_path)) {
+                Storage::disk('local')->delete($privateChatTrack->file_path);
+            }
+            if (Storage::disk('public')->exists($privateChatTrack->file_path)) {
+                Storage::disk('public')->delete($privateChatTrack->file_path);
+            }
+        }
+
+        $privateChatTrack->delete();
+
+        if (Schema::hasTable('private_chat_theater_states')) {
+            $state = PrivateChatTheaterState::singleton();
+            $state->increment('version');
+        }
+
+        return response()->json([
+            'success' => true,
+            'tracks' => self::collectUnifiedTracks(),
+        ]);
     }
 
     private function unpairedResponse(): JsonResponse

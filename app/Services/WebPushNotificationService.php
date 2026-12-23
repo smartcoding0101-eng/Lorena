@@ -223,6 +223,34 @@ class WebPushNotificationService
     }
 
     /**
+     * Notificación Push para música MP3 sincronizada dentro del Chat Privado (segundo plano).
+     */
+    public function sendPrivateChatMusicSyncAlert(string $role, string $senderName, string $trackTitle, int $version = 1): int
+    {
+        if (! Schema::hasTable('private_chat_push_subscriptions')) {
+            return 0;
+        }
+
+        $peerRole = $role === 'admin' ? 'guest' : 'admin';
+        $subscriptions = PrivateChatPushSubscription::query()->where('role', $peerRole)->get();
+        if ($subscriptions->isEmpty()) {
+            return 0;
+        }
+
+        $payload = [
+            'kind' => 'music_sync',
+            'title' => '🎵 ' . ($senderName ?: 'Tu pareja') . ' puso música juntos',
+            'body' => ($trackTitle !== '' ? $trackTitle : 'Canción MP3 sincronizada') . ' · Toca para escuchar en segundo plano.',
+            'url' => '/#inicio?open_private_chat=1&sync_music=1',
+            'tag' => 'pchat-music-' . $version,
+            'open_private_chat' => true,
+            'sync_music' => true,
+        ];
+
+        return $this->dispatchToSubscriptions($subscriptions, $payload, PrivateChatPushSubscription::class);
+    }
+
+    /**
      * Notificación Push cuando inicia Audio en Vivo, Cine Sincronizado o Pantalla Compartida.
      */
     public function sendPrivateChatLiveActivityAlert(string $role, string $title, string $body, string $tag): int
@@ -298,6 +326,16 @@ class WebPushNotificationService
             ], [], 5);
 
             $jsonPayload = json_encode($payload, JSON_UNESCAPED_UNICODE);
+            $kind = (string) ($payload['kind'] ?? 'generic');
+            $ttl = match ($kind) {
+                'incoming_call' => 50,
+                'music_sync' => 180,
+                default => 3600,
+            };
+            $pushOptions = [
+                'TTL' => $ttl,
+                'urgency' => 'high',
+            ];
 
             foreach ($subscriptions as $record) {
                 $subscription = Subscription::create([
@@ -306,7 +344,7 @@ class WebPushNotificationService
                     'authToken' => $record->auth_token,
                     'contentEncoding' => $record->content_encoding ?: 'aes128gcm',
                 ]);
-                $webPush->queueNotification($subscription, $jsonPayload);
+                $webPush->queueNotification($subscription, $jsonPayload, $pushOptions);
             }
 
             $sentCount = 0;

@@ -6,6 +6,7 @@ use App\Models\PrivateChatCall;
 use App\Models\PrivateChatMessage;
 use App\Models\PrivateChatPresence;
 use App\Models\PrivateChatPushSubscription;
+use App\Models\PrivateChatTrack;
 use App\Models\User;
 use App\Services\WebPushNotificationService;
 use Illuminate\Foundation\Testing\RefreshDatabase;
@@ -229,9 +230,17 @@ class PrivateChatCallsAndNotificationsTest extends TestCase
             ->assertSee('id="pchat-call-video-btn"', false)
             ->assertSee('id="pchat-push-prompt-bar"', false)
             ->assertSee('id="pchat-live-msg-alert"', false)
-            ->assertSee('id="pchat-incoming-call-overlay"', false)
-            ->assertSee('id="pchat-active-call-overlay"', false)
+            ->assertSee('<dialog class="pchat-incoming-call-overlay" id="pchat-incoming-call-overlay"', false)
+            ->assertSee('<dialog class="pchat-active-call-overlay" id="pchat-active-call-overlay"', false)
+            ->assertSee('id="pchat-acall-speaker-btn"', false)
+            ->assertSee('id="pchat-room-call-banner"', false)
+            ->assertSee('id="pchat-rcall-speaker-btn"', false)
             ->assertSee('id="pchat-call-mini-pill"', false)
+            ->assertSee('id="pchat-music-btn"', false)
+            ->assertSee('id="pchat-music-panel"', false)
+            ->assertSee('id="pchat-mp-track-list"', false)
+            ->assertSee('id="pchat-theater-wp-audio"', false)
+            ->assertSee('id="pchat-music-mini-bar"', false)
             ->assertSee('id="pchat-more-btn"', false)
             ->assertSee('id="pchat-more-menu"', false)
             ->assertSee('id="pchat-scroll-bottom-btn"', false)
@@ -294,5 +303,84 @@ class PrivateChatCallsAndNotificationsTest extends TestCase
         // 4) Sin emparejar, tampoco puede acceder al wallpaper privado
         $this->postJson('/private-chat/unpair')->assertOk();
         $this->get('/private-chat/wallpaper/image')->assertStatus(401);
+    }
+
+    public function test_bolivia_24h_time_saved_chat_music_library_sync_and_turn_api_setting(): void
+    {
+        Storage::fake('local');
+
+        $this->postJson('/private-chat/pair', [
+            'password' => 'Admin12345',
+            'role' => 'admin',
+            'display_name' => 'Administrador',
+        ])->assertOk();
+
+        // 1) Hora Bolivia 24h (America/La_Paz, UTC-4): 2026-12-23 02:41 UTC => 22:41 hora Bolivia
+        $msg = PrivateChatMessage::create([
+            'sender_role' => 'admin',
+            'sender_name' => 'Administrador',
+            'message_type' => 'text',
+            'body' => 'Prueba hora Bolivia',
+            'reactions' => [],
+        ]);
+        $msg->forceFill(['created_at' => '2026-12-23 02:41:00'])->save();
+        $this->assertSame('22:41', $msg->fresh()->time_label);
+
+        // 2) Guardar MP3 en la lista compartida del chat, listar, reproducir juntos sincronizados y eliminar
+        $mp3 = UploadedFile::fake()->createWithContent('mi_cancion.mp3', "ID3" . str_repeat("\x00", 128));
+        $storeRes = $this->post('/private-chat/music/tracks', [
+            'audio_file' => $mp3,
+            'title' => 'Nuestra Canción MP3',
+        ])->assertCreated();
+
+        $trackId = $storeRes->json('track.track_id');
+        $streamUrl = $storeRes->json('track.url');
+        $this->assertNotNull($trackId);
+        $this->assertSame("/private-chat/music/tracks/{$trackId}/stream", $streamUrl);
+
+        $this->getJson('/private-chat/music/tracks')
+            ->assertOk()
+            ->assertJsonFragment(['title' => 'Nuestra Canción MP3']);
+
+        $this->get($streamUrl)->assertOk();
+
+        $this->postJson('/private-chat/theater/watch-party', [
+            'url' => $streamUrl,
+            'title' => 'Nuestra Canción MP3',
+            'media_kind' => 'audio',
+        ])->assertOk()
+            ->assertJsonPath('theater.media_kind', 'audio_url')
+            ->assertJsonPath('theater.media_url', $streamUrl);
+
+        // Usuario invitado también ve la lista guardada y la música sincronizada
+        $this->withSession([])->postJson('/private-chat/pair', [
+            'password' => 'Admin12345',
+            'role' => 'guest',
+        ])->assertOk();
+
+        $this->getJson('/private-chat/music/tracks')
+            ->assertOk()
+            ->assertJsonFragment(['title' => 'Nuestra Canción MP3']);
+
+        $this->getJson('/private-chat/theater/state')
+            ->assertOk()
+            ->assertJsonPath('theater.media_kind', 'audio_url')
+            ->assertJsonPath('theater.media_title', 'Nuestra Canción MP3');
+
+        // Eliminar pista
+        $this->deleteJson("/private-chat/music/tracks/{$trackId}")->assertOk();
+        $this->assertDatabaseMissing('private_chat_tracks', ['id' => $trackId]);
+
+        // 3) Admin puede guardar API TURN gratuita
+        $admin = User::factory()->create(['is_admin' => true]);
+        $this->actingAs($admin)
+            ->putJson('/admin/settings', [
+                'webrtc_turn_api_url' => 'https://demo.metered.live/api/v1/turn/credentials?apiKey=demo',
+            ])->assertOk();
+
+        $this->actingAs($admin)
+            ->getJson('/admin/settings')
+            ->assertOk()
+            ->assertJsonPath('webrtc_turn_api_url', 'https://demo.metered.live/api/v1/turn/credentials?apiKey=demo');
     }
 }

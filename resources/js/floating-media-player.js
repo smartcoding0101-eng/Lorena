@@ -1004,16 +1004,43 @@ export class FloatingMediaPlayer {
 
     async loadPublicAudioLibrary(notifyUser = false) {
         try {
-            const res = await fetch('/api/audio-library', {
-                headers: {
-                    'Accept': 'application/json',
-                    'X-Requested-With': 'XMLHttpRequest'
+            const [libRes, seasonRes] = await Promise.all([
+                fetch('/api/audio-library', {
+                    headers: { 'Accept': 'application/json', 'X-Requested-With': 'XMLHttpRequest' }
+                }).catch(() => null),
+                fetch('/season-audios', {
+                    headers: { 'Accept': 'application/json', 'X-Requested-With': 'XMLHttpRequest' }
+                }).catch(() => null),
+            ]);
+
+            const combined = [];
+            if (libRes && libRes.ok) {
+                const data = await libRes.json().catch(() => ({}));
+                if (data.success && Array.isArray(data.tracks)) {
+                    combined.push(...data.tracks);
                 }
-            });
-            if (!res.ok) return;
-            const data = await res.json();
-            if (data.success && Array.isArray(data.tracks)) {
-                const addedCount = this.mergePublicAudioTracks(data.tracks);
+            }
+            if (seasonRes && seasonRes.ok) {
+                const sData = await seasonRes.json().catch(() => ({}));
+                if (sData?.seasons && typeof sData.seasons === 'object') {
+                    Object.entries(sData.seasons).forEach(([seasonKey, list]) => {
+                        if (!Array.isArray(list)) return;
+                        list.forEach((sa) => {
+                            if (!sa?.url) return;
+                            combined.push({
+                                id: `season_${sa.id || Math.random().toString(36).slice(2, 7)}`,
+                                title: sa.title || 'Audio del Jardín',
+                                url: sa.url,
+                                file_name: sa.file_name || '',
+                                sourceBadge: `Estación · ${seasonKey}`,
+                            });
+                        });
+                    });
+                }
+            }
+
+            if (combined.length > 0) {
+                const addedCount = this.mergePublicAudioTracks(combined);
                 if (notifyUser) {
                     if (typeof window.notify === 'function') {
                         window.notify(addedCount > 0

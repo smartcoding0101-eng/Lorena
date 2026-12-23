@@ -1314,6 +1314,7 @@ export function initPrivateChatSystem() {
 
         const wasNearBottom = (messagesList.scrollHeight - messagesList.scrollTop - messagesList.clientHeight) < 80;
         let hasAppendedNew = false;
+        let structureChanged = false;
         let newIncomingWhileScrolled = 0;
 
         items.forEach((msg) => {
@@ -1329,15 +1330,21 @@ export function initPrivateChatSystem() {
                     existingRow._msgData = msg;
                     return;
                 }
+                const prevDeleted = Boolean(existingRow._msgData?.is_deleted);
                 if (canPatchRowInPlace(existingRow, msg) && patchRowInPlace(existingRow, msg)) {
+                    if (prevDeleted !== Boolean(msg.is_deleted)) {
+                        structureChanged = true;
+                    }
                     return;
                 }
                 const newRow = buildMessageRow(msg);
                 newRow._renderSig = sig;
                 existingRow.replaceWith(newRow);
+                structureChanged = true;
             } else {
                 const newRow = buildMessageRow(msg);
                 newRow._renderSig = sig;
+                structureChanged = true;
                 if (prepend) {
                     messagesList.prepend(newRow);
                 } else {
@@ -1350,7 +1357,9 @@ export function initPrivateChatSystem() {
             }
         });
 
-        applyMessageGroupingAndDates();
+        if (structureChanged) {
+            applyMessageGroupingAndDates();
+        }
 
         if (scrollBottom || (hasAppendedNew && wasNearBottom)) {
             messagesList.scrollTop = messagesList.scrollHeight;
@@ -2038,6 +2047,7 @@ export function initPrivateChatSystem() {
         restoreDraft();
         updateSendMicButtons();
         loadInitialMessages();
+        theaterCtrl?.loadSavedMusicTracks?.();
         startRoomPolling();
         flushOfflineOutbox();
     }
@@ -2047,7 +2057,7 @@ export function initPrivateChatSystem() {
 
     function startSseStream() {
         stopSseStream();
-        if (typeof EventSource !== 'function' || !isPaired || !dialog.open) return;
+        if (typeof EventSource !== 'function' || !isPaired || !dialog.open || document.hidden) return;
         try {
             sseSource = new EventSource('/private-chat/stream');
             sseSource.addEventListener('sync', () => {
@@ -2075,7 +2085,9 @@ export function initPrivateChatSystem() {
 
     function scheduleNextRoomPoll() {
         if (!roomPollingActive) return;
-        const intervalMs = theaterCtrl.isWatchPartyActive?.() ? 1050 : 2200;
+        const intervalMs = document.hidden
+            ? 9000
+            : (theaterCtrl.isWatchPartyActive?.() ? 1150 : 2400);
         pollTimer = setTimeout(async () => {
             if (!roomPollingActive) return;
             await syncIncrementalMessages();
@@ -2559,12 +2571,15 @@ export function initPrivateChatSystem() {
         if (recorder.isRecording()) recorder.cancel();
         if (isPaired) sendTypingHeartbeat(false, 'text', false);
         isMinimized = true;
+        allowProgrammaticClose = true;
         if (typeof dialog.close === 'function' && dialog.open) dialog.close();
         else dialog.removeAttribute('open');
+        allowProgrammaticClose = false;
         releaseChatHistoryGuard();
         syncUnreadBadgesUI(lastUnreadCount);
         updateMinimizedSubtitle();
         if (minimizedPill) minimizedPill.hidden = false;
+        callsCtrl?.syncCallUI?.();
         scheduleBackgroundStatusPoll();
     }
 
@@ -2580,9 +2595,12 @@ export function initPrivateChatSystem() {
         voiceCtrl.cleanupOnClose();
         if (recorder.isRecording()) recorder.cancel();
         if (isPaired) sendTypingHeartbeat(false, 'text', false);
+        allowProgrammaticClose = true;
         if (typeof dialog.close === 'function' && dialog.open) dialog.close();
         else dialog.removeAttribute('open');
+        allowProgrammaticClose = false;
         releaseChatHistoryGuard();
+        callsCtrl?.syncCallUI?.();
         scheduleBackgroundStatusPoll();
     }
 
@@ -2601,6 +2619,8 @@ export function initPrivateChatSystem() {
             else dialog.setAttribute('open', '');
         }
         pushChatHistoryGuard();
+        callsCtrl?.syncCallUI?.();
+        callsCtrl?.bringCallOverlayToFront?.();
         try {
             const res = await fetch('/private-chat/status', { headers: { 'Accept': 'application/json' } });
             if (res.ok) {
@@ -2617,6 +2637,7 @@ export function initPrivateChatSystem() {
         } else {
             showPairingView();
         }
+        callsCtrl?.bringCallOverlayToFront?.();
         syncMobileVisualViewport();
     }
 
@@ -2849,6 +2870,7 @@ export function initPrivateChatSystem() {
     // ── Protección universal contra salida accidental (✕, Atrás, Esc, Bloquear, Recargar) ──
     let hasHistoryGuard = false;
     let ignoringNextPopstate = false;
+    let allowProgrammaticClose = false;
     let pendingExitAction = 'close'; // 'close' | 'unpair'
 
     function pushChatHistoryGuard() {
@@ -2858,10 +2880,21 @@ export function initPrivateChatSystem() {
                 ? { ...window.history.state }
                 : {};
             baseState.pchatGuard = true;
+            baseState.pchatTs = Date.now();
             window.history.pushState(baseState, '', window.location.href);
             hasHistoryGuard = true;
         } catch (_) {}
     }
+
+    function refreshChatHistoryGuardOnGesture() {
+        if (dialog.open && !hasHistoryGuard) {
+            pushChatHistoryGuard();
+        }
+    }
+
+    dialog.addEventListener('pointerdown', refreshChatHistoryGuardOnGesture, { capture: true, passive: true });
+    dialog.addEventListener('touchstart', refreshChatHistoryGuardOnGesture, { capture: true, passive: true });
+    dialog.addEventListener('keydown', refreshChatHistoryGuardOnGesture, { capture: true, passive: true });
 
     function releaseChatHistoryGuard() {
         if (!hasHistoryGuard) return;
@@ -2912,10 +2945,6 @@ export function initPrivateChatSystem() {
     }
 
     function closeTopSubpanelIfAny() {
-        if (exitConfirmOverlay && !exitConfirmOverlay.hidden) {
-            closeExitConfirm();
-            return true;
-        }
         if (document.activeElement && dialog.contains(document.activeElement) && document.activeElement.matches('input, textarea')) {
             document.activeElement.blur();
             return true;
@@ -2931,6 +2960,11 @@ export function initPrivateChatSystem() {
         if ((moreMenu && !moreMenu.hidden) || (attachMenu && !attachMenu.hidden)) {
             closeMoreMenu();
             closeAttachMenu();
+            return true;
+        }
+        const musicPanelEl = document.getElementById('pchat-music-panel');
+        if (musicPanelEl && !musicPanelEl.hidden) {
+            musicPanelEl.hidden = true;
             return true;
         }
         if (theaterPanelEl && !theaterPanelEl.hidden) {
@@ -2961,11 +2995,27 @@ export function initPrivateChatSystem() {
     function handleMobileBackAttempt() {
         if (!dialog.open) return;
         pushChatHistoryGuard();
+
+        // Si el diálogo de advertencia ya está visible, NO salir ni cerrarlo al pulsar Atrás;
+        // solo permitir salir confirmando explícitamente con "Sí, salir" / "Sí, bloquear".
+        if (exitConfirmOverlay && !exitConfirmOverlay.hidden) {
+            exitConfirmYesBtn?.focus();
+            return;
+        }
+
         if (closeTopSubpanelIfAny()) return;
-        openExitConfirm();
+
+        if (isPaired && !roomView?.hidden) {
+            openExitConfirm('close');
+            return;
+        }
+        openExitConfirm('close');
     }
 
-    exitConfirmNoBtn?.addEventListener('click', closeExitConfirm);
+    exitConfirmNoBtn?.addEventListener('click', () => {
+        closeExitConfirm();
+        pushChatHistoryGuard();
+    });
     exitConfirmYesBtn?.addEventListener('click', () => {
         if (pendingExitAction === 'unpair') {
             performUnpair();
@@ -2974,7 +3024,10 @@ export function initPrivateChatSystem() {
         }
     });
     exitConfirmOverlay?.addEventListener('click', (e) => {
-        if (e.target === exitConfirmOverlay) closeExitConfirm();
+        if (e.target === exitConfirmOverlay) {
+            closeExitConfirm();
+            pushChatHistoryGuard();
+        }
     });
 
     // Evitar cierre por clic fuera del cuadro o por cierre/recarga de pestaña mientras está dentro del chat
@@ -2997,12 +3050,28 @@ export function initPrivateChatSystem() {
         handleMobileBackAttempt();
     });
 
+    dialog.addEventListener('close', () => {
+        if (allowProgrammaticClose) {
+            allowProgrammaticClose = false;
+            return;
+        }
+        if (isPaired && !isMinimized && !roomView?.hidden) {
+            try {
+                if (typeof dialog.showModal === 'function') dialog.showModal();
+                else dialog.setAttribute('open', '');
+            } catch (_) {}
+            pushChatHistoryGuard();
+            callsCtrl?.bringCallOverlayToFront?.();
+            openExitConfirm('close');
+        }
+    });
+
     window.addEventListener('popstate', () => {
         if (ignoringNextPopstate) {
             ignoringNextPopstate = false;
             return;
         }
-        if (dialog.open && hasHistoryGuard) {
+        if (dialog.open) {
             hasHistoryGuard = false;
             handleMobileBackAttempt();
         }
@@ -3108,7 +3177,7 @@ export function initPrivateChatSystem() {
         }
     });
 
-    // Apertura directa desde acceso directo PWA o notificación Push (con respuesta rápida o llamada)
+    // Apertura directa desde acceso directo PWA o notificación Push (con respuesta rápida, llamada o música)
     window.addEventListener('carla-open-private-chat', async (ev) => {
         await openOrRestoreDialog();
         const quickReply = ev?.detail?.inlineReply;
@@ -3122,27 +3191,57 @@ export function initPrivateChatSystem() {
         if (callUuid && callAction === 'answer' && isPaired) {
             await callsCtrl?.acceptCallByUuid?.(callUuid);
         }
+        if (ev?.detail?.syncMusic && isPaired) {
+            theaterCtrl?.openMusicPlayer?.();
+            theaterCtrl?.forceResyncFromServer?.();
+        }
     });
-    const urlParams = new URLSearchParams(window.location.search);
-    const urlHasChatDeepLink = window.location.hash.includes('open_private_chat=1')
-        || urlParams.get('open_private_chat') === '1';
+
+    function readDeepLinkParam(key) {
+        const searchParams = new URLSearchParams(window.location.search);
+        if (searchParams.has(key)) return searchParams.get(key);
+        const hash = window.location.hash || '';
+        const qIdx = hash.indexOf('?');
+        if (qIdx !== -1) {
+            const hashParams = new URLSearchParams(hash.slice(qIdx + 1));
+            if (hashParams.has(key)) return hashParams.get(key);
+        }
+        return null;
+    }
+
+    const urlHasChatDeepLink = readDeepLinkParam('open_private_chat') === '1';
     if (urlHasChatDeepLink) {
         setTimeout(async () => {
             await openOrRestoreDialog();
-            const qr = urlParams.get('quick_reply');
+            const qr = readDeepLinkParam('quick_reply');
             if (qr && isPaired && messageInput) {
                 messageInput.value = qr;
                 updateSendMicButtons();
             }
-        }, 350);
+            const incomingCallUuid = readDeepLinkParam('incoming_call');
+            const callAction = readDeepLinkParam('call_action');
+            if (incomingCallUuid && isPaired) {
+                if (callAction === 'answer') {
+                    await callsCtrl?.acceptCallByUuid?.(incomingCallUuid);
+                } else {
+                    callsCtrl?.triggerSignalSync?.();
+                }
+            }
+            if (readDeepLinkParam('sync_music') === '1' && isPaired) {
+                theaterCtrl?.openMusicPlayer?.();
+                theaterCtrl?.forceResyncFromServer?.();
+            }
+        }, 320);
     }
 
     // Polling + SSE ligero en segundo plano cuando está emparejado para alertas instantáneas y llamadas entrantes
     let isBgStatusInFlight = false;
+    let didInitialCookieProbe = false;
     async function refreshBackgroundChatStatus() {
         if (dialog.open || isBgStatusInFlight) return;
         const inicioVisible = !openBtn.closest('.screen')?.hidden;
-        if (!inicioVisible && !isMinimized && !isPaired) return;
+        if (!inicioVisible && !isMinimized && !isPaired && didInitialCookieProbe) return;
+        didInitialCookieProbe = true;
         isBgStatusInFlight = true;
         try {
             const res = await fetch('/private-chat/status?chat_focused=0', { headers: { 'Accept': 'application/json' } });
@@ -3164,7 +3263,7 @@ export function initPrivateChatSystem() {
     }
 
     function startBackgroundSse() {
-        if (bgSseSource || dialog.open || !isPaired || typeof EventSource !== 'function') return;
+        if (bgSseSource || dialog.open || !isPaired || document.hidden || typeof EventSource !== 'function') return;
         try {
             bgSseSource = new EventSource('/private-chat/stream');
             bgSseSource.addEventListener('sync', () => {
@@ -3194,8 +3293,14 @@ export function initPrivateChatSystem() {
             stopBackgroundSse();
             return;
         }
-        if (isPaired) startBackgroundSse();
-        const delayMs = isPaired ? 3200 : 12000;
+        if (document.hidden) {
+            stopBackgroundSse();
+        } else if (isPaired) {
+            startBackgroundSse();
+        }
+        const delayMs = document.hidden
+            ? 10000
+            : (isPaired ? 4200 : 12000);
         bgStatusTimer = setTimeout(async () => {
             await refreshBackgroundChatStatus();
             scheduleBackgroundStatusPoll();
@@ -3203,16 +3308,22 @@ export function initPrivateChatSystem() {
     }
 
     document.addEventListener('visibilitychange', () => {
-        if (!document.hidden && !dialog.open) {
+        if (document.hidden) {
+            stopSseStream();
+            stopBackgroundSse();
+        } else if (!dialog.open) {
             refreshBackgroundChatStatus();
+            scheduleBackgroundStatusPoll();
         } else if (dialog.open && isPaired) {
-            sendTypingHeartbeat(false, 'text', !document.hidden);
-            if (!document.hidden) syncIncrementalMessages();
+            startSseStream();
+            sendTypingHeartbeat(false, 'text', true);
+            syncIncrementalMessages();
+            if (theaterCtrl?.isWatchPartyActive?.()) {
+                theaterCtrl.forceResyncFromServer?.();
+            }
         }
     });
 
-    if (isPaired) {
-        refreshBackgroundChatStatus();
-    }
+    refreshBackgroundChatStatus();
     scheduleBackgroundStatusPoll();
 }

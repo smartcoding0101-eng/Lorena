@@ -12,7 +12,7 @@
     "name": "vendor-three"
   },
   "resources/css/app.css": {
-    "file": "assets/app-B9tLtE-x.css",
+    "file": "assets/app-BeInfty1.css",
     "src": "resources/css/app.css",
     "isEntry": true,
     "name": "app",
@@ -25,7 +25,7 @@
     "src": "resources/images/floral-puzzle.svg"
   },
   "resources/js/app.js": {
-    "file": "assets/app-Cis6ulol.js",
+    "file": "assets/app-Bti_7VTT.js",
     "name": "app",
     "src": "resources/js/app.js",
     "isEntry": true,
@@ -38,7 +38,7 @@
       "resources/js/sultana-platformer.js"
     ],
     "css": [
-      "assets/app-vG_cNJ3K.css"
+      "assets/app-CqAQum1q.css"
     ]
   },
   "resources/js/sultana-garden.js": {

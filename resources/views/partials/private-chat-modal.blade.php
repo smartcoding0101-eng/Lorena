@@ -88,6 +88,9 @@
                         <button type="button" class="pchat-hdr-btn" id="pchat-call-video-btn" title="Videollamada" aria-label="Videollamada">
                             <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polygon points="23 7 16 12 23 17 23 7"/><rect x="1" y="5" width="15" height="14" rx="2" ry="2"/></svg>
                         </button>
+                        <button type="button" class="pchat-hdr-btn" id="pchat-music-btn" title="Música MP3 sincronizada juntos" aria-label="Música MP3 sincronizada">
+                            <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 18V5l12-2v13"/><circle cx="6" cy="18" r="3"/><circle cx="18" cy="16" r="3"/></svg>
+                        </button>
                         <button type="button" class="pchat-hdr-btn" id="pchat-theater-btn" title="Cine sincronizado y pantalla" aria-label="Cine y compartir pantalla">
                             <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="2" y="3" width="20" height="14" rx="2" ry="2"/><line x1="8" y1="21" x2="16" y2="21"/><line x1="12" y1="17" x2="12" y2="21"/></svg>
                         </button>
@@ -147,6 +150,20 @@
                     </div>
                 </div>
             </header>
+
+            <!-- Barra compacta de Llamada Minimizada (visible dentro del chat en Top Layer) -->
+            <div class="pchat-room-call-banner" id="pchat-room-call-banner" hidden role="region" aria-label="Llamada en curso">
+                <button type="button" class="pchat-rcall-restore" id="pchat-rcall-restore-btn" title="Volver a pantalla de llamada">
+                    <span class="pchat-vcall-pulse" aria-hidden="true"></span>
+                    <strong id="pchat-rcall-label">📞 En llamada</strong>
+                    <span class="pchat-rcall-timer" id="pchat-rcall-timer">00:00</span>
+                </button>
+                <div class="pchat-rcall-actions">
+                    <button type="button" class="pchat-rcall-btn" id="pchat-rcall-mute-btn" title="Silenciar micrófono" aria-label="Silenciar micrófono">🎙️</button>
+                    <button type="button" class="pchat-rcall-btn" id="pchat-rcall-speaker-btn" title="Activar o desactivar altavoz" aria-label="Altavoz" aria-pressed="false">🔈</button>
+                    <button type="button" class="pchat-rcall-btn is-hangup" id="pchat-rcall-hangup-btn" title="Colgar llamada" aria-label="Colgar llamada">☎️ Colgar</button>
+                </div>
+            </div>
 
             <!-- Aviso amigable para activar notificaciones Push de mensajes y llamadas -->
             <div class="pchat-push-prompt-bar" id="pchat-push-prompt-bar" hidden>
@@ -234,6 +251,85 @@
                 </div>
             </div>
 
+            <!-- Reproductor MP3 Sincronizado dentro del Chat (Copia con 6 audios visibles + segundo plano) -->
+            <section class="pchat-music-panel" id="pchat-music-panel" hidden aria-label="Reproductor MP3 Sincronizado del Chat">
+                <div class="pchat-mp-header">
+                    <div class="pchat-mp-header-left">
+                        <div class="pchat-mp-vinyl" id="pchat-mp-vinyl" aria-hidden="true"><span>🎵</span></div>
+                        <div class="pchat-mp-heading">
+                            <span class="pchat-mp-eyebrow">🎧 MÚSICA JUNTOS · TIEMPO REAL</span>
+                            <strong class="pchat-mp-title" id="pchat-mp-title">Elige un MP3 de la lista guardada</strong>
+                            <small class="pchat-mp-status" id="pchat-mp-status">Sincronizado para ambos (funciona en segundo plano)</small>
+                        </div>
+                    </div>
+                    <div class="pchat-mp-header-actions">
+                        <span class="pchat-mp-sync-pill" id="pchat-mp-sync-pill">🟢 Listo</span>
+                        <button type="button" class="pchat-ctx-close" id="pchat-mp-close-btn" title="Minimizar reproductor (sigue sonando)" aria-label="Minimizar reproductor">—</button>
+                    </div>
+                </div>
+
+                <div class="pchat-mp-transport">
+                    <div class="pchat-mp-progress-row">
+                        <span class="pchat-mp-time" id="pchat-mp-cur-time">0:00</span>
+                        <input type="range" id="pchat-mp-seek" class="pchat-mp-seek" min="0" max="100" step="0.2" value="0" aria-label="Progreso de canción">
+                        <span class="pchat-mp-time" id="pchat-mp-dur-time">0:00</span>
+                    </div>
+                    <div class="pchat-mp-btns-row">
+                        <div class="pchat-mp-btns-main">
+                            <button type="button" class="pchat-mp-ctrl" id="pchat-mp-prev-btn" title="Canción anterior" aria-label="Anterior">⏮</button>
+                            <button type="button" class="pchat-mp-play-btn" id="pchat-mp-play-btn" title="Reproducir o pausar para ambos" aria-label="Play/Pausa">▶</button>
+                            <button type="button" class="pchat-mp-ctrl" id="pchat-mp-next-btn" title="Siguiente canción" aria-label="Siguiente">⏭</button>
+                            <button type="button" class="pchat-mp-ctrl" id="pchat-mp-loop-btn" title="Repetir canción" aria-label="Repetir">🔁</button>
+                            <button type="button" class="pchat-mp-ctrl" id="pchat-mp-resync-btn" title="Resincronizar reloj con pareja" aria-label="Resincronizar">🔄</button>
+                        </div>
+                        <div class="pchat-mp-vol-wrap">
+                            <button type="button" class="pchat-mp-ctrl is-small" id="pchat-mp-mute-btn" title="Silenciar mi volumen" aria-label="Volumen">🔊</button>
+                            <input type="range" id="pchat-mp-volume" class="pchat-mp-vol-slider" min="0" max="1" step="0.02" value="0.9" aria-label="Tu volumen local">
+                            <button type="button" class="pchat-mp-stop-btn" id="pchat-mp-stop-btn" title="Detener música para ambos">⏹</button>
+                        </div>
+                    </div>
+                </div>
+
+                <div class="pchat-mp-library-bar">
+                    <input type="search" id="pchat-mp-search" class="pchat-mp-search" placeholder="🔍 Filtrar audios guardados..." autocomplete="off" aria-label="Buscar canción guardada">
+                    <label class="pchat-mp-upload-btn" title="Subir MP3 y guardarlo para ambos en la lista">
+                        <span>📁 Subir MP3</span>
+                        <input type="file" id="pchat-mp-upload-input" accept="audio/*,.mp3,.m4a,.wav,.ogg,.aac,.flac" hidden>
+                    </label>
+                    <button type="button" class="pchat-mp-refresh-btn" id="pchat-mp-refresh-btn" title="Actualizar lista guardada">🔄</button>
+                </div>
+
+                <form id="pchat-mp-url-form" class="pchat-mp-url-form">
+                    <input type="text" id="pchat-mp-url-input" class="pchat-mp-url-input" placeholder="Pega URL directa de MP3 o YouTube para guardar en la lista..." autocomplete="off">
+                    <input type="text" id="pchat-mp-title-input" class="pchat-mp-url-input is-title" maxlength="120" placeholder="Título (opcional)">
+                    <button type="submit" class="pchat-mp-add-btn" id="pchat-mp-save-url-btn">💾 Guardar</button>
+                </form>
+
+                <div class="pchat-mp-list-meta">
+                    <span id="pchat-mp-list-count">Lista guardada (0 audios)</span>
+                    <small>6 audios visibles · Toca cualquiera para escuchar juntos</small>
+                </div>
+
+                <ul class="pchat-mp-track-list" id="pchat-mp-track-list">
+                    <li class="pchat-mp-empty">Cargando lista de canciones guardadas...</li>
+                </ul>
+            </section>
+
+            <!-- Barra compacta de Música MP3 Sincronizada (cuando se minimiza el panel MP3 dentro del chat) -->
+            <div class="pchat-music-mini-bar" id="pchat-music-mini-bar" hidden>
+                <button type="button" class="pchat-mmini-info" id="pchat-mmini-open-btn" title="Abrir reproductor MP3 del chat">
+                    <span class="pchat-mmini-disc" id="pchat-mmini-disc" aria-hidden="true">🎵</span>
+                    <strong id="pchat-mmini-title">Música juntos</strong>
+                    <span class="pchat-mmini-time" id="pchat-mmini-time">0:00</span>
+                </button>
+                <div class="pchat-mmini-actions">
+                    <button type="button" class="pchat-rcall-btn" id="pchat-mmini-prev-btn" title="Anterior">⏮</button>
+                    <button type="button" class="pchat-rcall-btn" id="pchat-mmini-play-btn" title="Play/Pausa para ambos">▶</button>
+                    <button type="button" class="pchat-rcall-btn" id="pchat-mmini-next-btn" title="Siguiente">⏭</button>
+                    <button type="button" class="pchat-rcall-btn is-hangup" id="pchat-mmini-stop-btn" title="Detener música para ambos">⏹</button>
+                </div>
+            </div>
+
             <!-- Visor Integrado de Cine / Transmisión en Vivo encima del chat -->
             <div class="pchat-theater-dock" id="pchat-theater-dock" hidden>
                 <div class="pchat-theater-dock-bar">
@@ -250,6 +346,7 @@
                 <div class="pchat-theater-viewport" id="pchat-theater-viewport">
                     <div id="pchat-theater-yt-wrap" class="pchat-theater-yt-wrap" hidden></div>
                     <video id="pchat-theater-wp-video" class="pchat-theater-video" controls playsinline hidden></video>
+                    <audio id="pchat-theater-wp-audio" preload="auto" playsinline hidden></audio>
                     <video id="pchat-theater-rtc-video" class="pchat-theater-video" controls playsinline autoplay hidden></video>
                     <video id="pchat-theater-local-src" hidden playsinline></video>
                     <button type="button" class="pchat-theater-sync-tap-btn" id="pchat-theater-sync-tap-btn" hidden>🔊 Toca aquí para sincronizar audio/video con tu pareja</button>
@@ -522,8 +619,8 @@
     </div>
 </div>
 
-<!-- Overlay global de Llamada Entrante estilo WhatsApp -->
-<div class="pchat-incoming-call-overlay" id="pchat-incoming-call-overlay" hidden role="alertdialog" aria-modal="true" aria-labelledby="pchat-incall-title">
+<!-- Overlay global nativo Top-Layer de Llamada Entrante estilo WhatsApp -->
+<dialog class="pchat-incoming-call-overlay" id="pchat-incoming-call-overlay" aria-modal="true" aria-labelledby="pchat-incall-title">
     <div class="pchat-incall-card">
         <div class="pchat-incall-pulse-ring">
             <span class="pchat-incall-avatar" id="pchat-incall-avatar">🌹</span>
@@ -541,10 +638,10 @@
             </button>
         </div>
     </div>
-</div>
+</dialog>
 
-<!-- Pantalla de Llamada / Videollamada Activa estilo WhatsApp -->
-<div class="pchat-active-call-overlay" id="pchat-active-call-overlay" hidden role="dialog" aria-modal="true" aria-labelledby="pchat-acall-peer-name">
+<!-- Pantalla nativa Top-Layer de Llamada / Videollamada Activa estilo WhatsApp -->
+<dialog class="pchat-active-call-overlay" id="pchat-active-call-overlay" aria-modal="true" aria-labelledby="pchat-acall-peer-name">
     <div class="pchat-acall-shell">
         <header class="pchat-acall-header">
             <div class="pchat-acall-meta">
@@ -575,14 +672,15 @@
                 <input type="range" id="pchat-acall-volume" min="0" max="2" step="0.05" value="1.25">
             </label>
             <button type="button" class="pchat-acall-ctrl-btn" id="pchat-acall-mute-btn">🎙️ Mic</button>
+            <button type="button" class="pchat-acall-ctrl-btn" id="pchat-acall-speaker-btn" aria-pressed="false" title="Activar o desactivar altavoz">🔈 Altavoz</button>
             <button type="button" class="pchat-acall-ctrl-btn" id="pchat-acall-camera-btn" hidden>📹 Cámara ON</button>
             <button type="button" class="pchat-acall-ctrl-btn" id="pchat-acall-flip-btn" hidden>🔄 Girar</button>
             <button type="button" class="pchat-acall-hangup-btn" id="pchat-acall-hangup-btn">☎️ Colgar</button>
         </footer>
     </div>
-</div>
+</dialog>
 
-<!-- Píldora flotante cuando la llamada está minimizada -->
+<!-- Píldora flotante cuando la llamada está minimizada fuera del chat -->
 <div class="pchat-call-mini-pill" id="pchat-call-mini-pill" hidden role="region" aria-label="Llamada en curso">
     <button type="button" class="pchat-call-mini-restore" id="pchat-call-mini-restore" title="Volver a la pantalla de llamada">
         <span class="pchat-vcall-pulse" aria-hidden="true"></span>
@@ -590,5 +688,6 @@
         <span class="pchat-call-mini-timer" id="pchat-call-mini-timer">00:00</span>
     </button>
     <button type="button" class="pchat-call-mini-btn" id="pchat-call-mini-mute" title="Silenciar micrófono">🎙️</button>
+    <button type="button" class="pchat-call-mini-btn" id="pchat-call-mini-speaker" title="Altavoz" aria-pressed="false">🔈</button>
     <button type="button" class="pchat-call-mini-btn is-hangup" id="pchat-call-mini-hangup" title="Colgar llamada">☎️</button>
 </div>

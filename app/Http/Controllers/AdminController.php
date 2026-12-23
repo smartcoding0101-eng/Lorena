@@ -622,6 +622,7 @@ class AdminController extends Controller
             'private_chat_password_version' => GardenSetting::getValue('private_chat_password_version', '1'),
             'webrtc_turn_urls' => GardenSetting::getValue('webrtc_turn_urls', ''),
             'webrtc_turn_username' => GardenSetting::getValue('webrtc_turn_username', ''),
+            'webrtc_turn_api_url' => GardenSetting::getValue('webrtc_turn_api_url', ''),
             'youtube_api_key_configured' => trim((string) (GardenSetting::getValue('youtube_api_key') ?? '')) !== '',
         ]);
     }
@@ -638,6 +639,7 @@ class AdminController extends Controller
             'webrtc_turn_urls' => 'nullable|string|max:500',
             'webrtc_turn_username' => 'nullable|string|max:120',
             'webrtc_turn_credential' => 'nullable|string|max:200',
+            'webrtc_turn_api_url' => 'nullable|url|max:500',
             'youtube_api_key' => 'nullable|string|max:200',
         ]);
 
@@ -659,6 +661,9 @@ class AdminController extends Controller
         }
         if (! empty($validated['webrtc_turn_credential'])) {
             GardenSetting::setValue('webrtc_turn_credential', trim((string) $validated['webrtc_turn_credential']));
+        }
+        if (array_key_exists('webrtc_turn_api_url', $validated)) {
+            GardenSetting::setValue('webrtc_turn_api_url', trim((string) $validated['webrtc_turn_api_url']));
         }
         if (! empty($validated['youtube_api_key'])) {
             GardenSetting::setValue('youtube_api_key', trim((string) $validated['youtube_api_key']));

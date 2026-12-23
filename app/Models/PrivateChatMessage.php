@@ -71,6 +71,8 @@ class PrivateChatMessage extends Model
             return '';
         }
 
-        return $this->created_at->format('H:i');
+        $tz = config('app.display_timezone', 'America/La_Paz');
+
+        return $this->created_at->copy()->timezone($tz)->format('H:i');
     }
 }

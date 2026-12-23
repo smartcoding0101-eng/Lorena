@@ -731,21 +731,21 @@
                     </div>
                 </div>
 
-                <!-- Pestañas de Carga y Gestión Multimedia -->
+                <!-- Pestañas de Carga y Gestión Multimedia (Lista de 6 audios visibles al frente) -->
                 <div class="fmp-tabs-bar">
-                    <button type="button" class="fmp-tab-btn is-active" data-fmp-tab="tab-local">
+                    <button type="button" class="fmp-tab-btn is-active" data-fmp-tab="tab-playlist">
+                        <span>📋 Lista (<strong id="fmp-playlist-count">0</strong>)</span>
+                    </button>
+                    <button type="button" class="fmp-tab-btn" data-fmp-tab="tab-local">
                         <span>📁 Local</span>
                     </button>
                     <button type="button" class="fmp-tab-btn" data-fmp-tab="tab-url">
                         <span>🔗 Enlace / YT</span>
                     </button>
-                    <button type="button" class="fmp-tab-btn" data-fmp-tab="tab-playlist">
-                        <span>📋 Lista (<strong id="fmp-playlist-count">0</strong>)</span>
-                    </button>
                 </div>
 
                 <!-- Panel: Archivos Locales (Drag & Drop) -->
-                <div class="fmp-tab-panel" id="fmp-panel-local">
+                <div class="fmp-tab-panel" id="fmp-panel-local" style="display: none;">
                     <div class="fmp-dropzone" id="fmp-dropzone">
                         <span class="fmp-dropzone-icon">📥</span>
                         <div class="fmp-dropzone-text">
@@ -779,8 +779,8 @@
                     </form>
                 </div>
 
-                <!-- Panel: Lista de Reproducción / Historial -->
-                <div class="fmp-tab-panel" id="fmp-panel-playlist" style="display: none;">
+                <!-- Panel: Lista de Reproducción / 6 Audios Visibles -->
+                <div class="fmp-tab-panel" id="fmp-panel-playlist" style="display: block;">
                     <div class="fmp-playlist-toolbar">
                         <span class="fmp-playlist-meta" id="fmp-playlist-meta">Pistas en la lista</span>
                         <div class="fmp-playlist-actions-inline">

@@ -196,7 +196,7 @@ export function buildWhatsAppAudioBubble({ src, fallbackSrc = null, durationSec 
     wrap.className = `wa-voice-player is-${variant}`;
 
     const audio = new Audio();
-    audio.preload = 'auto';
+    audio.preload = (src && src.startsWith('blob:')) ? 'auto' : 'metadata';
     audio.muted = false;
     audio.volume = 1;
     audio.playsInline = true;

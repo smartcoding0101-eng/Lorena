@@ -1026,6 +1026,8 @@ export function initializeAdminSystem() {
             if (turnUrlsEl) turnUrlsEl.value = data.webrtc_turn_urls || '';
             const turnUserEl = form.querySelector('#setting-webrtc-turn-username');
             if (turnUserEl) turnUserEl.value = data.webrtc_turn_username || '';
+            const turnApiEl = form.querySelector('#setting-webrtc-turn-api-url');
+            if (turnApiEl) turnApiEl.value = data.webrtc_turn_api_url || '';
             const ytKeyEl = form.querySelector('#setting-youtube-api-key');
             if (ytKeyEl && data.youtube_api_key_configured) {
                 ytKeyEl.placeholder = 'API Key configurada (déjalo vacío para mantener actual)';
@@ -1057,6 +1059,7 @@ export function initializeAdminSystem() {
                 }
                 payload.webrtc_turn_urls = String(formData.get('webrtc_turn_urls') || '').trim();
                 payload.webrtc_turn_username = String(formData.get('webrtc_turn_username') || '').trim();
+                payload.webrtc_turn_api_url = String(formData.get('webrtc_turn_api_url') || '').trim();
                 const turnCred = String(formData.get('webrtc_turn_credential') || '').trim();
                 if (turnCred) {
                     payload.webrtc_turn_credential = turnCred;
