@@ -383,4 +383,19 @@ class PrivateChatCallsAndNotificationsTest extends TestCase
             ->assertOk()
             ->assertJsonPath('webrtc_turn_api_url', 'https://demo.metered.live/api/v1/turn/credentials?apiKey=demo');
     }
+
+    public function test_caller_cancel_during_simultaneous_accept_ends_call_cleanly(): void
+    {
+        $this->postJson('/private-chat/pair', ['password' => 'Admin12345', 'role' => 'admin'])->assertOk();
+        $raceCall = $this->postJson('/private-chat/calls/start', ['call_type' => 'audio'])->assertCreated();
+        $raceUuid = $raceCall->json('call.call_uuid');
+
+        $this->withSession([])->postJson('/private-chat/pair', ['password' => 'Admin12345', 'role' => 'guest'])->assertOk();
+        $this->postJson("/private-chat/calls/{$raceUuid}/accept")->assertOk();
+
+        $this->withSession([])->postJson('/private-chat/pair', ['password' => 'Admin12345', 'role' => 'admin'])->assertOk();
+        $this->postJson("/private-chat/calls/{$raceUuid}/cancel")
+            ->assertOk()
+            ->assertJsonPath('call.status', 'ended');
+    }
 }

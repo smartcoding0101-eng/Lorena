@@ -240,6 +240,8 @@ class PrivateChatCallController extends Controller
                 $call,
                 $call->call_type === 'video' ? '📹 Videollamada rechazada' : '📞 Llamada rechazada'
             );
+        } elseif ($call->status === 'accepted' && $call->callee_role === $paired['role']) {
+            return $this->end($request, $callUuid);
         }
 
         return response()->json([
@@ -283,6 +285,8 @@ class PrivateChatCallController extends Controller
                 $call,
                 $call->call_type === 'video' ? '📹 Videollamada perdida' : '📞 Llamada perdida'
             );
+        } elseif ($call->status === 'accepted' && $call->caller_role === $paired['role']) {
+            return $this->end($request, $callUuid);
         }
 
         return response()->json([

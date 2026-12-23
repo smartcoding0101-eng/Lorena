@@ -2016,6 +2016,10 @@ dialog.pchat-incoming-call-overlay:not([open]) {
     align-items: center;
     gap: 6px;
     cursor: pointer;
+    position: relative;
+    z-index: 25;
+    touch-action: manipulation;
+    pointer-events: auto;
 }
 
 .pchat-incall-btn span {
@@ -2211,6 +2215,12 @@ dialog.pchat-active-call-overlay:not([open]) {
     color: rgba(251, 207, 232, 0.75);
 }
 
+dialog.pchat-active-call-overlay[open],
+dialog.pchat-incoming-call-overlay[open] {
+    display: flex;
+    pointer-events: auto;
+}
+
 .pchat-acall-controls {
     display: flex;
     align-items: center;
@@ -2220,6 +2230,10 @@ dialog.pchat-active-call-overlay:not([open]) {
     padding: 14px 16px;
     background: rgba(255, 255, 255, 0.06);
     border-top: 1px solid rgba(255, 255, 255, 0.1);
+    flex-shrink: 0;
+    position: relative;
+    z-index: 20;
+    pointer-events: auto;
 }
 
 .pchat-acall-vol {
@@ -2351,6 +2365,10 @@ dialog.pchat-active-call-overlay:not([open]) {
     font-weight: 800;
     cursor: pointer;
     box-shadow: 0 6px 18px rgba(225, 29, 72, 0.4);
+    position: relative;
+    z-index: 25;
+    touch-action: manipulation;
+    pointer-events: auto;
 }
 
 /* Píldora flotante cuando la llamada está minimizada */

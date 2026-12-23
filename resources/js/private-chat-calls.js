@@ -28,6 +28,7 @@ function tuneVoiceSdp(sdp) {
 
 export function createPrivateChatCallsController({
     getCsrf,
+    onSyncCsrf,
     getMyRole,
     getPeerName,
     setFeedback,
@@ -118,6 +119,35 @@ export function createPrivateChatCallsController({
     let isStartingCall = false;
     let callAbortedBeforeStart = false;
     let pendingCallType = 'audio';
+    const dismissedCallUuids = new Set();
+
+    function markCallDismissed(uuid) {
+        if (!uuid) return;
+        dismissedCallUuids.add(uuid);
+        setTimeout(() => dismissedCallUuids.delete(uuid), 65000);
+    }
+
+    async function postCallEndpoint(url, payloadObj = null) {
+        const sendReq = () => fetch(url, {
+            method: 'POST',
+            headers: headersJson(),
+            keepalive: true,
+            body: payloadObj ? JSON.stringify(payloadObj) : undefined,
+        });
+
+        let res = await sendReq();
+        if (res.status === 419) {
+            try {
+                const stRes = await fetch('/private-chat/status?chat_focused=0', { headers: { 'Accept': 'application/json' } });
+                if (stRes.ok) {
+                    const stData = await stRes.json();
+                    if (stData.csrf_token) onSyncCsrf?.(stData.csrf_token);
+                    res = await sendReq();
+                }
+            } catch (_) {}
+        }
+        return res;
+    }
 
     // Timbre / Ringtone Web Audio (con pre-desbloqueo para Chrome/Safari móvil)
     let ringtoneCtx = null;
@@ -982,8 +1012,10 @@ export function createPrivateChatCallsController({
 
     async function rejectIncomingCall() {
         const uuid = currentCall?.call_uuid;
+        markCallDismissed(uuid);
         callAbortedBeforeStart = true;
         isStartingCall = false;
+        isActionBusy = false;
         stopRingtone();
         currentCall = null;
         cleanupCallMediaAndPeer();
@@ -991,11 +1023,7 @@ export function createPrivateChatCallsController({
 
         if (uuid) {
             try {
-                await fetch(`/private-chat/calls/${encodeURIComponent(uuid)}/reject`, {
-                    method: 'POST',
-                    headers: headersJson(),
-                    keepalive: true,
-                });
+                await postCallEndpoint(`/private-chat/calls/${encodeURIComponent(uuid)}/reject`);
             } catch (_) {}
         }
         onCallHistoryNeedsRefresh?.();
@@ -1003,20 +1031,17 @@ export function createPrivateChatCallsController({
 
     async function cancelOutgoingCall(reason = 'cancelled') {
         const uuid = currentCall?.call_uuid;
+        markCallDismissed(uuid);
         callAbortedBeforeStart = true;
         isStartingCall = false;
+        isActionBusy = false;
         currentCall = null;
         cleanupCallMediaAndPeer();
         syncCallUI();
 
         if (uuid) {
             try {
-                await fetch(`/private-chat/calls/${encodeURIComponent(uuid)}/cancel`, {
-                    method: 'POST',
-                    headers: headersJson(),
-                    keepalive: true,
-                    body: JSON.stringify({ reason }),
-                });
+                await postCallEndpoint(`/private-chat/calls/${encodeURIComponent(uuid)}/cancel`, { reason });
             } catch (_) {}
         }
         onCallHistoryNeedsRefresh?.();
@@ -1024,6 +1049,7 @@ export function createPrivateChatCallsController({
 
     async function endActiveCall() {
         callAbortedBeforeStart = true;
+        isActionBusy = false;
         if (isStartingCall && !currentCall) {
             isStartingCall = false;
             cleanupCallMediaAndPeer();
@@ -1031,6 +1057,7 @@ export function createPrivateChatCallsController({
             return;
         }
         if (!currentCall) {
+            isStartingCall = false;
             cleanupCallMediaAndPeer();
             syncCallUI();
             return;
@@ -1041,16 +1068,14 @@ export function createPrivateChatCallsController({
         }
 
         const uuid = currentCall.call_uuid;
+        markCallDismissed(uuid);
+        isStartingCall = false;
         currentCall = null;
         cleanupCallMediaAndPeer();
         syncCallUI();
 
         try {
-            await fetch(`/private-chat/calls/${encodeURIComponent(uuid)}/end`, {
-                method: 'POST',
-                headers: headersJson(),
-                keepalive: true,
-            });
+            await postCallEndpoint(`/private-chat/calls/${encodeURIComponent(uuid)}/end`);
         } catch (_) {}
         onCallHistoryNeedsRefresh?.();
     }
@@ -1058,6 +1083,14 @@ export function createPrivateChatCallsController({
     function applyCallState(callData, serverIce = null) {
         if (Array.isArray(serverIce) && serverIce.length > 0) {
             iceServers = serverIce;
+        }
+
+        if (callData?.call_uuid && dismissedCallUuids.has(callData.call_uuid)) {
+            return;
+        }
+
+        if (isStartingCall && callAbortedBeforeStart) {
+            return;
         }
 
         if (!callData || !['ringing', 'accepted'].includes(callData.status)) {
@@ -1115,12 +1148,38 @@ export function createPrivateChatCallsController({
     headerAudioCallBtn?.addEventListener('click', () => startCall('audio'));
     headerVideoCallBtn?.addEventListener('click', () => startCall('video'));
 
-    incomingAcceptBtn?.addEventListener('click', acceptIncomingCall);
-    incomingRejectBtn?.addEventListener('click', rejectIncomingCall);
+    incomingAcceptBtn?.addEventListener('click', (e) => {
+        e.stopPropagation();
+        acceptIncomingCall();
+    });
+    incomingRejectBtn?.addEventListener('click', (e) => {
+        e.stopPropagation();
+        rejectIncomingCall();
+    });
 
-    btnHangup?.addEventListener('click', endActiveCall);
-    miniHangupBtn?.addEventListener('click', endActiveCall);
-    roomCallHangupBtn?.addEventListener('click', endActiveCall);
+    const handleHangupClick = (e) => {
+        e.preventDefault();
+        e.stopPropagation();
+        endActiveCall();
+    };
+    btnHangup?.addEventListener('click', handleHangupClick);
+    miniHangupBtn?.addEventListener('click', handleHangupClick);
+    roomCallHangupBtn?.addEventListener('click', handleHangupClick);
+
+    // Respaldo global en captura por si algún nodo interno absorbe el evento o el usuario toca rápido
+    document.addEventListener('click', (e) => {
+        if (e.target.closest('#pchat-acall-hangup-btn, #pchat-call-mini-hangup, #pchat-rcall-hangup-btn')) {
+            if (currentCall || isStartingCall || activeOverlay?.open) {
+                endActiveCall();
+            }
+            return;
+        }
+        if (e.target.closest('#pchat-incall-reject-btn')) {
+            if (currentCall || incomingOverlay?.open) {
+                rejectIncomingCall();
+            }
+        }
+    }, true);
 
     btnMinimize?.addEventListener('click', () => {
         isCallMinimized = true;

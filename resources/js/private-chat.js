@@ -233,6 +233,7 @@ export function initPrivateChatSystem() {
 
     const callsCtrl = createPrivateChatCallsController({
         getCsrf,
+        onSyncCsrf: syncCsrfToken,
         getMyRole: () => myRole,
         getPeerName: () => peerNameEl?.textContent || (myRole === 'admin' ? 'Carla Lorena' : 'Administrador'),
         setFeedback,
