@@ -91,6 +91,9 @@
                         <button type="button" class="pchat-hdr-btn" id="pchat-music-btn" title="Música MP3 sincronizada juntos" aria-label="Música MP3 sincronizada">
                             <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 18V5l12-2v13"/><circle cx="6" cy="18" r="3"/><circle cx="18" cy="16" r="3"/></svg>
                         </button>
+                        <button type="button" class="pchat-hdr-btn" id="pchat-games-btn" title="Juegos en línea en pareja (6 juegos)" aria-label="Juegos en pareja">
+                            <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="2" y="6" width="20" height="12" rx="6"/><line x1="6" y1="12" x2="10" y2="12"/><line x1="8" y1="10" x2="8" y2="14"/><circle cx="15" cy="13" r="1"/><circle cx="17" cy="11" r="1"/></svg>
+                        </button>
                         <button type="button" class="pchat-hdr-btn" id="pchat-theater-btn" title="Cine sincronizado y pantalla" aria-label="Cine y compartir pantalla">
                             <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="2" y="3" width="20" height="14" rx="2" ry="2"/><line x1="8" y1="21" x2="16" y2="21"/><line x1="12" y1="17" x2="12" y2="21"/></svg>
                         </button>
@@ -100,6 +103,10 @@
                                 <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="5" r="1"/><circle cx="12" cy="12" r="1"/><circle cx="12" cy="19" r="1"/></svg>
                             </button>
                             <div class="pchat-more-menu" id="pchat-more-menu" role="menu" hidden>
+                                <button type="button" class="pchat-menu-item" id="pchat-more-games-btn" role="menuitem">
+                                    <span class="pchat-menu-icon" aria-hidden="true">🎮</span>
+                                    <span>Juegos en pareja (6)</span>
+                                </button>
                                 <button type="button" class="pchat-menu-item" id="pchat-voice-call-btn" role="menuitem">
                                     <span class="pchat-menu-icon" aria-hidden="true">🎙️</span>
                                     <span>Audio compartido (Cine)</span>
@@ -327,6 +334,19 @@
                     <button type="button" class="pchat-rcall-btn" id="pchat-mmini-play-btn" title="Play/Pausa para ambos">▶</button>
                     <button type="button" class="pchat-rcall-btn" id="pchat-mmini-next-btn" title="Siguiente">⏭</button>
                     <button type="button" class="pchat-rcall-btn is-hangup" id="pchat-mmini-stop-btn" title="Detener música para ambos">⏹</button>
+                </div>
+            </div>
+
+            <!-- Barra compacta de Juego en Pareja Activo (cuando se minimiza el modal del juego) -->
+            <div class="pchat-game-mini-bar" id="pchat-game-mini-bar" hidden>
+                <button type="button" class="pchat-gmini-open" id="pchat-gmini-open-btn" title="Volver al tablero del juego">
+                    <span class="pchat-gmini-ico" aria-hidden="true">🎮</span>
+                    <strong id="pchat-gmini-title">Juego en curso</strong>
+                    <span class="pchat-gmini-badge" id="pchat-gmini-turn">Tu turno</span>
+                </button>
+                <div class="pchat-gmini-actions">
+                    <button type="button" class="pchat-rcall-btn" id="pchat-gmini-open2-btn">Abrir tablero</button>
+                    <button type="button" class="pchat-rcall-btn is-hangup" id="pchat-gmini-stop-btn" title="Terminar juego">✕</button>
                 </div>
             </div>
 
@@ -676,6 +696,120 @@
             <button type="button" class="pchat-acall-ctrl-btn" id="pchat-acall-camera-btn" hidden>📹 Cámara ON</button>
             <button type="button" class="pchat-acall-ctrl-btn" id="pchat-acall-flip-btn" hidden>🔄 Girar</button>
             <button type="button" class="pchat-acall-hangup-btn" id="pchat-acall-hangup-btn">☎️ Colgar</button>
+        </footer>
+    </div>
+</dialog>
+
+<!-- Modal Top-Layer de Juegos en Línea 1-a-1 dentro del Chat Privado -->
+<dialog class="pchat-games-modal" id="pchat-games-modal" aria-modal="true" aria-labelledby="pchat-games-modal-title">
+    <div class="pchat-games-shell">
+        <header class="pchat-games-header">
+            <div class="pchat-games-hdr-left">
+                <span class="pchat-games-hdr-ico" aria-hidden="true">🎮</span>
+                <div class="pchat-games-hdr-text">
+                    <strong id="pchat-games-modal-title">Juegos en Pareja · En Vivo</strong>
+                    <small id="pchat-games-scoreboard">🌹 0 — 0 👑</small>
+                </div>
+            </div>
+            <div class="pchat-games-hdr-actions">
+                <span class="pchat-games-turn-pill" id="pchat-games-turn-pill" hidden>Listo</span>
+                <button type="button" class="pchat-games-hdr-btn" id="pchat-games-back-lobby-btn" hidden title="Elegir otro juego">🎲 Otros</button>
+                <button type="button" class="pchat-games-hdr-btn" id="pchat-games-minimize-btn" title="Volver al chat (mantiene partida activa)">💬 Chat</button>
+                <button type="button" class="pchat-games-hdr-btn is-close" id="pchat-games-close-btn" title="Cerrar juegos" aria-label="Cerrar juegos">✕</button>
+            </div>
+        </header>
+
+        <div class="pchat-games-reaction-toast" id="pchat-games-reaction-toast" hidden></div>
+
+        <div class="pchat-games-body">
+            <!-- Selector de los 6 Juegos en Línea -->
+            <div class="pchat-games-lobby" id="pchat-games-lobby">
+                <p class="pchat-games-lobby-intro">Elige un juego para competir o disfrutar juntos en tiempo real:</p>
+
+                <div class="pchat-games-grid">
+                    <!-- 1. Ludo Romántico -->
+                    <article class="pchat-game-card">
+                        <div class="pchat-gc-head"><span>🎲</span><strong>Ludo Romántico</strong></div>
+                        <p>Parchís clásico 1 vs 1: 4 fichas cada uno, casillas seguras, capturas y meta.</p>
+                        <button type="button" class="pchat-gc-play-btn" data-start-game="ludo">▶ Jugar Ludo</button>
+                    </article>
+
+                    <!-- 2. Carrera de Laberinto -->
+                    <article class="pchat-game-card">
+                        <div class="pchat-gc-head"><span>🌀</span><strong>Laberinto en Vivo</strong></div>
+                        <p>Mismo mapa generado al instante. Compite por llegar primero al centro.</p>
+                        <div class="pchat-gc-pills" role="group" aria-label="Modo Laberinto">
+                            <button type="button" class="pchat-gc-pill is-active" data-game-opt="maze" data-submode="race">🏁 Carrera</button>
+                            <button type="button" class="pchat-gc-pill" data-game-opt="maze" data-submode="fog">🔦 Niebla</button>
+                        </div>
+                        <button type="button" class="pchat-gc-play-btn" data-start-game="maze">▶ Jugar Laberinto</button>
+                    </article>
+
+                    <!-- 3. Adivinanzas & Ahorcado -->
+                    <article class="pchat-game-card">
+                        <div class="pchat-gc-head"><span>🧩</span><strong>Adivinanzas & Ahorcado</strong></div>
+                        <p>Resuelve acertijos juntos o pon una palabra secreta con pista personalizada.</p>
+                        <div class="pchat-gc-pills" role="group" aria-label="Modo Adivinanzas">
+                            <button type="button" class="pchat-gc-pill is-active" data-game-opt="riddle" data-submode="bank">🎲 Acertijos</button>
+                            <button type="button" class="pchat-gc-pill" data-game-opt="riddle" data-submode="custom">🤫 Secreta</button>
+                        </div>
+                        <div class="pchat-gc-custom-fields" id="pchat-riddle-custom-box" hidden>
+                            <input type="text" id="pchat-riddle-secret-input" maxlength="32" placeholder="Palabra secreta (sin acentos/números)">
+                            <input type="text" id="pchat-riddle-hint-input" maxlength="120" placeholder="Pista para tu pareja...">
+                        </div>
+                        <button type="button" class="pchat-gc-play-btn" data-start-game="riddle">▶ Jugar Adivinanzas</button>
+                    </article>
+
+                    <!-- 4. Conecta 4 & Tres en Raya Infinito -->
+                    <article class="pchat-game-card">
+                        <div class="pchat-gc-head"><span>🔴</span><strong>Conecta 4 / Gato Infinito</strong></div>
+                        <p>Estrategia por turnos: tablero 7×6 o 3 en raya donde nunca hay empates.</p>
+                        <div class="pchat-gc-pills" role="group" aria-label="Modo Conecta 4">
+                            <button type="button" class="pchat-gc-pill is-active" data-game-opt="connect4" data-submode="classic">🔴 Conecta 4</button>
+                            <button type="button" class="pchat-gc-pill" data-game-opt="connect4" data-submode="infinite_ttt">❌ Gato Infinito</button>
+                        </div>
+                        <button type="button" class="pchat-gc-play-btn" data-start-game="connect4">▶ Jugar Estrategia</button>
+                    </article>
+
+                    <!-- 5. Dibuja y Adivina -->
+                    <article class="pchat-game-card">
+                        <div class="pchat-gc-head"><span>🎨</span><strong>Dibuja y Adivina</strong></div>
+                        <p>Dibuja con el dedo o ratón en vivo mientras tu pareja adivina qué es.</p>
+                        <div class="pchat-gc-custom-fields">
+                            <input type="text" id="pchat-draw-custom-input" maxlength="32" placeholder="Palabra opcional (vacío = al azar)">
+                        </div>
+                        <button type="button" class="pchat-gc-play-btn" data-start-game="draw">▶ Empezar a Dibujar</button>
+                    </article>
+
+                    <!-- 6. Verdad o Reto / Preguntas en Pareja -->
+                    <article class="pchat-game-card">
+                        <div class="pchat-gc-head"><span>💌</span><strong>Preguntas / Verdad o Reto</strong></div>
+                        <p>Responden en secreto al mismo tiempo y las cartas se revelan juntas.</p>
+                        <div class="pchat-gc-pills" role="group" aria-label="Mazo de cartas">
+                            <button type="button" class="pchat-gc-pill is-active" data-game-opt="truth_or_dare" data-submode="romantic">🌹 Romántico</button>
+                            <button type="button" class="pchat-gc-pill" data-game-opt="truth_or_dare" data-submode="fun">😂 Divertido</button>
+                            <button type="button" class="pchat-gc-pill" data-game-opt="truth_or_dare" data-submode="memories">📸 Recuerdos</button>
+                        </div>
+                        <button type="button" class="pchat-gc-play-btn" data-start-game="truth_or_dare">▶ Sacar Carta</button>
+                    </article>
+                </div>
+            </div>
+
+            <!-- Escenario Interactivo del Juego Activo -->
+            <div class="pchat-game-stage" id="pchat-game-stage" hidden></div>
+        </div>
+
+        <footer class="pchat-games-footer" id="pchat-games-footer" hidden>
+            <div class="pchat-games-reacts" aria-label="Reacciones rápidas">
+                <button type="button" class="pchat-gr-btn" data-game-react="😂">😂</button>
+                <button type="button" class="pchat-gr-btn" data-game-react="🔥">🔥</button>
+                <button type="button" class="pchat-gr-btn" data-game-react="❤️">❤️</button>
+                <button type="button" class="pchat-gr-btn" data-game-react="😮">😮</button>
+                <button type="button" class="pchat-gr-btn" data-game-react="👏">👏</button>
+                <button type="button" class="pchat-gr-btn" data-game-react="😜">😜</button>
+                <button type="button" class="pchat-gr-btn" data-game-react="💨">💨</button>
+            </div>
+            <button type="button" class="pchat-games-stop-btn" id="pchat-games-stop-btn">⏹ Terminar partida</button>
         </footer>
     </div>
 </dialog>

@@ -409,5 +409,20 @@ Route::prefix('private-chat')->name('private-chat.')->group(function () {
         ->where('callUuid', '[A-Za-z0-9-]+')
         ->middleware('throttle:30,1')
         ->name('calls.end');
+
+    // ── Juegos en Línea en Pareja 1-a-1 dentro del Chat Privado ──
+    Route::get('/games/state', [\App\Http\Controllers\PrivateChatGameController::class, 'state'])->name('games.state');
+    Route::post('/games/start', [\App\Http\Controllers\PrivateChatGameController::class, 'start'])
+        ->middleware('throttle:45,1')
+        ->name('games.start');
+    Route::post('/games/action', [\App\Http\Controllers\PrivateChatGameController::class, 'action'])
+        ->middleware('throttle:180,1')
+        ->name('games.action');
+    Route::post('/games/reaction', [\App\Http\Controllers\PrivateChatGameController::class, 'react'])
+        ->middleware('throttle:60,1')
+        ->name('games.reaction');
+    Route::post('/games/stop', [\App\Http\Controllers\PrivateChatGameController::class, 'stop'])
+        ->middleware('throttle:30,1')
+        ->name('games.stop');
 });
 

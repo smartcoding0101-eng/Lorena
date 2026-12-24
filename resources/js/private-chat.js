@@ -9,6 +9,7 @@ import { createVoiceRecorderController, buildWhatsAppAudioBubble, formatAudioSec
 import { createPrivateChatTheaterController } from './private-chat-theater.js';
 import { createPrivateChatVoiceController } from './private-chat-voice.js';
 import { createPrivateChatCallsController } from './private-chat-calls.js';
+import { createPrivateChatGamesController } from './private-chat-games.js';
 
 const QUICK_REACTIONS = ['❤️', '😂', '😭', '🤔', '👏', '🔥', '😍', '😢'];
 const ALLOWED_MIME_PREFIXES = ['image/', 'video/', 'audio/'];
@@ -248,6 +249,15 @@ export function initPrivateChatSystem() {
             } else {
                 refreshBackgroundChatStatus();
             }
+        },
+    });
+
+    const gamesCtrl = createPrivateChatGamesController({
+        getCsrf,
+        getMyRole: () => myRole,
+        setFeedback,
+        onRefreshChat: () => {
+            if (dialog.open && isPaired) syncIncrementalMessages();
         },
     });
 
@@ -1412,6 +1422,7 @@ export function initPrivateChatSystem() {
             if (data.theme) applyPersonalTheme(data.theme);
             if (data.theater) theaterCtrl.applyTheaterState(data.theater, { force: true, timing: { t0, t1 } });
             if (data.voice) voiceCtrl.applyVoiceState(data.voice, data.ice_servers);
+            if (data.game) gamesCtrl?.applyGameState?.(data.game);
             if ('active_call' in data) callsCtrl?.applyCallState?.(data.active_call, data.ice_servers);
             if ('pinned_message' in data) renderPinnedBar(data.pinned_message);
 
@@ -1470,6 +1481,7 @@ export function initPrivateChatSystem() {
             if (data.theme) applyPersonalTheme(data.theme);
             if (data.theater) theaterCtrl.applyTheaterState(data.theater, { timing: { t0, t1 } });
             if (data.voice) voiceCtrl.applyVoiceState(data.voice, data.ice_servers);
+            if (data.game) gamesCtrl?.applyGameState?.(data.game);
             if ('active_call' in data) callsCtrl?.applyCallState?.(data.active_call, data.ice_servers);
             if (Array.isArray(data.updates) && data.updates.length > 0) {
                 upsertRenderedMessages(data.updates);
@@ -2566,16 +2578,30 @@ export function initPrivateChatSystem() {
         }
     }
 
+    let programmaticCloseTimer = null;
+
+    function forceCloseChatDialog() {
+        allowProgrammaticClose = true;
+        clearTimeout(programmaticCloseTimer);
+        if (typeof dialog.close === 'function' && dialog.open) {
+            dialog.close();
+        } else {
+            dialog.removeAttribute('open');
+        }
+        // El evento nativo 'close' se dispara asíncronamente en la siguiente tarea;
+        // mantenemos la bandera activa brevemente hasta que ese evento termine.
+        programmaticCloseTimer = setTimeout(() => {
+            allowProgrammaticClose = false;
+        }, 300);
+    }
+
     function minimizeDialog() {
         closeExitConfirm();
         closePickersInChat();
         if (recorder.isRecording()) recorder.cancel();
         if (isPaired) sendTypingHeartbeat(false, 'text', false);
         isMinimized = true;
-        allowProgrammaticClose = true;
-        if (typeof dialog.close === 'function' && dialog.open) dialog.close();
-        else dialog.removeAttribute('open');
-        allowProgrammaticClose = false;
+        forceCloseChatDialog();
         releaseChatHistoryGuard();
         syncUnreadBadgesUI(lastUnreadCount);
         updateMinimizedSubtitle();
@@ -2594,18 +2620,18 @@ export function initPrivateChatSystem() {
         stopRoomPolling();
         theaterCtrl.cleanupOnClose();
         voiceCtrl.cleanupOnClose();
+        gamesCtrl?.cleanupOnClose?.();
         if (recorder.isRecording()) recorder.cancel();
         if (isPaired) sendTypingHeartbeat(false, 'text', false);
-        allowProgrammaticClose = true;
-        if (typeof dialog.close === 'function' && dialog.open) dialog.close();
-        else dialog.removeAttribute('open');
-        allowProgrammaticClose = false;
+        forceCloseChatDialog();
         releaseChatHistoryGuard();
         callsCtrl?.syncCallUI?.();
         scheduleBackgroundStatusPoll();
     }
 
     async function openOrRestoreDialog({ maximize = null } = {}) {
+        allowProgrammaticClose = false;
+        clearTimeout(programmaticCloseTimer);
         closeExitConfirm();
         isMinimized = false;
         if (minimizedPill) minimizedPill.hidden = true;
@@ -3013,11 +3039,13 @@ export function initPrivateChatSystem() {
         openExitConfirm('close');
     }
 
-    exitConfirmNoBtn?.addEventListener('click', () => {
+    exitConfirmNoBtn?.addEventListener('click', (e) => {
+        e.stopPropagation();
         closeExitConfirm();
         pushChatHistoryGuard();
     });
-    exitConfirmYesBtn?.addEventListener('click', () => {
+    exitConfirmYesBtn?.addEventListener('click', (e) => {
+        e.stopPropagation();
         if (pendingExitAction === 'unpair') {
             performUnpair();
         } else {
@@ -3054,6 +3082,7 @@ export function initPrivateChatSystem() {
     dialog.addEventListener('close', () => {
         if (allowProgrammaticClose) {
             allowProgrammaticClose = false;
+            clearTimeout(programmaticCloseTimer);
             return;
         }
         if (isPaired && !isMinimized && !roomView?.hidden) {
@@ -3196,6 +3225,9 @@ export function initPrivateChatSystem() {
             theaterCtrl?.openMusicPlayer?.();
             theaterCtrl?.forceResyncFromServer?.();
         }
+        if (ev?.detail?.openGame && isPaired) {
+            gamesCtrl?.openGamesModal?.();
+        }
     });
 
     function readDeepLinkParam(key) {
@@ -3231,6 +3263,9 @@ export function initPrivateChatSystem() {
             if (readDeepLinkParam('sync_music') === '1' && isPaired) {
                 theaterCtrl?.openMusicPlayer?.();
                 theaterCtrl?.forceResyncFromServer?.();
+            }
+            if (readDeepLinkParam('open_game') === '1' && isPaired) {
+                gamesCtrl?.openGamesModal?.();
             }
         }, 320);
     }

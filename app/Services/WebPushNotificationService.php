@@ -251,6 +251,39 @@ class WebPushNotificationService
     }
 
     /**
+     * Notificación Push cuando inicia partida o es el turno de tu pareja en Juegos en Línea.
+     */
+    public function sendPrivateChatGameAlert(string $targetRole, string $title, string $body, int $version = 1): int
+    {
+        if (! Schema::hasTable('private_chat_push_subscriptions')) {
+            return 0;
+        }
+
+        $subscriptions = PrivateChatPushSubscription::query()->where('role', $targetRole)->get();
+        if ($subscriptions->isEmpty()) {
+            return 0;
+        }
+
+        // Si tiene el chat abierto y enfocado en este instante, no duplicar Push del sistema
+        $peerPresence = PrivateChatPresence::query()->find($targetRole);
+        if ($peerPresence?->chat_open_until && $peerPresence->chat_open_until->gt(now())) {
+            return 0;
+        }
+
+        $payload = [
+            'kind' => 'game_turn',
+            'title' => $title,
+            'body' => $body,
+            'url' => '/#inicio?open_private_chat=1&open_game=1',
+            'tag' => 'pchat-game-' . $version,
+            'open_private_chat' => true,
+            'open_game' => true,
+        ];
+
+        return $this->dispatchToSubscriptions($subscriptions, $payload, PrivateChatPushSubscription::class);
+    }
+
+    /**
      * Notificación Push cuando inicia Audio en Vivo, Cine Sincronizado o Pantalla Compartida.
      */
     public function sendPrivateChatLiveActivityAlert(string $role, string $title, string $body, string $tag): int
@@ -330,6 +363,7 @@ class WebPushNotificationService
             $ttl = match ($kind) {
                 'incoming_call' => 50,
                 'music_sync' => 180,
+                'game_turn' => 180,
                 default => 3600,
             };
             $pushOptions = [

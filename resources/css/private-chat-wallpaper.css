@@ -3524,3 +3524,900 @@ textarea.pchat-message-input {
         flex: 1;
     }
 }
+
+/* ==========================================================================
+   SALÓN DE 6 JUEGOS EN LÍNEA 1-A-1 EN PAREJA (MODAL TOP LAYER + TABLEROS)
+   ========================================================================== */
+
+.pchat-game-mini-bar {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    padding: 6px 12px;
+    background: linear-gradient(135deg, #4c1d95, #6d28d9);
+    color: #ffffff;
+    border-bottom: 1px solid rgba(221, 214, 254, 0.32);
+    z-index: 23;
+}
+
+.pchat-game-mini-bar[hidden] {
+    display: none !important;
+}
+
+.pchat-gmini-open {
+    border: none;
+    background: transparent;
+    color: #ffffff;
+    display: inline-flex;
+    align-items: center;
+    gap: 7px;
+    cursor: pointer;
+    padding: 0;
+    min-width: 0;
+    font-size: 12px;
+}
+
+.pchat-gmini-open strong {
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    max-width: 145px;
+}
+
+.pchat-gmini-badge {
+    background: rgba(255, 255, 255, 0.18);
+    padding: 2px 7px;
+    border-radius: 999px;
+    font-size: 10.5px;
+    font-weight: 700;
+}
+
+.pchat-gmini-actions {
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    flex-shrink: 0;
+}
+
+dialog.pchat-games-modal,
+.pchat-games-modal {
+    position: fixed;
+    inset: 0;
+    margin: 0;
+    border: none;
+    width: 100%;
+    height: 100%;
+    max-width: none;
+    max-height: none;
+    z-index: 100072;
+    background: rgba(17, 5, 13, 0.72);
+    backdrop-filter: blur(8px);
+    -webkit-backdrop-filter: blur(8px);
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    padding: 12px;
+    box-sizing: border-box;
+}
+
+dialog.pchat-games-modal[open] {
+    display: flex;
+}
+
+.pchat-games-modal[hidden],
+dialog.pchat-games-modal:not([open]) {
+    display: none !important;
+}
+
+dialog.pchat-games-modal::backdrop {
+    background: rgba(17, 5, 13, 0.68);
+    backdrop-filter: blur(8px);
+}
+
+.pchat-games-shell {
+    width: min(640px, 100%);
+    height: min(760px, calc(100dvh - 20px));
+    background: linear-gradient(180deg, #fffdfd 0%, #fff1f6 100%);
+    border: 1.5px solid rgba(219, 39, 119, 0.28);
+    border-radius: 22px;
+    overflow: hidden;
+    display: flex;
+    flex-direction: column;
+    box-shadow: 0 28px 75px rgba(59, 10, 42, 0.45);
+    color: #1f2937;
+}
+
+.pchat-games-header {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    padding: 11px 14px;
+    background: linear-gradient(135deg, #be185d, #9d174d);
+    color: #ffffff;
+    flex-shrink: 0;
+}
+
+.pchat-games-hdr-left {
+    display: flex;
+    align-items: center;
+    gap: 9px;
+    min-width: 0;
+}
+
+.pchat-games-hdr-ico {
+    font-size: 20px;
+}
+
+.pchat-games-hdr-text {
+    display: flex;
+    flex-direction: column;
+    min-width: 0;
+}
+
+.pchat-games-hdr-text strong {
+    font-size: 13.5px;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+}
+
+.pchat-games-hdr-text small {
+    font-size: 11.5px;
+    color: #fbcfe8;
+    font-weight: 700;
+}
+
+.pchat-games-hdr-actions {
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    flex-shrink: 0;
+}
+
+.pchat-games-turn-pill {
+    font-size: 10.5px;
+    font-weight: 800;
+    padding: 3px 8px;
+    border-radius: 999px;
+    background: rgba(255, 255, 255, 0.2);
+    color: #ffffff;
+}
+
+.pchat-games-turn-pill.is-mine {
+    background: #10b981;
+    color: #ffffff;
+}
+
+.pchat-games-hdr-btn {
+    border: 1px solid rgba(255, 255, 255, 0.28);
+    background: rgba(255, 255, 255, 0.16);
+    color: #ffffff;
+    border-radius: 999px;
+    padding: 5px 9px;
+    font-size: 11.5px;
+    font-weight: 700;
+    cursor: pointer;
+}
+
+.pchat-games-hdr-btn.is-close {
+    width: 28px;
+    height: 28px;
+    padding: 0;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+}
+
+.pchat-games-reaction-toast {
+    background: #4c1d95;
+    color: #ffffff;
+    font-size: 12.5px;
+    font-weight: 700;
+    text-align: center;
+    padding: 4px 10px;
+}
+
+.pchat-games-body {
+    flex: 1;
+    min-height: 0;
+    overflow-y: auto;
+    padding: 12px 14px;
+}
+
+.pchat-games-lobby-intro {
+    margin: 0 0 10px;
+    font-size: 12.5px;
+    color: #831843;
+    font-weight: 600;
+}
+
+.pchat-games-grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(230px, 1fr));
+    gap: 10px;
+}
+
+.pchat-game-card {
+    background: #ffffff;
+    border: 1.5px solid rgba(219, 39, 119, 0.18);
+    border-radius: 16px;
+    padding: 12px;
+    display: flex;
+    flex-direction: column;
+    gap: 7px;
+    box-shadow: 0 6px 18px rgba(131, 24, 67, 0.06);
+}
+
+.pchat-gc-head {
+    display: flex;
+    align-items: center;
+    gap: 7px;
+    font-size: 14px;
+    color: #831843;
+}
+
+.pchat-game-card p {
+    margin: 0;
+    font-size: 11.5px;
+    line-height: 1.4;
+    color: #4b5563;
+    flex: 1;
+}
+
+.pchat-gc-pills {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 5px;
+}
+
+.pchat-gc-pill {
+    border: 1px solid rgba(219, 39, 119, 0.25);
+    background: #fff1f5;
+    color: #9d174d;
+    border-radius: 999px;
+    padding: 4px 9px;
+    font-size: 11px;
+    font-weight: 700;
+    cursor: pointer;
+}
+
+.pchat-gc-pill.is-active {
+    background: #be185d;
+    color: #ffffff;
+    border-color: #be185d;
+}
+
+.pchat-gc-custom-fields {
+    display: flex;
+    flex-direction: column;
+    gap: 5px;
+}
+
+.pchat-gc-custom-fields input {
+    border: 1px solid rgba(219, 39, 119, 0.25);
+    border-radius: 8px;
+    padding: 6px 9px;
+    font-size: 11.5px;
+    background: #ffffff;
+    color: #1f2937;
+}
+
+.pchat-gc-play-btn {
+    border: none;
+    background: linear-gradient(135deg, #ec4899, #be185d);
+    color: #ffffff;
+    border-radius: 10px;
+    padding: 8px 12px;
+    font-size: 12.5px;
+    font-weight: 800;
+    cursor: pointer;
+    box-shadow: 0 4px 12px rgba(190, 24, 93, 0.25);
+}
+
+.pchat-games-footer {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    padding: 8px 14px;
+    background: #ffffff;
+    border-top: 1px solid rgba(219, 39, 119, 0.16);
+    flex-shrink: 0;
+}
+
+.pchat-games-reacts {
+    display: flex;
+    gap: 4px;
+    flex-wrap: wrap;
+}
+
+.pchat-gr-btn {
+    border: 1px solid rgba(219, 39, 119, 0.2);
+    background: #fff5f8;
+    border-radius: 999px;
+    width: 30px;
+    height: 30px;
+    font-size: 15px;
+    cursor: pointer;
+}
+
+.pchat-games-stop-btn {
+    border: none;
+    background: #fee2e2;
+    color: #be123c;
+    border-radius: 9px;
+    padding: 6px 10px;
+    font-size: 11.5px;
+    font-weight: 700;
+    cursor: pointer;
+}
+
+.pchat-gs-status-row {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    background: #ffffff;
+    border: 1px solid rgba(219, 39, 119, 0.2);
+    border-radius: 12px;
+    padding: 7px 11px;
+    margin-bottom: 10px;
+    font-size: 12px;
+    font-weight: 700;
+    color: #831843;
+}
+
+.pchat-gs-replay-btn {
+    border: none;
+    background: #10b981;
+    color: #ffffff;
+    border-radius: 8px;
+    padding: 5px 10px;
+    font-size: 11.5px;
+    font-weight: 800;
+    cursor: pointer;
+}
+
+/* 1. Ludo */
+.pchat-ludo-wrap {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 10px;
+}
+
+.pchat-ludo-board {
+    display: grid;
+    grid-template-columns: repeat(15, 1fr);
+    grid-template-rows: repeat(15, 1fr);
+    width: min(390px, 100%);
+    aspect-ratio: 1 / 1;
+    border: 2px solid #831843;
+    border-radius: 12px;
+    overflow: hidden;
+    background: #ffffff;
+}
+
+.pchat-ludo-cell {
+    border: 0.5px solid rgba(131, 24, 67, 0.14);
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    position: relative;
+    font-size: 10px;
+    color: #9d174d;
+}
+
+.pchat-ludo-cell.is-base-admin { background: #fce7f3; border-color: rgba(219, 39, 119, 0.22); }
+.pchat-ludo-cell.is-base-guest { background: #d1fae5; border-color: rgba(16, 185, 129, 0.22); }
+.pchat-ludo-cell.is-base-deco-1 { background: #fef3c7; }
+.pchat-ludo-cell.is-base-deco-2 { background: #ede9fe; }
+.pchat-ludo-cell.is-lane-admin,
+.pchat-ludo-cell.is-start-admin { background: #fbcfe8; }
+.pchat-ludo-cell.is-lane-guest,
+.pchat-ludo-cell.is-start-guest { background: #a7f3d0; }
+.pchat-ludo-cell.is-center-goal { background: #fde68a; font-size: 15px; }
+.pchat-ludo-cell.is-safe-sq { background: #fffbeb; }
+
+.pchat-ludo-token {
+    border: 1.5px solid #ffffff;
+    border-radius: 50%;
+    width: 82%;
+    height: 82%;
+    font-size: 11px;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    padding: 0;
+    cursor: default;
+    z-index: 3;
+    box-shadow: 0 2px 5px rgba(0, 0, 0, 0.25);
+}
+
+.pchat-ludo-token.is-admin { background: #be185d; color: #ffffff; }
+.pchat-ludo-token.is-guest { background: #059669; color: #ffffff; }
+.pchat-ludo-token.is-movable {
+    cursor: pointer;
+    transform: scale(1.18);
+    box-shadow: 0 0 0 2.5px #facc15, 0 4px 10px rgba(0, 0, 0, 0.35);
+    z-index: 5;
+}
+
+.pchat-ludo-dock {
+    width: min(390px, 100%);
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+}
+
+.pchat-ludo-legend {
+    display: flex;
+    flex-direction: column;
+    gap: 3px;
+    font-size: 11px;
+    font-weight: 700;
+}
+
+.pchat-ludo-dice-btn {
+    border: none;
+    background: linear-gradient(135deg, #be185d, #9d174d);
+    color: #ffffff;
+    border-radius: 14px;
+    padding: 8px 14px;
+    display: inline-flex;
+    align-items: center;
+    gap: 8px;
+    cursor: pointer;
+}
+
+.pchat-ludo-dice-btn:disabled {
+    opacity: 0.55;
+    cursor: not-allowed;
+}
+
+.pchat-ludo-dice-face {
+    width: 30px;
+    height: 30px;
+    border-radius: 8px;
+    background: #ffffff;
+    color: #831843;
+    font-size: 17px;
+    font-weight: 900;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+}
+
+/* 2. Laberinto */
+.pchat-maze-wrap {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 10px;
+}
+
+.pchat-maze-meta {
+    width: min(360px, 100%);
+    display: flex;
+    justify-content: space-between;
+    font-size: 12px;
+    font-weight: 700;
+    color: #831843;
+}
+
+.pchat-maze-grid {
+    display: grid;
+    grid-template-columns: repeat(var(--maze-size, 15), 1fr);
+    width: min(350px, 100%);
+    aspect-ratio: 1 / 1;
+    border: 2px solid #831843;
+    border-radius: 12px;
+    overflow: hidden;
+    touch-action: none;
+}
+
+.pchat-maze-cell {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    font-size: 13px;
+}
+
+.pchat-maze-cell.is-wall { background: #3b0a2a; }
+.pchat-maze-cell.is-path { background: #fff5f8; }
+.pchat-maze-cell.is-fogged { background: #180612 !important; color: transparent !important; }
+.pchat-maze-cell.is-goal { background: #fef08a; }
+.pchat-maze-cell.has-me { background: #fbcfe8; }
+.pchat-maze-cell.has-peer { background: #a7f3d0; }
+
+.pchat-maze-dpad {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 4px;
+}
+
+.pchat-dpad-mid {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+}
+
+.pchat-dpad-btn {
+    width: 44px;
+    height: 40px;
+    border-radius: 10px;
+    border: 1px solid rgba(219, 39, 119, 0.3);
+    background: #ffffff;
+    font-size: 18px;
+    cursor: pointer;
+    touch-action: manipulation;
+}
+
+.pchat-dpad-center {
+    width: 34px;
+    text-align: center;
+    font-size: 18px;
+}
+
+/* 3. Adivinanzas & Ahorcado */
+.pchat-riddle-wrap {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 10px;
+}
+
+.pchat-riddle-hearts {
+    font-size: 16px;
+    font-weight: 700;
+    color: #be185d;
+}
+
+.pchat-riddle-hint-card {
+    width: 100%;
+    background: #ffffff;
+    border: 1px solid rgba(219, 39, 119, 0.25);
+    border-radius: 12px;
+    padding: 10px 12px;
+    font-size: 13px;
+    color: #1f2937;
+    text-align: center;
+}
+
+.pchat-riddle-word {
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: center;
+    gap: 6px;
+    margin: 4px 0;
+}
+
+.pchat-riddle-tile {
+    width: 28px;
+    height: 34px;
+    border-bottom: 3px solid #be185d;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    font-size: 17px;
+    font-weight: 900;
+    color: #831843;
+}
+
+.pchat-riddle-tile.is-space {
+    width: 14px;
+    border-bottom-color: transparent;
+}
+
+.pchat-riddle-kbd {
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: center;
+    gap: 5px;
+    max-width: 460px;
+}
+
+.pchat-riddle-key {
+    min-width: 32px;
+    height: 34px;
+    border-radius: 8px;
+    border: 1px solid rgba(219, 39, 119, 0.25);
+    background: #ffffff;
+    color: #1f2937;
+    font-weight: 800;
+    cursor: pointer;
+}
+
+.pchat-riddle-key.is-hit {
+    background: #10b981;
+    color: #ffffff;
+    border-color: #10b981;
+}
+
+.pchat-riddle-key.is-miss {
+    background: #f3f4f6;
+    color: #9ca3af;
+}
+
+.pchat-riddle-guess-form {
+    display: flex;
+    gap: 6px;
+    width: min(420px, 100%);
+}
+
+.pchat-riddle-guess-form input {
+    flex: 1;
+    border: 1px solid rgba(219, 39, 119, 0.3);
+    border-radius: 10px;
+    padding: 7px 10px;
+    font-size: 12.5px;
+}
+
+.pchat-riddle-guess-form button {
+    border: none;
+    background: #be185d;
+    color: #ffffff;
+    border-radius: 10px;
+    padding: 7px 12px;
+    font-size: 12px;
+    font-weight: 700;
+    cursor: pointer;
+}
+
+/* 4. Conecta 4 & Gato Infinito */
+.pchat-c4-wrap,
+.pchat-ttt-wrap {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 8px;
+}
+
+.pchat-c4-drop-row,
+.pchat-c4-board {
+    display: grid;
+    grid-template-columns: repeat(7, 1fr);
+    gap: 5px;
+    width: min(360px, 100%);
+}
+
+.pchat-c4-col-btn {
+    border: none;
+    background: #fce7f3;
+    color: #9d174d;
+    border-radius: 8px;
+    padding: 4px 0;
+    font-weight: 800;
+    cursor: pointer;
+}
+
+.pchat-c4-col-btn:disabled {
+    opacity: 0.4;
+    cursor: not-allowed;
+}
+
+.pchat-c4-board {
+    background: #9d174d;
+    padding: 8px;
+    border-radius: 14px;
+}
+
+.pchat-c4-slot {
+    aspect-ratio: 1 / 1;
+    border-radius: 50%;
+    background: #fff5f8;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    font-size: 18px;
+}
+
+.pchat-c4-slot.is-admin { background: #fbcfe8; }
+.pchat-c4-slot.is-guest { background: #a7f3d0; }
+.pchat-c4-slot.is-win { box-shadow: 0 0 0 3px #facc15; }
+
+.pchat-ttt-note {
+    margin: 0;
+    font-size: 11.5px;
+    color: #6b7280;
+    text-align: center;
+}
+
+.pchat-ttt-grid {
+    display: grid;
+    grid-template-columns: repeat(3, 1fr);
+    gap: 8px;
+    width: min(260px, 100%);
+}
+
+.pchat-ttt-cell {
+    aspect-ratio: 1 / 1;
+    border-radius: 14px;
+    border: 2px solid rgba(219, 39, 119, 0.25);
+    background: #ffffff;
+    font-size: 32px;
+    cursor: pointer;
+}
+
+.pchat-ttt-cell.is-fading {
+    opacity: 0.48;
+    border-style: dashed;
+}
+
+.pchat-ttt-cell.is-win {
+    background: #fef08a;
+    border-color: #eab308;
+}
+
+/* 5. Dibuja y Adivina */
+.pchat-draw-wrap {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 8px;
+}
+
+.pchat-draw-word-bar {
+    font-size: 13px;
+    color: #831843;
+}
+
+.pchat-draw-canvas {
+    width: min(460px, 100%);
+    height: auto;
+    border: 2px solid rgba(219, 39, 119, 0.3);
+    border-radius: 14px;
+    background: #ffffff;
+    touch-action: none;
+    cursor: crosshair;
+}
+
+.pchat-draw-tools {
+    width: min(460px, 100%);
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+}
+
+.pchat-draw-colors,
+.pchat-draw-actions {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+}
+
+.pchat-draw-swatch {
+    width: 24px;
+    height: 24px;
+    border-radius: 50%;
+    border: 2px solid #ffffff;
+    box-shadow: 0 2px 5px rgba(0, 0, 0, 0.22);
+    cursor: pointer;
+}
+
+.pchat-draw-swatch.is-active {
+    transform: scale(1.18);
+    box-shadow: 0 0 0 2.5px #be185d;
+}
+
+.pchat-draw-wrong {
+    font-size: 11.5px;
+    color: #be123c;
+}
+
+/* 6. Verdad o Reto / Preguntas en Pareja */
+.pchat-tod-wrap {
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+}
+
+.pchat-tod-card {
+    background: linear-gradient(135deg, #be185d, #831843);
+    color: #ffffff;
+    border-radius: 16px;
+    padding: 16px;
+    text-align: center;
+    box-shadow: 0 10px 26px rgba(131, 24, 67, 0.25);
+}
+
+.pchat-tod-kind {
+    display: inline-block;
+    font-size: 10.5px;
+    font-weight: 800;
+    letter-spacing: 0.06em;
+    text-transform: uppercase;
+    background: rgba(255, 255, 255, 0.2);
+    padding: 3px 10px;
+    border-radius: 999px;
+    margin-bottom: 8px;
+}
+
+.pchat-tod-text {
+    margin: 0;
+    font-size: 15px;
+    font-weight: 700;
+    line-height: 1.45;
+}
+
+.pchat-tod-form {
+    display: flex;
+    flex-direction: column;
+    gap: 7px;
+}
+
+.pchat-tod-form textarea {
+    border: 1.5px solid rgba(219, 39, 119, 0.28);
+    border-radius: 12px;
+    padding: 8px 11px;
+    font-size: 13px;
+    font-family: inherit;
+    resize: none;
+}
+
+.pchat-tod-form-btns {
+    display: flex;
+    gap: 8px;
+    justify-content: flex-end;
+    flex-wrap: wrap;
+}
+
+.pchat-tod-send-btn,
+.pchat-tod-done-btn {
+    border: none;
+    border-radius: 10px;
+    padding: 8px 14px;
+    font-size: 12.5px;
+    font-weight: 700;
+    cursor: pointer;
+    color: #ffffff;
+}
+
+.pchat-tod-send-btn { background: #be185d; }
+.pchat-tod-done-btn { background: #059669; }
+
+.pchat-tod-peer-state {
+    margin: 0;
+    font-size: 12px;
+    font-weight: 700;
+    color: #9d174d;
+    text-align: center;
+}
+
+.pchat-tod-reveal-grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(210px, 1fr));
+    gap: 8px;
+}
+
+.pchat-tod-ans-box {
+    background: #ffffff;
+    border: 1.5px solid rgba(219, 39, 119, 0.22);
+    border-radius: 12px;
+    padding: 10px 12px;
+}
+
+.pchat-tod-ans-box.is-guest {
+    border-color: rgba(16, 185, 129, 0.35);
+}
+
+.pchat-tod-ans-box strong {
+    font-size: 12px;
+    color: #831843;
+}
+
+.pchat-tod-ans-box p {
+    margin: 4px 0 0;
+    font-size: 13px;
+    color: #1f2937;
+}
+
+.pchat-tod-next-row {
+    display: flex;
+    justify-content: center;
+}

@@ -6476,6 +6476,7 @@ function initGardenPwaInstall() {
                         incomingCallUuid: event.data.incomingCallUuid || null,
                         callAction: event.data.callAction || '',
                         syncMusic: Boolean(event.data.syncMusic),
+                        openGame: Boolean(event.data.openGame),
                     },
                 }));
             }

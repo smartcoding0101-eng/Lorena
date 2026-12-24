@@ -118,6 +118,7 @@ class PrivateChatController extends Controller
             'auto_admin_hint' => $isSiteAdmin,
             'peer_presence' => self::presencePayload($peerRole),
             'active_call' => PrivateChatCallController::activeCallPayload($myRole),
+            'game' => PrivateChatGameController::gamePayload($myRole),
         ];
     }
 
@@ -315,6 +316,7 @@ class PrivateChatController extends Controller
                 'theater' => PrivateChatTheaterController::theaterPayload(),
                 'voice' => PrivateChatTheaterController::voicePayload(),
                 'active_call' => PrivateChatCallController::activeCallPayload($myRole),
+                'game' => PrivateChatGameController::gamePayload($myRole),
                 'pinned_message' => $this->pinnedMessagePayload($myRole),
             ]);
         }
@@ -347,6 +349,7 @@ class PrivateChatController extends Controller
             'theater' => PrivateChatTheaterController::theaterPayload(),
             'voice' => PrivateChatTheaterController::voicePayload(),
             'active_call' => PrivateChatCallController::activeCallPayload($myRole),
+            'game' => PrivateChatGameController::gamePayload($myRole),
             'ice_servers' => ($afterId === 0 && $beforeId === 0) ? PrivateChatTheaterController::iceServersPayload() : null,
             'pinned_message' => $this->pinnedMessagePayload($myRole),
         ]);
@@ -1482,8 +1485,9 @@ class PrivateChatController extends Controller
 
         $hasCallsTable = Schema::hasTable('private_chat_calls');
         $hasRtcTable = Schema::hasTable('private_chat_rtc_signals');
+        $hasGamesTable = Schema::hasTable('private_chat_games');
 
-        $computeFingerprint = static function () use ($hasCallsTable, $hasRtcTable): string {
+        $computeFingerprint = static function () use ($hasCallsTable, $hasRtcTable, $hasGamesTable): string {
             $msgSig = DB::table('private_chat_messages')
                 ->selectRaw('COALESCE(MAX(id), 0) as max_id, MAX(updated_at) as max_upd')
                 ->first();
@@ -1500,6 +1504,9 @@ class PrivateChatController extends Controller
             $rtcSig = $hasRtcTable
                 ? DB::table('private_chat_rtc_signals')->selectRaw('COALESCE(MAX(id), 0) as max_id')->first()
                 : null;
+            $gameSig = $hasGamesTable
+                ? DB::table('private_chat_games')->where('id', 1)->select('version', 'updated_at')->first()
+                : null;
 
             return implode('|', [
                 (string) ($msgSig->max_id ?? 0),
@@ -1513,6 +1520,8 @@ class PrivateChatController extends Controller
                 (string) ($callSig->max_id ?? 0),
                 (string) ($callSig->max_upd ?? ''),
                 (string) ($rtcSig->max_id ?? 0),
+                (string) ($gameSig->version ?? 0),
+                (string) ($gameSig->updated_at ?? ''),
             ]);
         };
 
