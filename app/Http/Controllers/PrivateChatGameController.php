@@ -203,6 +203,18 @@ class PrivateChatGameController extends Controller
             return $this->unpairedResponse();
         }
 
+        $afterVer = (int) $request->query('after_ver', 0);
+        if ($afterVer > 0 && self::tableExists()) {
+            $curVer = (int) (PrivateChatGame::query()->where('id', 1)->value('version') ?? 1);
+            if ($curVer === $afterVer) {
+                return response()->json([
+                    'success' => true,
+                    'unchanged' => true,
+                    'version' => $curVer,
+                ]);
+            }
+        }
+
         return response()->json([
             'success' => true,
             'game' => self::gamePayload($paired['role']),
@@ -733,7 +745,7 @@ class PrivateChatGameController extends Controller
 
     private static function handleMazeAction(PrivateChatGame $g, string $role, string $name, string $op, array $payload): array
     {
-        if ($op !== 'move') {
+        if (! in_array($op, ['move', 'move_batch'], true)) {
             return ['error' => 'Acción no válida en Laberinto.', 'status' => 422, 'game' => $g];
         }
 
@@ -741,30 +753,54 @@ class PrivateChatGameController extends Controller
         $grid = $state['grid'] ?? [];
         $size = (int) ($state['size'] ?? count($grid));
         [$r, $c] = $state['positions'][$role] ?? [1, 1];
-
-        $dir = (string) ($payload['dir'] ?? '');
-        $delta = match ($dir) {
-            'up' => [-1, 0],
-            'down' => [1, 0],
-            'left' => [0, -1],
-            'right' => [0, 1],
-            default => null,
-        };
-        if (! $delta) {
-            return ['error' => 'Dirección inválida.', 'status' => 422, 'game' => $g];
-        }
-
-        $nr = (int) $r + $delta[0];
-        $nc = (int) $c + $delta[1];
-        if ($nr < 0 || $nc < 0 || $nr >= $size || $nc >= $size || (int) ($grid[$nr][$nc] ?? 1) === 1) {
-            return ['error' => 'Hay muro en esa dirección.', 'status' => 422, 'game' => $g];
-        }
-
-        $state['positions'][$role] = [$nr, $nc];
-        $state['steps'][$role] = (int) ($state['steps'][$role] ?? 0) + 1;
-
         [$gr, $gc] = $state['goal'] ?? [7, 7];
-        if ($nr === (int) $gr && $nc === (int) $gc) {
+
+        $dirsList = $op === 'move_batch'
+            ? array_slice(is_array($payload['dirs'] ?? null) ? $payload['dirs'] : [], 0, 12)
+            : [(string) ($payload['dir'] ?? '')];
+
+        $movedCount = 0;
+        $reachedGoal = false;
+
+        foreach ($dirsList as $dir) {
+            $delta = match ((string) $dir) {
+                'up' => [-1, 0],
+                'down' => [1, 0],
+                'left' => [0, -1],
+                'right' => [0, 1],
+                default => null,
+            };
+            if (! $delta) {
+                if ($op === 'move') {
+                    return ['error' => 'Dirección inválida.', 'status' => 422, 'game' => $g];
+                }
+                break;
+            }
+            $nr = (int) $r + $delta[0];
+            $nc = (int) $c + $delta[1];
+            if ($nr < 0 || $nc < 0 || $nr >= $size || $nc >= $size || (int) ($grid[$nr][$nc] ?? 1) === 1) {
+                if ($op === 'move') {
+                    return ['error' => 'Hay muro en esa dirección.', 'status' => 422, 'game' => $g];
+                }
+                break;
+            }
+            $r = $nr;
+            $c = $nc;
+            $movedCount++;
+            if ($r === (int) $gr && $c === (int) $gc) {
+                $reachedGoal = true;
+                break;
+            }
+        }
+
+        if ($movedCount === 0) {
+            return ['game' => $g];
+        }
+
+        $state['positions'][$role] = [$r, $c];
+        $state['steps'][$role] = (int) ($state['steps'][$role] ?? 0) + $movedCount;
+
+        if ($reachedGoal) {
             $scores = self::incrementScore($g, $role);
             $label = "🏆 ¡{$name} llegó primero al corazón del laberinto!";
             $g->forceFill([
@@ -1132,15 +1168,30 @@ class PrivateChatGameController extends Controller
             }
             $strokes = is_array($state['strokes'] ?? null) ? $state['strokes'] : [];
             if ($op === 'stroke') {
-                $pts = is_array($payload['points'] ?? null) ? array_slice($payload['points'], 0, 120) : [];
+                $pts = is_array($payload['points'] ?? null) ? array_slice($payload['points'], 0, 220) : [];
+                $strokeId = is_string($payload['stroke_id'] ?? null) ? substr($payload['stroke_id'], 0, 32) : null;
                 if (count($pts) > 0) {
-                    $strokes[] = [
+                    $entry = [
+                        'id' => $strokeId,
                         'c' => preg_match('/^#[0-9a-fA-F]{6}$/', (string) ($payload['color'] ?? '')) ? $payload['color'] : '#be185d',
                         'w' => max(2, min(18, (int) ($payload['width'] ?? 4))),
                         'p' => $pts,
                     ];
-                    if (count($strokes) > 90) {
-                        $strokes = array_slice($strokes, -90);
+                    $replaced = false;
+                    if ($strokeId) {
+                        for ($si = count($strokes) - 1; $si >= 0; $si--) {
+                            if (($strokes[$si]['id'] ?? null) === $strokeId) {
+                                $strokes[$si] = $entry;
+                                $replaced = true;
+                                break;
+                            }
+                        }
+                    }
+                    if (! $replaced) {
+                        $strokes[] = $entry;
+                    }
+                    if (count($strokes) > 100) {
+                        $strokes = array_slice($strokes, -100);
                     }
                     $state['strokes'] = $strokes;
                 }

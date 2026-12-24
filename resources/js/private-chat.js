@@ -2077,6 +2077,7 @@ export function initPrivateChatSystem() {
                 syncIncrementalMessages();
                 voiceCtrl?.triggerSignalSync?.();
                 callsCtrl?.triggerSignalSync?.();
+                gamesCtrl?.triggerGameSync?.();
             });
             sseSource.addEventListener('error', () => {
                 // Si el hosting bloquea SSE, el polling adaptativo mantiene la sincronía sin cortes

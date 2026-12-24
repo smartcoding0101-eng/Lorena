@@ -91,9 +91,6 @@
                         <button type="button" class="pchat-hdr-btn" id="pchat-music-btn" title="Música MP3 sincronizada juntos" aria-label="Música MP3 sincronizada">
                             <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 18V5l12-2v13"/><circle cx="6" cy="18" r="3"/><circle cx="18" cy="16" r="3"/></svg>
                         </button>
-                        <button type="button" class="pchat-hdr-btn" id="pchat-games-btn" title="Juegos en línea en pareja (6 juegos)" aria-label="Juegos en pareja">
-                            <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="2" y="6" width="20" height="12" rx="6"/><line x1="6" y1="12" x2="10" y2="12"/><line x1="8" y1="10" x2="8" y2="14"/><circle cx="15" cy="13" r="1"/><circle cx="17" cy="11" r="1"/></svg>
-                        </button>
                         <button type="button" class="pchat-hdr-btn" id="pchat-theater-btn" title="Cine sincronizado y pantalla" aria-label="Cine y compartir pantalla">
                             <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="2" y="3" width="20" height="14" rx="2" ry="2"/><line x1="8" y1="21" x2="16" y2="21"/><line x1="12" y1="17" x2="12" y2="21"/></svg>
                         </button>
@@ -106,6 +103,7 @@
                                 <button type="button" class="pchat-menu-item" id="pchat-more-games-btn" role="menuitem">
                                     <span class="pchat-menu-icon" aria-hidden="true">🎮</span>
                                     <span>Juegos en pareja (6)</span>
+                                    <span class="pchat-menu-status-dot" id="pchat-games-menu-dot" aria-hidden="true"></span>
                                 </button>
                                 <button type="button" class="pchat-menu-item" id="pchat-voice-call-btn" role="menuitem">
                                     <span class="pchat-menu-icon" aria-hidden="true">🎙️</span>
@@ -702,17 +700,19 @@
 
 <!-- Modal Top-Layer de Juegos en Línea 1-a-1 dentro del Chat Privado -->
 <dialog class="pchat-games-modal" id="pchat-games-modal" aria-modal="true" aria-labelledby="pchat-games-modal-title">
+    <canvas class="pchat-games-confetti-canvas" id="pchat-games-confetti-canvas" aria-hidden="true"></canvas>
     <div class="pchat-games-shell">
         <header class="pchat-games-header">
             <div class="pchat-games-hdr-left">
                 <span class="pchat-games-hdr-ico" aria-hidden="true">🎮</span>
                 <div class="pchat-games-hdr-text">
-                    <strong id="pchat-games-modal-title">Juegos en Pareja · En Vivo</strong>
+                    <strong id="pchat-games-modal-title">Juegos 2D en Pareja · En Vivo</strong>
                     <small id="pchat-games-scoreboard">🌹 0 — 0 👑</small>
                 </div>
             </div>
             <div class="pchat-games-hdr-actions">
                 <span class="pchat-games-turn-pill" id="pchat-games-turn-pill" hidden>Listo</span>
+                <button type="button" class="pchat-games-hdr-btn" id="pchat-games-sfx-btn" title="Sonidos de juego" aria-label="Sonidos 2D">🔊</button>
                 <button type="button" class="pchat-games-hdr-btn" id="pchat-games-back-lobby-btn" hidden title="Elegir otro juego">🎲 Otros</button>
                 <button type="button" class="pchat-games-hdr-btn" id="pchat-games-minimize-btn" title="Volver al chat (mantiene partida activa)">💬 Chat</button>
                 <button type="button" class="pchat-games-hdr-btn is-close" id="pchat-games-close-btn" title="Cerrar juegos" aria-label="Cerrar juegos">✕</button>

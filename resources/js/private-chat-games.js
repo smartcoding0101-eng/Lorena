@@ -1,36 +1,29 @@
 // ═══════════════════════════════════════════════════════════════════════════
-//  SALÓN DE 6 JUEGOS EN LÍNEA 1-A-1 EN PAREJA DENTRO DEL CHAT PRIVADO
-//  1. Ludo Romántico  2. Laberinto (Carrera & Niebla)  3. Adivinanzas & Ahorcado
-//  4. Conecta 4 & Gato Infinito  5. Dibuja y Adivina  6. Verdad o Reto / Preguntas
+//  SALÓN 2D DE 6 JUEGOS EN LÍNEA 1-A-1 DENTRO DEL CHAT PRIVADO
+//  Canvas2D 60fps + GSAP + canvas-confetti + Predicción Optimista + SSE Delta
 // ═══════════════════════════════════════════════════════════════════════════
 
-const LUDO_PATH = [
-    [6, 1], [6, 2], [6, 3], [6, 4], [6, 5],
-    [5, 6], [4, 6], [3, 6], [2, 6], [1, 6], [0, 6], [0, 7],
-    [0, 8], [1, 8], [2, 8], [3, 8], [4, 8], [5, 8],
-    [6, 9], [6, 10], [6, 11], [6, 12], [6, 13], [6, 14], [7, 14],
-    [8, 14], [8, 13], [8, 12], [8, 11], [8, 10], [8, 9],
-    [9, 8], [10, 8], [11, 8], [12, 8], [13, 8], [14, 8], [14, 7],
-    [14, 6], [13, 6], [12, 6], [11, 6], [10, 6], [9, 6],
-    [8, 5], [8, 4], [8, 3], [8, 2], [8, 1], [8, 0], [7, 0], [6, 0],
-];
-const LUDO_HOME_LANES = {
-    admin: [[7, 1], [7, 2], [7, 3], [7, 4], [7, 5]],
-    guest: [[7, 13], [7, 12], [7, 11], [7, 10], [7, 9]],
-};
-const LUDO_BASE_SLOTS = {
-    admin: [[1, 1], [1, 4], [4, 1], [4, 4]],
-    guest: [[10, 10], [10, 13], [13, 10], [13, 13]],
-};
-const LUDO_SAFE_SQUARES = new Set([0, 8, 13, 21, 26, 34, 39, 47]);
+import gsap from 'gsap';
+import {
+    createGameAudioSfx,
+    fireModalConfetti,
+    createLudo2DCanvasRenderer,
+    createMaze2DCanvasRenderer,
+    createConnect4CanvasRenderer,
+} from './private-chat-games-2d.js';
+
 const SPANISH_ALPHA = 'ABCDEFGHIJKLMNÑOPQRSTUVWXYZ'.split('');
 
 export function createPrivateChatGamesController({ getCsrf, getMyRole, setFeedback, onRefreshChat }) {
-    const headerBtn = document.getElementById('pchat-games-btn');
-    const moreMenuBtn = document.getElementById('pchat-more-games-btn');
+    const moreBtn = document.getElementById('pchat-more-btn');
+    const moreGamesBtn = document.getElementById('pchat-more-games-btn');
+    const gamesMenuDot = document.getElementById('pchat-games-menu-dot');
+
     const modal = document.getElementById('pchat-games-modal');
+    const confettiCanvas = document.getElementById('pchat-games-confetti-canvas');
     const scoreboardEl = document.getElementById('pchat-games-scoreboard');
     const turnPillEl = document.getElementById('pchat-games-turn-pill');
+    const sfxBtn = document.getElementById('pchat-games-sfx-btn');
     const backLobbyBtn = document.getElementById('pchat-games-back-lobby-btn');
     const minimizeBtn = document.getElementById('pchat-games-minimize-btn');
     const closeBtn = document.getElementById('pchat-games-close-btn');
@@ -52,6 +45,8 @@ export function createPrivateChatGamesController({ getCsrf, getMyRole, setFeedba
     const riddleHintInput = document.getElementById('pchat-riddle-hint-input');
     const drawCustomInput = document.getElementById('pchat-draw-custom-input');
 
+    const sfx = createGameAudioSfx();
+
     const selectedSubmodes = {
         maze: 'race',
         riddle: 'bank',
@@ -61,11 +56,35 @@ export function createPrivateChatGamesController({ getCsrf, getMyRole, setFeedba
 
     let currentGame = { status: 'idle', game_type: null, version: 0, scores: { admin: 0, guest: 0 } };
     let lastRenderedVersion = -1;
+    let lastCelebratedFinishKey = '';
     let lastReactionTs = 0;
     let fastPollTimer = null;
+    let isDeltaPollInFlight = false;
     let isActionBusy = false;
     let drawBrushColor = '#be185d';
     let drawBrushWidth = 4;
+
+    // Instancias 2D persistentes (evitan recrear el Canvas en cada frame o jugada)
+    let activeCanvasRenderer = null;
+    let mountedStageType = null; // 'ludo' | 'maze' | 'connect4_classic' | 'draw' | etc.
+
+    // Cola optimista para Laberinto 60fps sin esperas de red
+    let mazeDirQueue = [];
+    let mazeFlushTimer = null;
+    let isMazeSending = false;
+
+    function syncSfxBtnUI() {
+        if (!sfxBtn) return;
+        const m = sfx.isMuted();
+        sfxBtn.textContent = m ? '🔇' : '🔊';
+        sfxBtn.title = m ? 'Activar sonidos 2D' : 'Silenciar sonidos 2D';
+    }
+    syncSfxBtnUI();
+    sfxBtn?.addEventListener('click', () => {
+        sfx.toggleMute();
+        syncSfxBtnUI();
+        if (!sfx.isMuted()) sfx.play('hit');
+    });
 
     function headersJson() {
         return {
@@ -73,6 +92,14 @@ export function createPrivateChatGamesController({ getCsrf, getMyRole, setFeedba
             'X-CSRF-TOKEN': getCsrf(),
             'Accept': 'application/json',
         };
+    }
+
+    function destroyActiveCanvasRenderer() {
+        if (activeCanvasRenderer && typeof activeCanvasRenderer.destroy === 'function') {
+            activeCanvasRenderer.destroy();
+        }
+        activeCanvasRenderer = null;
+        mountedStageType = null;
     }
 
     function openGamesModal() {
@@ -86,12 +113,21 @@ export function createPrivateChatGamesController({ getCsrf, getMyRole, setFeedba
             modal.setAttribute('open', '');
         }
         renderCurrentView();
+        fetchDeltaGameState();
         syncFastGamePolling();
+        if (!lobbyEl?.hidden) {
+            gsap.fromTo(
+                lobbyEl.querySelectorAll('.pchat-game-card'),
+                { y: 12, opacity: 0 },
+                { y: 0, opacity: 1, duration: 0.24, stagger: 0.035, ease: 'power2.out', clearProps: 'transform,opacity' }
+            );
+        }
     }
 
     function closeGamesModal() {
         if (!modal) return;
         stopFastGamePolling();
+        destroyActiveCanvasRenderer();
         if (typeof modal.close === 'function' && modal.open) {
             try { modal.close(); } catch (_) {}
         }
@@ -99,24 +135,38 @@ export function createPrivateChatGamesController({ getCsrf, getMyRole, setFeedba
         modal.hidden = true;
     }
 
+    async function fetchDeltaGameState() {
+        if (isDeltaPollInFlight) return;
+        isDeltaPollInFlight = true;
+        try {
+            const ver = Number(currentGame?.version || 0);
+            const url = `/private-chat/games/state${ver > 0 ? `?after_ver=${ver}` : ''}`;
+            const res = await fetch(url, { headers: { 'Accept': 'application/json' } });
+            if (res.ok) {
+                const data = await res.json();
+                if (!data.unchanged && data.game) {
+                    applyGameState(data.game);
+                }
+            }
+        } catch (_) {
+        } finally {
+            isDeltaPollInFlight = false;
+        }
+    }
+
     function syncFastGamePolling() {
         stopFastGamePolling();
         const isLiveInteractive = modal?.open && currentGame?.status === 'active'
-            && ['maze', 'draw', 'ludo'].includes(currentGame.game_type);
+            && ['maze', 'draw', 'ludo', 'connect4', 'riddle'].includes(currentGame.game_type);
         if (!isLiveInteractive) return;
-        fastPollTimer = setInterval(async () => {
+        const intervalMs = ['maze', 'draw'].includes(currentGame.game_type) ? 450 : 950;
+        fastPollTimer = setInterval(() => {
             if (!modal?.open || currentGame?.status !== 'active') {
                 stopFastGamePolling();
                 return;
             }
-            try {
-                const res = await fetch('/private-chat/games/state', { headers: { 'Accept': 'application/json' } });
-                if (res.ok) {
-                    const data = await res.json();
-                    if (data.game) applyGameState(data.game);
-                }
-            } catch (_) {}
-        }, 900);
+            fetchDeltaGameState();
+        }, intervalMs);
     }
 
     function stopFastGamePolling() {
@@ -128,9 +178,9 @@ export function createPrivateChatGamesController({ getCsrf, getMyRole, setFeedba
 
     function gameDisplayName(type) {
         return {
-            ludo: '🎲 Ludo Romántico',
-            maze: '🌀 Laberinto en Vivo',
-            riddle: '🧩 Adivinanzas & Ahorcado',
+            ludo: '🎲 Ludo 2D',
+            maze: '🌀 Laberinto 2D',
+            riddle: '🧩 Adivinanzas',
             connect4: currentGame?.state?.submode === 'infinite_ttt' ? '❌ Gato Infinito' : '🔴 Conecta 4',
             draw: '🎨 Dibuja y Adivina',
             truth_or_dare: '💌 Preguntas en Pareja',
@@ -148,9 +198,8 @@ export function createPrivateChatGamesController({ getCsrf, getMyRole, setFeedba
             scoreboardEl.textContent = `🌹 ${adm} — ${gst} 👑`;
         }
 
-        if (headerBtn) {
-            headerBtn.classList.toggle('is-playing', Boolean(isActive));
-        }
+        moreBtn?.classList.toggle('has-live-game', Boolean(isActive));
+        gamesMenuDot?.classList.toggle('is-active', Boolean(isActive));
 
         if (turnPillEl) {
             if (!hasSession) {
@@ -186,12 +235,12 @@ export function createPrivateChatGamesController({ getCsrf, getMyRole, setFeedba
             }
         }
 
-        // Mostrar reacción flotante si llegó una nueva
         const react = currentGame?.state?.last_reaction;
         if (react && react.ts && react.ts > lastReactionTs && reactionToastEl) {
             lastReactionTs = react.ts;
             reactionToastEl.textContent = `${react.emoji} ${react.sender_name || ''}`;
             reactionToastEl.hidden = false;
+            gsap.fromTo(reactionToastEl, { y: -8, opacity: 0 }, { y: 0, opacity: 1, duration: 0.2, ease: 'back.out(1.7)' });
             setTimeout(() => {
                 if (reactionToastEl && lastReactionTs === react.ts) {
                     reactionToastEl.hidden = true;
@@ -203,6 +252,8 @@ export function createPrivateChatGamesController({ getCsrf, getMyRole, setFeedba
     async function startGame(gameType) {
         if (isActionBusy) return;
         isActionBusy = true;
+        destroyActiveCanvasRenderer();
+        mazeDirQueue = [];
         try {
             const payload = {
                 game_type: gameType,
@@ -235,6 +286,7 @@ export function createPrivateChatGamesController({ getCsrf, getMyRole, setFeedba
             if (riddleHintInput) riddleHintInput.value = '';
             if (drawCustomInput) drawCustomInput.value = '';
             lastRenderedVersion = -1;
+            sfx.play('card');
             applyGameState(data.game, { forceRender: true });
             syncFastGamePolling();
         } catch (_) {
@@ -257,6 +309,9 @@ export function createPrivateChatGamesController({ getCsrf, getMyRole, setFeedba
                 if (data.game) applyGameState(data.game);
                 return data;
             }
+            if (data.correct === true) sfx.play('hit');
+            else if (data.correct === false) sfx.play('miss');
+
             if (data.game) applyGameState(data.game, { forceRender: true });
             if (data.game?.status === 'finished') {
                 onRefreshChat?.();
@@ -268,6 +323,8 @@ export function createPrivateChatGamesController({ getCsrf, getMyRole, setFeedba
     }
 
     async function stopGame() {
+        destroyActiveCanvasRenderer();
+        mazeDirQueue = [];
         try {
             const res = await fetch('/private-chat/games/stop', {
                 method: 'POST',
@@ -289,15 +346,26 @@ export function createPrivateChatGamesController({ getCsrf, getMyRole, setFeedba
         if (!forceRender && !typeChanged && incomingVer < Number(currentGame?.version || 0)) {
             return;
         }
+
+        const prevStatus = currentGame?.status;
         currentGame = gameData;
         syncChromeAndMiniBar();
 
         if (modal?.open) {
+            const finishKey = `${gameData.game_type}:${incomingVer}`;
+            if (gameData.status === 'finished' && prevStatus === 'active' && lastCelebratedFinishKey !== finishKey) {
+                lastCelebratedFinishKey = finishKey;
+                if (gameData.winner_role !== 'draw') {
+                    sfx.play('win');
+                    fireModalConfetti(confettiCanvas);
+                }
+            }
+
             if (forceRender || typeChanged || incomingVer !== lastRenderedVersion) {
                 lastRenderedVersion = incomingVer;
                 renderCurrentView();
             }
-            if (currentGame.status === 'active' && ['maze', 'draw', 'ludo'].includes(currentGame.game_type)) {
+            if (currentGame.status === 'active' && ['maze', 'draw', 'ludo', 'connect4', 'riddle'].includes(currentGame.game_type)) {
                 if (!fastPollTimer) syncFastGamePolling();
             } else {
                 stopFastGamePolling();
@@ -310,6 +378,7 @@ export function createPrivateChatGamesController({ getCsrf, getMyRole, setFeedba
         const hasSession = currentGame && ['active', 'finished'].includes(currentGame.status) && currentGame.game_type;
 
         if (!hasSession) {
+            destroyActiveCanvasRenderer();
             lobbyEl.hidden = false;
             stageEl.hidden = true;
             stageEl.innerHTML = '';
@@ -327,203 +396,183 @@ export function createPrivateChatGamesController({ getCsrf, getMyRole, setFeedba
             case 'draw': renderDraw(); break;
             case 'truth_or_dare': renderTruthOrDare(); break;
             default:
+                destroyActiveCanvasRenderer();
                 lobbyEl.hidden = false;
                 stageEl.hidden = true;
         }
     }
 
     function buildStatusBarHtml() {
-        const myRole = getMyRole?.() || 'admin';
-        const isWin = currentGame.status === 'finished';
-        let banner = currentGame.last_action_label || '';
-        if (isWin && currentGame.winner_role && currentGame.winner_role !== 'draw') {
-            banner = currentGame.winner_role === myRole ? `🏆 ¡Ganaste! ${banner}` : `🌹 ${banner}`;
-        }
         return `
             <div class="pchat-gs-status-row">
                 <span class="pchat-gs-log"></span>
-                ${isWin ? `<button type="button" class="pchat-gs-replay-btn" id="pchat-gs-replay-btn">🔄 Jugar otra vez</button>` : ''}
+                <button type="button" class="pchat-gs-replay-btn" id="pchat-gs-replay-btn" hidden>🔄 Jugar otra vez</button>
             </div>
         `;
     }
 
-    function wireReplayBtn(defaultType) {
-        stageEl.querySelector('.pchat-gs-log').textContent = currentGame.last_action_label || '';
-        stageEl.querySelector('#pchat-gs-replay-btn')?.addEventListener('click', () => startGame(defaultType));
+    function updateStatusBarUI(defaultType) {
+        const logEl = stageEl.querySelector('.pchat-gs-log');
+        const replayBtn = stageEl.querySelector('#pchat-gs-replay-btn');
+        const isWin = currentGame.status === 'finished';
+        if (logEl) logEl.textContent = currentGame.last_action_label || '';
+        if (replayBtn) {
+            replayBtn.hidden = !isWin;
+            replayBtn.onclick = () => startGame(defaultType);
+        }
     }
 
-    // ── 1. LUDO ROMÁNTICO RENDERER ───────────────────────────────────────────
-    function tokenCoord(role, pos, idx) {
-        if (pos === -1) return LUDO_BASE_SLOTS[role][idx];
-        if (pos === 56) return [7, 7];
-        if (pos >= 51) return LUDO_HOME_LANES[role][pos - 51] || [7, 7];
-        const offset = role === 'admin' ? 0 : 26;
-        return LUDO_PATH[(offset + pos) % 52];
-    }
-
+    // ── 1. LUDO 2D (CANVAS HI-DPI INTERPOLADO 60 FPS + DADO GSAP) ─────────────
     function renderLudo() {
         const st = currentGame.state || {};
         const myRole = getMyRole?.() || 'admin';
         const myTurn = currentGame.status === 'active' && currentGame.turn_role === myRole;
         const dice = st.dice;
         const lastDice = st.last_dice;
-        const legalSet = new Set(Array.isArray(st.legal_tokens) ? st.legal_tokens.map(Number) : []);
 
-        stageEl.innerHTML = `
-            ${buildStatusBarHtml()}
-            <div class="pchat-ludo-wrap">
-                <div class="pchat-ludo-board" id="pchat-ludo-board"></div>
-                <div class="pchat-ludo-dock">
-                    <div class="pchat-ludo-legend">
-                        <span class="is-admin">🌹 Admin (Tú: ${myRole === 'admin' ? 'Sí' : 'No'})</span>
-                        <span class="is-guest">👑 Invitado (Tú: ${myRole === 'guest' ? 'Sí' : 'No'})</span>
+        if (mountedStageType !== 'ludo' || !activeCanvasRenderer) {
+            destroyActiveCanvasRenderer();
+            stageEl.innerHTML = `
+                ${buildStatusBarHtml()}
+                <div class="pchat-ludo-wrap">
+                    <canvas id="pchat-ludo-canvas" class="pchat-2d-canvas is-square" width="390" height="390"></canvas>
+                    <div class="pchat-ludo-dock">
+                        <div class="pchat-ludo-legend">
+                            <span class="is-admin">🌹 Admin (${myRole === 'admin' ? 'Tú' : 'Pareja'})</span>
+                            <span class="is-guest">👑 Invitado (${myRole === 'guest' ? 'Tú' : 'Pareja'})</span>
+                        </div>
+                        <button type="button" class="pchat-ludo-dice-btn" id="pchat-ludo-roll-btn">
+                            <span class="pchat-ludo-dice-face" id="pchat-ludo-dice-face">🎲</span>
+                            <small id="pchat-ludo-dice-hint">Lanzar dado</small>
+                        </button>
                     </div>
-                    <button type="button" class="pchat-ludo-dice-btn" id="pchat-ludo-roll-btn" ${myTurn && dice === null ? '' : 'disabled'}>
-                        <span class="pchat-ludo-dice-face">${dice ?? lastDice ?? '🎲'}</span>
-                        <small>${myTurn ? (dice === null ? 'Toca para lanzar dado' : `Sacaste ${dice}: toca ficha brillante`) : 'Esperando jugada'}</small>
-                    </button>
                 </div>
-            </div>
-        `;
-        wireReplayBtn('ludo');
-
-        const board = stageEl.querySelector('#pchat-ludo-board');
-        const cellMap = new Map();
-
-        for (let r = 0; r < 15; r++) {
-            for (let c = 0; c < 15; c++) {
-                const cell = document.createElement('div');
-                cell.className = 'pchat-ludo-cell';
-
-                if (r < 6 && c < 6) cell.classList.add('is-base-admin');
-                else if (r > 8 && c > 8) cell.classList.add('is-base-guest');
-                else if (r < 6 && c > 8) cell.classList.add('is-base-deco-1');
-                else if (r > 8 && c < 6) cell.classList.add('is-base-deco-2');
-                else if (r >= 6 && r <= 8 && c >= 6 && c <= 8) {
-                    cell.classList.add('is-center-goal');
-                    if (r === 7 && c === 7) cell.textContent = '🏆';
-                } else if (r === 7 && c >= 1 && c <= 5) cell.classList.add('is-lane-admin');
-                else if (r === 7 && c >= 9 && c <= 13) cell.classList.add('is-lane-guest');
-                else {
-                    cell.classList.add('is-track');
-                    const pathIdx = LUDO_PATH.findIndex(([pr, pc]) => pr === r && pc === c);
-                    if (pathIdx === 0) cell.classList.add('is-start-admin');
-                    if (pathIdx === 26) cell.classList.add('is-start-guest');
-                    if (LUDO_SAFE_SQUARES.has(pathIdx)) {
-                        cell.classList.add('is-safe-sq');
-                        cell.textContent = '★';
-                    }
-                }
-                cellMap.set(`${r},${c}`, cell);
-                board.appendChild(cell);
-            }
+            `;
+            const canvas = stageEl.querySelector('#pchat-ludo-canvas');
+            activeCanvasRenderer = createLudo2DCanvasRenderer(canvas, {
+                onTokenClick: (idx) => {
+                    sfx.play('move');
+                    sendAction('move_token', { token_index: idx });
+                },
+            });
+            mountedStageType = 'ludo';
+            stageEl.querySelector('#pchat-ludo-roll-btn')?.addEventListener('click', () => {
+                sfx.play('dice');
+                const face = stageEl.querySelector('#pchat-ludo-dice-face');
+                if (face) gsap.fromTo(face, { rotation: -24, scale: 0.78 }, { rotation: 0, scale: 1, duration: 0.28, ease: 'back.out(2)' });
+                sendAction('roll');
+            });
         }
 
-        ['admin', 'guest'].forEach((role) => {
-            const tokens = st.tokens?.[role] || [-1, -1, -1, -1];
-            tokens.forEach((pos, idx) => {
-                const [tr, tc] = tokenCoord(role, Number(pos), idx);
-                const hostCell = cellMap.get(`${tr},${tc}`);
-                if (!hostCell) return;
-                const canClick = myTurn && role === myRole && dice !== null && legalSet.has(idx);
-                const tok = document.createElement('button');
-                tok.type = 'button';
-                tok.className = `pchat-ludo-token is-${role}${canClick ? ' is-movable' : ''}`;
-                tok.textContent = role === 'admin' ? '🌹' : '👑';
-                tok.title = canClick ? `Mover ficha #${idx + 1}` : `Ficha #${idx + 1}`;
-                if (canClick) {
-                    tok.addEventListener('click', () => sendAction('move_token', { token_index: idx }));
-                } else {
-                    tok.disabled = true;
-                }
-                hostCell.appendChild(tok);
-            });
-        });
+        updateStatusBarUI('ludo');
+        activeCanvasRenderer.update(st, myRole, myTurn);
 
-        stageEl.querySelector('#pchat-ludo-roll-btn')?.addEventListener('click', () => sendAction('roll'));
+        const rollBtn = stageEl.querySelector('#pchat-ludo-roll-btn');
+        const faceEl = stageEl.querySelector('#pchat-ludo-dice-face');
+        const hintEl = stageEl.querySelector('#pchat-ludo-dice-hint');
+        if (rollBtn) rollBtn.disabled = !(myTurn && dice === null);
+        if (faceEl) faceEl.textContent = dice ?? lastDice ?? '🎲';
+        if (hintEl) {
+            hintEl.textContent = myTurn
+                ? (dice === null ? 'Toca para lanzar dado' : `Sacaste ${dice}: toca ficha dorada`)
+                : 'Esperando jugada';
+        }
     }
 
-    // ── 2. LABERINTO EN VIVO RENDERER ────────────────────────────────────────
+    // ── 2. LABERINTO 2D (MOVIMIENTO OPTIMISTA <16MS + LINTERNA RADIAL) ─────────
+    function optimisticMazeMove(dir) {
+        if (currentGame?.status !== 'active' || currentGame.game_type !== 'maze') return;
+        const st = currentGame.state;
+        if (!st?.grid) return;
+        const myRole = getMyRole?.() || 'admin';
+        const pos = st.positions?.[myRole];
+        if (!pos) return;
+        const delta = { up: [-1, 0], down: [1, 0], left: [0, -1], right: [0, 1] }[dir];
+        if (!delta) return;
+        const nr = pos[0] + delta[0];
+        const nc = pos[1] + delta[1];
+        const size = Number(st.size || st.grid.length || 15);
+        if (nr < 0 || nc < 0 || nr >= size || nc >= size || Number(st.grid[nr]?.[nc] ?? 1) === 1) {
+            sfx.play('miss');
+            return;
+        }
+
+        // Predicción local instantánea (<16ms) sin esperar la ida y vuelta de red
+        st.positions[myRole] = [nr, nc];
+        st.steps[myRole] = Number(st.steps?.[myRole] || 0) + 1;
+        sfx.play('move');
+        activeCanvasRenderer?.update(st, myRole);
+        const stepsEl = stageEl.querySelector('#pchat-maze-steps-val');
+        if (stepsEl) stepsEl.textContent = String(st.steps[myRole]);
+
+        mazeDirQueue.push(dir);
+        scheduleMazeFlush();
+    }
+
+    function scheduleMazeFlush() {
+        if (isMazeSending || mazeFlushTimer) return;
+        mazeFlushTimer = setTimeout(flushMazeQueue, 75);
+    }
+
+    async function flushMazeQueue() {
+        mazeFlushTimer = null;
+        if (isMazeSending || mazeDirQueue.length === 0) return;
+        isMazeSending = true;
+        const batch = mazeDirQueue.splice(0, 12);
+        try {
+            await sendAction('move_batch', { dirs: batch }, { silentError: true });
+        } finally {
+            isMazeSending = false;
+            if (mazeDirQueue.length > 0) scheduleMazeFlush();
+        }
+    }
+
     function renderMaze() {
         const st = currentGame.state || {};
         const myRole = getMyRole?.() || 'admin';
-        const peerRole = myRole === 'admin' ? 'guest' : 'admin';
-        const grid = st.grid || [];
-        const size = Number(st.size || grid.length || 15);
-        const myPos = st.positions?.[myRole] || [1, 1];
-        const peerPos = st.positions?.[peerRole] || [13, 13];
-        const goal = st.goal || [7, 7];
         const isFog = st.submode === 'fog';
 
-        stageEl.innerHTML = `
-            ${buildStatusBarHtml()}
-            <div class="pchat-maze-wrap">
-                <div class="pchat-maze-meta">
-                    <span>${isFog ? '🔦 Modo Niebla (Linterna)' : '🏁 Modo Carrera en Vivo'}</span>
-                    <span>Tus pasos: <strong>${st.steps?.[myRole] || 0}</strong></span>
-                </div>
-                <div class="pchat-maze-grid" id="pchat-maze-grid" style="--maze-size:${size}"></div>
-                <div class="pchat-maze-dpad" aria-label="Controles del laberinto">
-                    <button type="button" class="pchat-dpad-btn is-up" data-maze-dir="up">⬆️</button>
-                    <div class="pchat-dpad-mid">
-                        <button type="button" class="pchat-dpad-btn" data-maze-dir="left">⬅️</button>
-                        <span class="pchat-dpad-center">${myRole === 'admin' ? '🌹' : '👑'}</span>
-                        <button type="button" class="pchat-dpad-btn" data-maze-dir="right">➡️</button>
+        if (mountedStageType !== 'maze' || !activeCanvasRenderer) {
+            destroyActiveCanvasRenderer();
+            stageEl.innerHTML = `
+                ${buildStatusBarHtml()}
+                <div class="pchat-maze-wrap">
+                    <div class="pchat-maze-meta">
+                        <span id="pchat-maze-mode-lbl">${isFog ? '🔦 Modo Niebla (Linterna 2D)' : '🏁 Modo Carrera 2D'}</span>
+                        <span>Tus pasos: <strong id="pchat-maze-steps-val">${st.steps?.[myRole] || 0}</strong></span>
                     </div>
-                    <button type="button" class="pchat-dpad-btn is-down" data-maze-dir="down">⬇️</button>
+                    <canvas id="pchat-maze-canvas" class="pchat-2d-canvas is-maze" width="360" height="360"></canvas>
+                    <div class="pchat-maze-dpad" aria-label="Controles del laberinto">
+                        <button type="button" class="pchat-dpad-btn" data-maze-dir="up">⬆️</button>
+                        <div class="pchat-dpad-mid">
+                            <button type="button" class="pchat-dpad-btn" data-maze-dir="left">⬅️</button>
+                            <span class="pchat-dpad-center">${myRole === 'admin' ? '🌹' : '👑'}</span>
+                            <button type="button" class="pchat-dpad-btn" data-maze-dir="right">➡️</button>
+                        </div>
+                        <button type="button" class="pchat-dpad-btn" data-maze-dir="down">⬇️</button>
+                    </div>
                 </div>
-            </div>
-        `;
-        wireReplayBtn('maze');
+            `;
+            const canvas = stageEl.querySelector('#pchat-maze-canvas');
+            activeCanvasRenderer = createMaze2DCanvasRenderer(canvas, {
+                onSwipe: (dir) => optimisticMazeMove(dir),
+            });
+            mountedStageType = 'maze';
 
-        const mazeEl = stageEl.querySelector('#pchat-maze-grid');
-        for (let r = 0; r < size; r++) {
-            for (let c = 0; c < size; c++) {
-                const cell = document.createElement('div');
-                const isWall = Number(grid[r]?.[c] ?? 1) === 1;
-                const dist = Math.hypot(r - myPos[0], c - myPos[1]);
-                const inLight = !isFog || dist <= 2.4 || (r === goal[0] && c === goal[1]);
-
-                cell.className = `pchat-maze-cell ${isWall ? 'is-wall' : 'is-path'}${inLight ? '' : ' is-fogged'}`;
-                const isMe = r === myPos[0] && c === myPos[1];
-                const isPeer = r === peerPos[0] && c === peerPos[1];
-                const isGoal = r === goal[0] && c === goal[1];
-
-                if (isMe) {
-                    cell.classList.add('has-me');
-                    cell.textContent = myRole === 'admin' ? '🌹' : '👑';
-                } else if (isPeer && inLight) {
-                    cell.classList.add('has-peer');
-                    cell.textContent = peerRole === 'admin' ? '🌹' : '👑';
-                } else if (isGoal) {
-                    cell.classList.add('is-goal');
-                    cell.textContent = '💘';
-                }
-                mazeEl.appendChild(cell);
-            }
+            stageEl.querySelectorAll('[data-maze-dir]').forEach((btn) => {
+                btn.addEventListener('pointerdown', (e) => {
+                    e.preventDefault();
+                    optimisticMazeMove(btn.dataset.mazeDir);
+                });
+            });
         }
 
-        stageEl.querySelectorAll('[data-maze-dir]').forEach((btn) => {
-            btn.addEventListener('click', () => {
-                if (currentGame.status === 'active') {
-                    sendAction('move', { dir: btn.dataset.mazeDir }, { silentError: true });
-                }
-            });
-        });
-
-        let touchStart = null;
-        mazeEl.addEventListener('touchstart', (e) => {
-            if (e.touches[0]) touchStart = { x: e.touches[0].clientX, y: e.touches[0].clientY };
-        }, { passive: true });
-        mazeEl.addEventListener('touchend', (e) => {
-            if (!touchStart || !e.changedTouches[0] || currentGame.status !== 'active') return;
-            const dx = e.changedTouches[0].clientX - touchStart.x;
-            const dy = e.changedTouches[0].clientY - touchStart.y;
-            touchStart = null;
-            if (Math.max(Math.abs(dx), Math.abs(dy)) < 18) return;
-            const dir = Math.abs(dx) > Math.abs(dy) ? (dx > 0 ? 'right' : 'left') : (dy > 0 ? 'down' : 'up');
-            sendAction('move', { dir }, { silentError: true });
-        }, { passive: true });
+        updateStatusBarUI('maze');
+        activeCanvasRenderer.update(st, myRole);
+        const stepsEl = stageEl.querySelector('#pchat-maze-steps-val');
+        if (stepsEl) stepsEl.textContent = String(st.steps?.[myRole] || 0);
+        const modeLbl = stageEl.querySelector('#pchat-maze-mode-lbl');
+        if (modeLbl) modeLbl.textContent = isFog ? '🔦 Modo Niebla (Linterna 2D)' : '🏁 Modo Carrera 2D';
     }
 
     window.addEventListener('keydown', (e) => {
@@ -532,12 +581,14 @@ export function createPrivateChatGamesController({ getCsrf, getMyRole, setFeedba
         const dir = map[e.key];
         if (dir) {
             e.preventDefault();
-            sendAction('move', { dir }, { silentError: true });
+            optimisticMazeMove(dir);
         }
     });
 
-    // ── 3. ADIVINANZAS & AHORCADO DÚO RENDERER ───────────────────────────────
+    // ── 3. ADIVINANZAS & AHORCADO DÚO (CON ANIMACIÓN GSAP EN LETRAS) ──────────
     function renderRiddle() {
+        destroyActiveCanvasRenderer();
+        mountedStageType = 'riddle';
         const st = currentGame.state || {};
         const myRole = getMyRole?.() || 'admin';
         const isSetter = st.setter_role === myRole;
@@ -569,7 +620,7 @@ export function createPrivateChatGamesController({ getCsrf, getMyRole, setFeedba
                 ` : ''}
             </div>
         `;
-        wireReplayBtn('riddle');
+        updateStatusBarUI('riddle');
         stageEl.querySelector('#pchat-riddle-hint-text').textContent = st.hint || '';
 
         const wordWrap = stageEl.querySelector('#pchat-riddle-word');
@@ -579,6 +630,7 @@ export function createPrivateChatGamesController({ getCsrf, getMyRole, setFeedba
             tile.textContent = ch === '_' ? '' : ch;
             wordWrap.appendChild(tile);
         });
+        gsap.fromTo(wordWrap.querySelectorAll('.pchat-riddle-tile.is-open'), { scale: 0.78 }, { scale: 1, duration: 0.22, ease: 'back.out(2)' });
 
         const kbd = stageEl.querySelector('#pchat-riddle-kbd');
         if (kbd) {
@@ -592,7 +644,10 @@ export function createPrivateChatGamesController({ getCsrf, getMyRole, setFeedba
                     btn.classList.add(hit ? 'is-hit' : 'is-miss');
                     btn.disabled = true;
                 } else {
-                    btn.addEventListener('click', () => sendAction('guess_letter', { letter }));
+                    btn.addEventListener('click', () => {
+                        btn.disabled = true;
+                        sendAction('guess_letter', { letter });
+                    });
                 }
                 kbd.appendChild(btn);
             });
@@ -605,7 +660,7 @@ export function createPrivateChatGamesController({ getCsrf, getMyRole, setFeedba
         });
     }
 
-    // ── 4. CONECTA 4 & GATO INFINITO RENDERER ────────────────────────────────
+    // ── 4. CONECTA 4 (CANVAS 2D FÍSICAS REBOTE) & GATO INFINITO ───────────────
     function renderConnect4() {
         const st = currentGame.state || {};
         const myRole = getMyRole?.() || 'admin';
@@ -613,6 +668,8 @@ export function createPrivateChatGamesController({ getCsrf, getMyRole, setFeedba
         const isInf = st.submode === 'infinite_ttt';
 
         if (isInf) {
+            destroyActiveCanvasRenderer();
+            mountedStageType = 'connect4_inf';
             const board = st.board || Array(9).fill(null);
             const queues = st.queues || { admin: [], guest: [] };
             const fadingCell = myTurn && (queues[myRole]?.length >= 3) ? queues[myRole][0] : -1;
@@ -625,7 +682,7 @@ export function createPrivateChatGamesController({ getCsrf, getMyRole, setFeedba
                     <div class="pchat-ttt-grid" id="pchat-ttt-grid"></div>
                 </div>
             `;
-            wireReplayBtn('connect4');
+            updateStatusBarUI('connect4');
             const grid = stageEl.querySelector('#pchat-ttt-grid');
             board.forEach((val, idx) => {
                 const cell = document.createElement('button');
@@ -633,7 +690,10 @@ export function createPrivateChatGamesController({ getCsrf, getMyRole, setFeedba
                 cell.className = `pchat-ttt-cell${val ? ` is-${val}` : ''}${idx === fadingCell ? ' is-fading' : ''}${winSet.has(idx) ? ' is-win' : ''}`;
                 cell.textContent = val === 'admin' ? '🌹' : (val === 'guest' ? '👑' : '');
                 if (myTurn && val === null) {
-                    cell.addEventListener('click', () => sendAction('place', { cell: idx }));
+                    cell.addEventListener('click', () => {
+                        sfx.play('drop');
+                        sendAction('place', { cell: idx });
+                    });
                 } else {
                     cell.disabled = true;
                 }
@@ -643,59 +703,64 @@ export function createPrivateChatGamesController({ getCsrf, getMyRole, setFeedba
         }
 
         const board = st.board || Array(42).fill(null);
-        const winSet = new Set(Array.isArray(st.win_cells) ? st.win_cells : []);
-
-        stageEl.innerHTML = `
-            ${buildStatusBarHtml()}
-            <div class="pchat-c4-wrap">
-                <div class="pchat-c4-drop-row" id="pchat-c4-drop-row"></div>
-                <div class="pchat-c4-board" id="pchat-c4-board"></div>
-            </div>
-        `;
-        wireReplayBtn('connect4');
-
-        const dropRow = stageEl.querySelector('#pchat-c4-drop-row');
-        for (let c = 0; c < 7; c++) {
-            const btn = document.createElement('button');
-            btn.type = 'button';
-            btn.className = 'pchat-c4-col-btn';
-            btn.textContent = '⬇';
-            btn.disabled = !myTurn || board[c] !== null;
-            btn.addEventListener('click', () => sendAction('drop', { col: c }));
-            dropRow.appendChild(btn);
+        if (mountedStageType !== 'connect4_classic' || !activeCanvasRenderer) {
+            destroyActiveCanvasRenderer();
+            stageEl.innerHTML = `
+                ${buildStatusBarHtml()}
+                <div class="pchat-c4-wrap">
+                    <div class="pchat-c4-drop-row" id="pchat-c4-drop-row"></div>
+                    <canvas id="pchat-c4-canvas" class="pchat-2d-canvas is-c4" width="364" height="312"></canvas>
+                </div>
+            `;
+            const dropRow = stageEl.querySelector('#pchat-c4-drop-row');
+            for (let c = 0; c < 7; c++) {
+                const btn = document.createElement('button');
+                btn.type = 'button';
+                btn.className = 'pchat-c4-col-btn';
+                btn.textContent = '⬇';
+                btn.dataset.c4Col = String(c);
+                btn.addEventListener('click', () => {
+                    if (currentGame.status === 'active' && currentGame.turn_role === myRole) {
+                        sfx.play('drop');
+                        sendAction('drop', { col: c });
+                    }
+                });
+                dropRow.appendChild(btn);
+            }
+            const canvas = stageEl.querySelector('#pchat-c4-canvas');
+            activeCanvasRenderer = createConnect4CanvasRenderer(canvas, {
+                onColumnClick: (col) => {
+                    sfx.play('drop');
+                    sendAction('drop', { col });
+                },
+            });
+            mountedStageType = 'connect4_classic';
         }
 
-        const gridEl = stageEl.querySelector('#pchat-c4-board');
-        board.forEach((val, idx) => {
-            const slot = document.createElement('div');
-            slot.className = `pchat-c4-slot${val ? ` is-${val}` : ''}${winSet.has(idx) ? ' is-win' : ''}`;
-            slot.textContent = val === 'admin' ? '🌹' : (val === 'guest' ? '👑' : '');
-            if (myTurn && board[idx % 7] === null) {
-                slot.style.cursor = 'pointer';
-                slot.addEventListener('click', () => sendAction('drop', { col: idx % 7 }));
-            }
-            gridEl.appendChild(slot);
+        updateStatusBarUI('connect4');
+        stageEl.querySelectorAll('[data-c4-col]').forEach((b) => {
+            const col = Number(b.dataset.c4Col);
+            b.disabled = !myTurn || board[col] !== null;
         });
+        activeCanvasRenderer.update(st, myTurn);
     }
 
-    // ── 5. DIBUJA Y ADIVINA RENDERER ─────────────────────────────────────────
+    // ── 5. DIBUJA Y ADIVINA (STREAMING DE TRAZOS EN VIVO MIENTRAS DIBUJAS) ────
     function renderDraw() {
         const st = currentGame.state || {};
         const myRole = getMyRole?.() || 'admin';
         const isDrawer = st.drawer_role === myRole;
         const isFinished = currentGame.status === 'finished';
 
-        stageEl.innerHTML = `
-            ${buildStatusBarHtml()}
-            <div class="pchat-draw-wrap">
-                <div class="pchat-draw-word-bar">
-                    ${isDrawer || isFinished
-                        ? `<span>🎨 Palabra: <strong id="pchat-draw-secret"></strong></span>`
-                        : `<span>🤔 Adivina: <strong id="pchat-draw-masked"></strong> (${st.word_length || 0} letras)</span>`}
-                </div>
-                <canvas id="pchat-draw-canvas" class="pchat-draw-canvas" width="460" height="300"></canvas>
-                ${isDrawer && !isFinished ? `
-                    <div class="pchat-draw-tools">
+        if (mountedStageType !== 'draw') {
+            destroyActiveCanvasRenderer();
+            mountedStageType = 'draw';
+            stageEl.innerHTML = `
+                ${buildStatusBarHtml()}
+                <div class="pchat-draw-wrap">
+                    <div class="pchat-draw-word-bar" id="pchat-draw-word-bar"></div>
+                    <canvas id="pchat-draw-canvas" class="pchat-draw-canvas" width="460" height="300"></canvas>
+                    <div class="pchat-draw-tools" id="pchat-draw-tools" ${isDrawer && !isFinished ? '' : 'hidden'}>
                         <div class="pchat-draw-colors">
                             ${['#be185d', '#1f2937', '#2563eb', '#059669', '#d97706', '#dc2626'].map((c) => `
                                 <button type="button" class="pchat-draw-swatch${drawBrushColor === c ? ' is-active' : ''}" data-brush-color="${c}" style="background:${c}"></button>
@@ -707,114 +772,163 @@ export function createPrivateChatGamesController({ getCsrf, getMyRole, setFeedba
                             <button type="button" class="pchat-mp-row-btn" id="pchat-draw-clear-btn" title="Borrar todo">🗑</button>
                         </div>
                     </div>
-                ` : ''}
-                ${!isDrawer && !isFinished ? `
-                    <form id="pchat-draw-guess-form" class="pchat-riddle-guess-form">
+                    <form id="pchat-draw-guess-form" class="pchat-riddle-guess-form" ${!isDrawer && !isFinished ? '' : 'hidden'}>
                         <input type="text" id="pchat-draw-guess-input" maxlength="32" placeholder="¿Qué está dibujando? Escribe aquí..." autocomplete="off">
                         <button type="submit">Adivinar</button>
                     </form>
-                ` : ''}
-                <div class="pchat-draw-wrong" id="pchat-draw-wrong"></div>
-            </div>
-        `;
-        wireReplayBtn('draw');
+                    <div class="pchat-draw-wrong" id="pchat-draw-wrong"></div>
+                </div>
+            `;
 
-        const secretEl = stageEl.querySelector('#pchat-draw-secret');
-        if (secretEl) secretEl.textContent = st.secret_word || '';
-        const maskedEl = stageEl.querySelector('#pchat-draw-masked');
-        if (maskedEl) maskedEl.textContent = st.masked_word || '';
+            const canvas = stageEl.querySelector('#pchat-draw-canvas');
+            const ctx = canvas?.getContext('2d');
+            if (isDrawer && canvas && ctx) {
+                let drawing = false;
+                let pts = [];
+                let strokeId = '';
+                let streamTimer = null;
+
+                const normPt = (ev) => {
+                    const rect = canvas.getBoundingClientRect();
+                    return [
+                        Math.round(Math.max(0, Math.min(1, (ev.clientX - rect.left) / rect.width)) * 1000) / 1000,
+                        Math.round(Math.max(0, Math.min(1, (ev.clientY - rect.top) / rect.height)) * 1000) / 1000,
+                    ];
+                };
+
+                const pushStrokeBatch = () => {
+                    if (pts.length === 0) return;
+                    sendAction('stroke', {
+                        stroke_id: strokeId,
+                        color: drawBrushColor,
+                        width: drawBrushWidth,
+                        points: pts.slice(0, 220),
+                    }, { silentError: true });
+                };
+
+                canvas.addEventListener('pointerdown', (e) => {
+                    if (currentGame.status !== 'active') return;
+                    e.preventDefault();
+                    canvas.setPointerCapture?.(e.pointerId);
+                    drawing = true;
+                    strokeId = `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 6)}`;
+                    pts = [normPt(e)];
+                    clearInterval(streamTimer);
+                    streamTimer = setInterval(() => { if (drawing) pushStrokeBatch(); }, 180);
+                });
+
+                canvas.addEventListener('pointermove', (e) => {
+                    if (!drawing) return;
+                    const pt = normPt(e);
+                    const prev = pts[pts.length - 1];
+                    if (prev && Math.hypot(pt[0] - prev[0], pt[1] - prev[1]) < 0.006) return;
+                    pts.push(pt);
+                    if (pts.length >= 2) {
+                        ctx.strokeStyle = drawBrushColor;
+                        ctx.lineWidth = drawBrushWidth;
+                        ctx.lineCap = 'round';
+                        ctx.lineJoin = 'round';
+                        ctx.beginPath();
+                        ctx.moveTo(pts[pts.length - 2][0] * canvas.width, pts[pts.length - 2][1] * canvas.height);
+                        ctx.lineTo(pt[0] * canvas.width, pt[1] * canvas.height);
+                        ctx.stroke();
+                    }
+                });
+
+                const finishStroke = () => {
+                    if (!drawing) return;
+                    drawing = false;
+                    clearInterval(streamTimer);
+                    streamTimer = null;
+                    pushStrokeBatch();
+                    pts = [];
+                };
+                canvas.addEventListener('pointerup', finishStroke);
+                canvas.addEventListener('pointercancel', finishStroke);
+
+                stageEl.querySelectorAll('[data-brush-color]').forEach((sw) => {
+                    sw.addEventListener('click', () => {
+                        drawBrushColor = sw.dataset.brushColor;
+                        stageEl.querySelectorAll('[data-brush-color]').forEach((x) => x.classList.toggle('is-active', x === sw));
+                    });
+                });
+                stageEl.querySelector('#pchat-draw-hint-btn')?.addEventListener('click', () => sendAction('hint'));
+                stageEl.querySelector('#pchat-draw-undo-btn')?.addEventListener('click', () => sendAction('undo'));
+                stageEl.querySelector('#pchat-draw-clear-btn')?.addEventListener('click', () => sendAction('clear'));
+            }
+
+            stageEl.querySelector('#pchat-draw-guess-form')?.addEventListener('submit', (e) => {
+                e.preventDefault();
+                const inp = stageEl.querySelector('#pchat-draw-guess-input');
+                const val = (inp?.value || '').trim();
+                if (val) {
+                    if (inp) inp.value = '';
+                    sendAction('guess', { attempt: val });
+                }
+            });
+        }
+
+        updateStatusBarUI('draw');
+        const toolsEl = stageEl.querySelector('#pchat-draw-tools');
+        const guessFormEl = stageEl.querySelector('#pchat-draw-guess-form');
+        if (toolsEl) toolsEl.hidden = !(isDrawer && !isFinished);
+        if (guessFormEl) guessFormEl.hidden = !(!isDrawer && !isFinished);
+
+        const wordBar = stageEl.querySelector('#pchat-draw-word-bar');
+        if (wordBar) {
+            wordBar.innerHTML = '';
+            const span = document.createElement('span');
+            const strong = document.createElement('strong');
+            if (isDrawer || isFinished) {
+                span.textContent = '🎨 Palabra: ';
+                strong.textContent = st.secret_word || '';
+                span.appendChild(strong);
+            } else {
+                span.textContent = '🤔 Adivina: ';
+                strong.textContent = st.masked_word || '';
+                span.appendChild(strong);
+                span.append(` (${st.word_length || 0} letras)`);
+            }
+            wordBar.appendChild(span);
+        }
 
         const wrongEl = stageEl.querySelector('#pchat-draw-wrong');
-        if (wrongEl && Array.isArray(st.wrong_guesses) && st.wrong_guesses.length > 0) {
-            wrongEl.textContent = `Intentos previos: ${st.wrong_guesses.join(' · ')}`;
+        if (wrongEl) {
+            wrongEl.textContent = (Array.isArray(st.wrong_guesses) && st.wrong_guesses.length > 0)
+                ? `Intentos previos: ${st.wrong_guesses.join(' · ')}`
+                : '';
         }
 
         const canvas = stageEl.querySelector('#pchat-draw-canvas');
         const ctx = canvas?.getContext('2d');
-        const drawStrokeOnCtx = (stroke) => {
-            if (!ctx || !Array.isArray(stroke?.p) || stroke.p.length === 0) return;
-            ctx.strokeStyle = stroke.c || '#be185d';
-            ctx.lineWidth = Number(stroke.w || 4);
-            ctx.lineCap = 'round';
-            ctx.lineJoin = 'round';
-            ctx.beginPath();
-            stroke.p.forEach(([nx, ny], i) => {
-                const x = nx * canvas.width;
-                const y = ny * canvas.height;
-                if (i === 0) ctx.moveTo(x, y);
-                else ctx.lineTo(x, y);
-            });
-            if (stroke.p.length === 1) {
-                const x = stroke.p[0][0] * canvas.width;
-                const y = stroke.p[0][1] * canvas.height;
-                ctx.lineTo(x + 0.1, y + 0.1);
-            }
-            ctx.stroke();
-        };
-
         if (ctx) {
             ctx.fillStyle = '#ffffff';
             ctx.fillRect(0, 0, canvas.width, canvas.height);
-            (st.strokes || []).forEach(drawStrokeOnCtx);
-        }
-
-        if (isDrawer && !isFinished && canvas && ctx) {
-            let drawing = false;
-            let pts = [];
-            const normPt = (ev) => {
-                const rect = canvas.getBoundingClientRect();
-                const x = Math.max(0, Math.min(1, (ev.clientX - rect.left) / rect.width));
-                const y = Math.max(0, Math.min(1, (ev.clientY - rect.top) / rect.height));
-                return [Math.round(x * 1000) / 1000, Math.round(y * 1000) / 1000];
-            };
-
-            canvas.addEventListener('pointerdown', (e) => {
-                e.preventDefault();
-                canvas.setPointerCapture?.(e.pointerId);
-                drawing = true;
-                pts = [normPt(e)];
-            });
-            canvas.addEventListener('pointermove', (e) => {
-                if (!drawing) return;
-                const pt = normPt(e);
-                const prev = pts[pts.length - 1];
-                if (prev && Math.hypot(pt[0] - prev[0], pt[1] - prev[1]) < 0.006) return;
-                pts.push(pt);
-                if (pts.length >= 2) {
-                    drawStrokeOnCtx({ c: drawBrushColor, w: drawBrushWidth, p: [pts[pts.length - 2], pt] });
-                }
-            });
-            const finishStroke = () => {
-                if (!drawing) return;
-                drawing = false;
-                if (pts.length > 0) {
-                    sendAction('stroke', { color: drawBrushColor, width: drawBrushWidth, points: pts.slice(0, 120) }, { silentError: true });
-                }
-                pts = [];
-            };
-            canvas.addEventListener('pointerup', finishStroke);
-            canvas.addEventListener('pointercancel', finishStroke);
-
-            stageEl.querySelectorAll('[data-brush-color]').forEach((sw) => {
-                sw.addEventListener('click', () => {
-                    drawBrushColor = sw.dataset.brushColor;
-                    stageEl.querySelectorAll('[data-brush-color]').forEach((x) => x.classList.toggle('is-active', x === sw));
+            (st.strokes || []).forEach((stroke) => {
+                if (!Array.isArray(stroke?.p) || stroke.p.length === 0) return;
+                ctx.strokeStyle = stroke.c || '#be185d';
+                ctx.lineWidth = Number(stroke.w || 4);
+                ctx.lineCap = 'round';
+                ctx.lineJoin = 'round';
+                ctx.beginPath();
+                stroke.p.forEach(([nx, ny], i) => {
+                    const x = nx * canvas.width;
+                    const y = ny * canvas.height;
+                    if (i === 0) ctx.moveTo(x, y);
+                    else ctx.lineTo(x, y);
                 });
+                if (stroke.p.length === 1) {
+                    ctx.lineTo(stroke.p[0][0] * canvas.width + 0.1, stroke.p[0][1] * canvas.height + 0.1);
+                }
+                ctx.stroke();
             });
-            stageEl.querySelector('#pchat-draw-hint-btn')?.addEventListener('click', () => sendAction('hint'));
-            stageEl.querySelector('#pchat-draw-undo-btn')?.addEventListener('click', () => sendAction('undo'));
-            stageEl.querySelector('#pchat-draw-clear-btn')?.addEventListener('click', () => sendAction('clear'));
         }
-
-        stageEl.querySelector('#pchat-draw-guess-form')?.addEventListener('submit', (e) => {
-            e.preventDefault();
-            const val = (stageEl.querySelector('#pchat-draw-guess-input')?.value || '').trim();
-            if (val) sendAction('guess', { attempt: val });
-        });
     }
 
-    // ── 6. PREGUNTAS EN PAREJA / VERDAD O RETO RENDERER ──────────────────────
+    // ── 6. PREGUNTAS EN PAREJA / VERDAD O RETO (CON REVELACIÓN GSAP) ──────────
     function renderTruthOrDare() {
+        destroyActiveCanvasRenderer();
+        mountedStageType = 'truth_or_dare';
         const st = currentGame.state || {};
         const myRole = getMyRole?.() || 'admin';
         const peerRole = myRole === 'admin' ? 'guest' : 'admin';
@@ -834,7 +948,7 @@ export function createPrivateChatGamesController({ getCsrf, getMyRole, setFeedba
 
                 ${!revealed ? `
                     <form id="pchat-tod-form" class="pchat-tod-form">
-                        <textarea id="pchat-tod-input" rows="2" maxlength="300" placeholder="Escribe tu respuesta secreta (se revelará cuando ambos respondan)...">${myAns && myAns !== '__SUBMITTED__' ? '' : ''}</textarea>
+                        <textarea id="pchat-tod-input" rows="2" maxlength="300" placeholder="Escribe tu respuesta secreta (se revelará cuando ambos respondan)..."></textarea>
                         <div class="pchat-tod-form-btns">
                             ${(card.kind === 'Reto') ? '<button type="button" class="pchat-tod-done-btn" id="pchat-tod-done-btn">✅ ¡Reto cumplido!</button>' : ''}
                             <button type="submit" class="pchat-tod-send-btn">${myAns ? '✏️ Actualizar mi respuesta' : '💌 Enviar en secreto'}</button>
@@ -859,7 +973,7 @@ export function createPrivateChatGamesController({ getCsrf, getMyRole, setFeedba
                 </div>
             </div>
         `;
-        wireReplayBtn('truth_or_dare');
+        updateStatusBarUI('truth_or_dare');
         stageEl.querySelector('#pchat-tod-text').textContent = card.text || '';
 
         const inputEl = stageEl.querySelector('#pchat-tod-input');
@@ -870,24 +984,33 @@ export function createPrivateChatGamesController({ getCsrf, getMyRole, setFeedba
             const gEl = stageEl.querySelector('#pchat-tod-ans-guest');
             if (aEl) aEl.textContent = st.answers?.admin || '';
             if (gEl) gEl.textContent = st.answers?.guest || '';
+            gsap.fromTo(
+                stageEl.querySelectorAll('.pchat-tod-ans-box'),
+                { scale: 0.9, opacity: 0 },
+                { scale: 1, opacity: 1, duration: 0.28, stagger: 0.08, ease: 'back.out(1.6)' }
+            );
         }
 
         stageEl.querySelector('#pchat-tod-form')?.addEventListener('submit', (e) => {
             e.preventDefault();
             const txt = (inputEl?.value || '').trim();
-            if (txt) sendAction('answer', { text: txt });
+            if (txt) {
+                sfx.play('card');
+                sendAction('answer', { text: txt });
+            }
         });
         stageEl.querySelector('#pchat-tod-done-btn')?.addEventListener('click', () => {
+            sfx.play('hit');
             sendAction('answer', { text: '✅ ¡Reto cumplido!' });
         });
         stageEl.querySelector('#pchat-tod-next-btn')?.addEventListener('click', () => {
+            sfx.play('card');
             sendAction('next_card', { deck });
         });
     }
 
     // ── EVENTOS UI DE LOBBY, MODAL Y REACCIONES ──────────────────────────────
-    headerBtn?.addEventListener('click', openGamesModal);
-    moreMenuBtn?.addEventListener('click', openGamesModal);
+    moreGamesBtn?.addEventListener('click', openGamesModal);
     miniOpenBtn?.addEventListener('click', openGamesModal);
     miniOpen2Btn?.addEventListener('click', openGamesModal);
     miniStopBtn?.addEventListener('click', stopGame);
@@ -895,6 +1018,7 @@ export function createPrivateChatGamesController({ getCsrf, getMyRole, setFeedba
     closeBtn?.addEventListener('click', closeGamesModal);
     stopBtn?.addEventListener('click', stopGame);
     backLobbyBtn?.addEventListener('click', () => {
+        destroyActiveCanvasRenderer();
         if (lobbyEl && stageEl) {
             lobbyEl.hidden = false;
             stageEl.hidden = true;
@@ -927,6 +1051,7 @@ export function createPrivateChatGamesController({ getCsrf, getMyRole, setFeedba
 
     document.querySelectorAll('[data-game-react]').forEach((btn) => {
         btn.addEventListener('click', async () => {
+            sfx.play('move');
             try {
                 const res = await fetch('/private-chat/games/reaction', {
                     method: 'POST',
@@ -945,6 +1070,9 @@ export function createPrivateChatGamesController({ getCsrf, getMyRole, setFeedba
         applyGameState,
         openGamesModal,
         closeGamesModal,
+        triggerGameSync: () => {
+            if (modal?.open) fetchDeltaGameState();
+        },
         isGameModalOpen: () => Boolean(modal?.open),
         cleanupOnClose: closeGamesModal,
     };

@@ -25,8 +25,10 @@ class PrivateChatGamesTest extends TestCase
         $this->actingAs($admin)
             ->get('/')
             ->assertOk()
-            ->assertSee('id="pchat-games-btn"', false)
+            ->assertDontSee('id="pchat-games-btn"', false)
+            ->assertSee('id="pchat-more-games-btn"', false)
             ->assertSee('id="pchat-games-modal"', false)
+            ->assertSee('id="pchat-games-sfx-btn"', false)
             ->assertSee('data-start-game="ludo"', false)
             ->assertSee('data-start-game="maze"', false)
             ->assertSee('data-start-game="riddle"', false)
@@ -59,9 +61,14 @@ class PrivateChatGamesTest extends TestCase
             ->assertJsonPath('game.turn_role', 'both');
         $grid = $mazeRes->json('game.state.grid');
         $dir = ($grid[1][2] ?? 1) === 0 ? 'right' : 'down';
-        $this->postJson('/private-chat/games/action', ['op' => 'move', 'payload' => ['dir' => $dir]])
+        $mazeStep = $this->postJson('/private-chat/games/action', ['op' => 'move_batch', 'payload' => ['dirs' => [$dir]]])
             ->assertOk()
             ->assertJsonPath('game.state.steps.admin', 1);
+
+        $curVer = (int) $mazeStep->json('game.version');
+        $this->getJson("/private-chat/games/state?after_ver={$curVer}")
+            ->assertOk()
+            ->assertJsonPath('unchanged', true);
 
         // 3) Adivinanzas & Ahorcado: la palabra secreta NO se expone al adivinador
         $this->postJson('/private-chat/games/start', [

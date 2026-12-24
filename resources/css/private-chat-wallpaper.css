@@ -3615,7 +3615,18 @@ dialog.pchat-games-modal::backdrop {
     backdrop-filter: blur(8px);
 }
 
+.pchat-games-confetti-canvas {
+    position: fixed;
+    inset: 0;
+    width: 100%;
+    height: 100%;
+    pointer-events: none;
+    z-index: 50;
+}
+
 .pchat-games-shell {
+    position: relative;
+    z-index: 10;
     width: min(640px, 100%);
     height: min(760px, calc(100dvh - 20px));
     background: linear-gradient(180deg, #fffdfd 0%, #fff1f6 100%);
@@ -3880,7 +3891,32 @@ dialog.pchat-games-modal::backdrop {
     cursor: pointer;
 }
 
-/* 1. Ludo */
+.pchat-2d-canvas {
+    width: min(390px, 100%);
+    height: auto;
+    border-radius: 14px;
+    border: 2px solid #831843;
+    box-shadow: 0 10px 24px rgba(131, 24, 67, 0.16);
+    background: #ffffff;
+    touch-action: none;
+    display: block;
+}
+
+.pchat-2d-canvas.is-maze {
+    width: min(350px, 100%);
+}
+
+.pchat-2d-canvas.is-c4 {
+    width: min(364px, 100%);
+    border-color: #9d174d;
+    cursor: pointer;
+}
+
+.pchat-more-btn-live,
+#pchat-more-btn.has-live-game {
+    background: rgba(16, 185, 129, 0.28) !important;
+    box-shadow: 0 0 0 2px rgba(167, 243, 208, 0.65);
+}
 .pchat-ludo-wrap {
     display: flex;
     flex-direction: column;
