@@ -7,9 +7,11 @@
     "file": "assets/vendor-gsap-xgxdCp6f.js",
     "name": "vendor-gsap"
   },
-  "_vendor-three-BPFCnDYd.js": {
-    "file": "assets/vendor-three-BPFCnDYd.js",
-    "name": "vendor-three"
+  "node_modules/three/build/three.module.js": {
+    "file": "assets/vendor-three-Dljb2UHm.js",
+    "name": "vendor-three",
+    "src": "node_modules/three/build/three.module.js",
+    "isDynamicEntry": true
   },
   "resources/css/app.css": {
     "file": "assets/app-BeInfty1.css",
@@ -25,7 +27,7 @@
     "src": "resources/images/floral-puzzle.svg"
   },
   "resources/js/app.js": {
-    "file": "assets/app-CFn2oaaX.js",
+    "file": "assets/app-TA5uQd2-.js",
     "name": "app",
     "src": "resources/js/app.js",
     "isEntry": true,
@@ -34,20 +36,35 @@
       "_vendor-gsap-xgxdCp6f.js"
     ],
     "dynamicImports": [
+      "resources/js/private-chat-games-3d.js",
       "resources/js/sultana-garden.js",
       "resources/js/sultana-platformer.js"
     ],
     "css": [
-      "assets/app-D5AvQPQf.css"
+      "assets/app-CCHRg4kw.css"
+    ]
+  },
+  "resources/js/private-chat-games-3d.js": {
+    "file": "assets/private-chat-games-3d-CHhGw-rQ.js",
+    "name": "private-chat-games-3d",
+    "src": "resources/js/private-chat-games-3d.js",
+    "isDynamicEntry": true,
+    "imports": [
+      "resources/js/app.js",
+      "_vendor-axios-BCn5QfZZ.js",
+      "_vendor-gsap-xgxdCp6f.js"
+    ],
+    "dynamicImports": [
+      "node_modules/three/build/three.module.js"
     ]
   },
   "resources/js/sultana-garden.js": {
-    "file": "assets/sultana-garden-JSG-_obb.js",
+    "file": "assets/sultana-garden-BA4SureA.js",
     "name": "sultana-garden",
     "src": "resources/js/sultana-garden.js",
     "isDynamicEntry": true,
     "imports": [
-      "_vendor-three-BPFCnDYd.js"
+      "node_modules/three/build/three.module.js"
     ]
   },
   "resources/js/sultana-platformer.js": {

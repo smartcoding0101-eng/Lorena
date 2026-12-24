@@ -437,8 +437,11 @@ class PrivateChatGameController extends Controller
                     ],
                     'dice' => null,
                     'last_dice' => null,
+                    'roll_seq' => 0,
+                    'last_roller_role' => null,
+                    'last_move' => null,
                     'six_streak' => 0,
-                    'log' => $hostName . ' tirará primero el dado 🎲',
+                    'log' => $hostName . ' tirará primero el dado 🎲 (saca 6 para salir a la partida)',
                 ],
                 '🎲 Ludo Romántico iniciado por ' . $hostName,
             ],
@@ -579,13 +582,18 @@ class PrivateChatGameController extends Controller
 
             $dice = random_int(1, 6);
             $state['last_dice'] = $dice;
+            $state['roll_seq'] = (int) ($state['roll_seq'] ?? 0) + 1;
+            $state['last_roller_role'] = $role;
             $myTokens = $state['tokens'][$role] ?? [-1, -1, -1, -1];
             $legal = self::computeLudoLegalTokens($myTokens, $dice);
 
             if (empty($legal)) {
                 $state['dice'] = null;
                 $state['six_streak'] = 0;
-                $state['log'] = "{$name} sacó {$dice} (sin jugadas legales · pasa turno)";
+                $allInBase = collect($myTokens)->every(fn ($p) => (int) $p === -1);
+                $state['log'] = $allInBase
+                    ? "{$name} sacó {$dice} · necesita 6 para salir a la partida (pasa turno)"
+                    : "{$name} sacó {$dice} (sin jugadas legales · pasa turno)";
                 $g->forceFill([
                     'turn_role' => $peer,
                     'state_json' => $state,
@@ -601,7 +609,14 @@ class PrivateChatGameController extends Controller
             }
 
             $state['dice'] = $dice;
-            $state['log'] = "{$name} sacó {$dice} · elige ficha";
+            $hasBaseToken = collect($legal)->contains(fn ($idx) => (int) ($myTokens[$idx] ?? -1) === -1);
+            if ($dice === 6 && $hasBaseToken) {
+                $state['log'] = "{$name} ¡sacó 6! Sales a la partida y repites turno 🎲";
+            } elseif ($dice === 6) {
+                $state['log'] = "{$name} ¡sacó 6! Elige ficha y repites turno 🎲";
+            } else {
+                $state['log'] = "{$name} sacó {$dice} · elige ficha";
+            }
             $g->forceFill([
                 'state_json' => $state,
                 'last_action_label' => $state['log'],
@@ -629,6 +644,7 @@ class PrivateChatGameController extends Controller
             $newPos = $oldPos === -1 ? 0 : ($oldPos + $dice);
             $myTokens[$tokenIdx] = $newPos;
             $state['tokens'][$role] = array_values($myTokens);
+            $enteredBoard = $oldPos === -1 && $newPos === 0;
 
             $captured = false;
             if ($newPos >= 0 && $newPos <= 50) {
@@ -685,8 +701,17 @@ class PrivateChatGameController extends Controller
             $state['six_streak'] = $streak;
 
             $nextTurn = $bonusTurn ? $role : $peer;
+            $state['last_move'] = [
+                'role' => $role,
+                'token_index' => $tokenIdx,
+                'from' => $oldPos,
+                'to' => $newPos,
+                'dice' => $dice,
+                'captured' => $captured,
+            ];
+            $moveDesc = $enteredBoard ? 'salió a la partida' : "movió ficha (+{$dice})";
             $extraDesc = $captured ? ' · 💥 ¡Capturó ficha!' : ($newPos === 56 ? ' · 🏁 ¡Ficha en meta!' : ($dice === 6 && $bonusTurn ? ' · 🎲 ¡Repite turno!' : ''));
-            $state['log'] = "{$name} movió ficha (+{$dice}){$extraDesc}";
+            $state['log'] = "{$name} {$moveDesc}{$extraDesc}";
 
             $g->forceFill([
                 'turn_role' => $nextTurn,

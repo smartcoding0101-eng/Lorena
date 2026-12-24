@@ -46,13 +46,33 @@ class PrivateChatGamesTest extends TestCase
         ])->assertOk();
 
         // 1) Ludo
-        $this->postJson('/private-chat/games/start', ['game_type' => 'ludo'])
+        $ludoStart = $this->postJson('/private-chat/games/start', ['game_type' => 'ludo'])
             ->assertOk()
             ->assertJsonPath('game.game_type', 'ludo')
             ->assertJsonPath('game.status', 'active')
-            ->assertJsonPath('game.turn_role', 'admin');
+            ->assertJsonPath('game.turn_role', 'admin')
+            ->assertJsonPath('game.state.roll_seq', 0);
 
-        $this->postJson('/private-chat/games/action', ['op' => 'roll'])->assertOk();
+        $ludoRoll = $this->postJson('/private-chat/games/action', ['op' => 'roll'])
+            ->assertOk()
+            ->assertJsonPath('game.state.roll_seq', 1)
+            ->assertJsonPath('game.state.last_roller_role', 'admin');
+
+        $lastDice = (int) $ludoRoll->json('game.state.last_dice');
+        $this->assertGreaterThanOrEqual(1, $lastDice);
+        $this->assertLessThanOrEqual(6, $lastDice);
+        if ($lastDice === 6) {
+            $this->assertSame(6, $ludoRoll->json('game.state.dice'));
+            $this->postJson('/private-chat/games/action', [
+                'op' => 'move_token',
+                'payload' => ['token_index' => 0],
+            ])->assertOk()
+                ->assertJsonPath('game.state.tokens.admin.0', 0)
+                ->assertJsonPath('game.turn_role', 'admin');
+        } else {
+            $this->assertNull($ludoRoll->json('game.state.dice'));
+            $this->assertSame('guest', $ludoRoll->json('game.turn_role'));
+        }
 
         // 2) Laberinto (ambos modos: carrera y niebla)
         $mazeRes = $this->postJson('/private-chat/games/start', ['game_type' => 'maze', 'submode' => 'fog'])

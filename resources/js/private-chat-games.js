@@ -64,9 +64,12 @@ export function createPrivateChatGamesController({ getCsrf, getMyRole, setFeedba
     let drawBrushColor = '#be185d';
     let drawBrushWidth = 4;
 
-    // Instancias 2D persistentes (evitan recrear el Canvas en cada frame o jugada)
+    // Instancias 2D/3D persistentes (evitan recrear el Canvas en cada frame o jugada)
     let activeCanvasRenderer = null;
     let mountedStageType = null; // 'ludo' | 'maze' | 'connect4_classic' | 'draw' | etc.
+    let ludoMountGen = 0;
+    let ludoAutoMoveTimer = null;
+    let ludoAutoMoveVer = -1;
 
     // Cola optimista para Laberinto 60fps sin esperas de red
     let mazeDirQueue = [];
@@ -94,7 +97,17 @@ export function createPrivateChatGamesController({ getCsrf, getMyRole, setFeedba
         };
     }
 
+    function clearLudoAutoMove() {
+        if (ludoAutoMoveTimer) {
+            clearTimeout(ludoAutoMoveTimer);
+            ludoAutoMoveTimer = null;
+        }
+    }
+
     function destroyActiveCanvasRenderer() {
+        clearLudoAutoMove();
+        ludoAutoMoveVer = -1;
+        ludoMountGen += 1;
         if (activeCanvasRenderer && typeof activeCanvasRenderer.destroy === 'function') {
             activeCanvasRenderer.destroy();
         }
@@ -422,20 +435,55 @@ export function createPrivateChatGamesController({ getCsrf, getMyRole, setFeedba
         }
     }
 
-    // ── 1. LUDO 2D (CANVAS HI-DPI INTERPOLADO 60 FPS + DADO GSAP) ─────────────
+    // ── 1. LUDO 3D (THREE.JS + DADO GIRATORIO 1..6 + CAÍDA AUTOMÁTICA 2D) ──────
     function renderLudo() {
         const st = currentGame.state || {};
         const myRole = getMyRole?.() || 'admin';
         const myTurn = currentGame.status === 'active' && currentGame.turn_role === myRole;
         const dice = st.dice;
         const lastDice = st.last_dice;
+        const legalTokens = Array.isArray(st.legal_tokens) ? st.legal_tokens : [];
+        const myTokens = Array.isArray(st.tokens?.[myRole]) ? st.tokens[myRole] : [-1, -1, -1, -1];
+        const allMyTokensInBase = myTokens.every((p) => Number(p) === -1);
 
-        if (mountedStageType !== 'ludo' || !activeCanvasRenderer) {
+        const triggerRoll = () => {
+            if (!(currentGame?.status === 'active' && currentGame.game_type === 'ludo')) return;
+            const curSt = currentGame.state || {};
+            const curMyTurn = currentGame.turn_role === (getMyRole?.() || 'admin');
+            if (!curMyTurn || curSt.dice !== null || isActionBusy) return;
+
+            sfx.play('dice');
+            const face = stageEl.querySelector('#pchat-ludo-dice-face');
+            if (face) {
+                gsap.fromTo(
+                    face,
+                    { rotation: -180, scale: 0.72 },
+                    { rotation: 0, scale: 1, duration: 0.42, ease: 'back.out(1.9)' }
+                );
+            }
+            activeCanvasRenderer?.startOptimisticSpin?.();
+            sendAction('roll');
+        };
+
+        const triggerMoveToken = (idx) => {
+            clearLudoAutoMove();
+            sfx.play('move');
+            sendAction('move_token', { token_index: idx });
+        };
+
+        if (mountedStageType !== 'ludo') {
             destroyActiveCanvasRenderer();
+            mountedStageType = 'ludo';
+            const myGen = ++ludoMountGen;
+
             stageEl.innerHTML = `
                 ${buildStatusBarHtml()}
                 <div class="pchat-ludo-wrap">
-                    <canvas id="pchat-ludo-canvas" class="pchat-2d-canvas is-square" width="390" height="390"></canvas>
+                    <div class="pchat-ludo-3d-stage" id="pchat-ludo-3d-stage">
+                        <button type="button" class="pchat-ludo-cam-btn" id="pchat-ludo-cam-btn" title="Cambiar ángulo de cámara">🎥 Vista 3D</button>
+                        <span class="pchat-ludo-badge" id="pchat-ludo-badge" hidden>¡6! Sales a la partida</span>
+                        <canvas id="pchat-ludo-canvas" class="pchat-ludo-3d-canvas" width="400" height="400"></canvas>
+                    </div>
                     <div class="pchat-ludo-dock">
                         <div class="pchat-ludo-legend">
                             <span class="is-admin">🌹 Admin (${myRole === 'admin' ? 'Tú' : 'Pareja'})</span>
@@ -448,34 +496,117 @@ export function createPrivateChatGamesController({ getCsrf, getMyRole, setFeedba
                     </div>
                 </div>
             `;
-            const canvas = stageEl.querySelector('#pchat-ludo-canvas');
-            activeCanvasRenderer = createLudo2DCanvasRenderer(canvas, {
-                onTokenClick: (idx) => {
-                    sfx.play('move');
-                    sendAction('move_token', { token_index: idx });
-                },
+
+            const camBtn = stageEl.querySelector('#pchat-ludo-cam-btn');
+            const mountFallback2D = () => {
+                if (myGen !== ludoMountGen || mountedStageType !== 'ludo') return;
+                const oldCanvas = stageEl.querySelector('#pchat-ludo-canvas');
+                if (!oldCanvas) return;
+                const freshCanvas = oldCanvas.cloneNode(false);
+                freshCanvas.className = 'pchat-2d-canvas is-square';
+                freshCanvas.width = 390;
+                freshCanvas.height = 390;
+                oldCanvas.replaceWith(freshCanvas);
+                if (camBtn) camBtn.hidden = true;
+                activeCanvasRenderer = createLudo2DCanvasRenderer(freshCanvas, {
+                    onTokenClick: triggerMoveToken,
+                });
+                const curSt = currentGame?.state || {};
+                const curTurn = currentGame?.status === 'active' && currentGame?.turn_role === (getMyRole?.() || 'admin');
+                activeCanvasRenderer.update(curSt, getMyRole?.() || 'admin', curTurn);
+            };
+
+            import('./private-chat-games-3d.js')
+                .then(({ createLudo3DSceneRenderer }) => {
+                    if (myGen !== ludoMountGen || mountedStageType !== 'ludo') return null;
+                    const canvas = stageEl.querySelector('#pchat-ludo-canvas');
+                    if (!canvas) return null;
+                    return createLudo3DSceneRenderer(canvas, {
+                        onTokenClick: triggerMoveToken,
+                        onDiceClick: triggerRoll,
+                        onFallback2D: mountFallback2D,
+                    });
+                })
+                .then((renderer3d) => {
+                    if (!renderer3d) return;
+                    if (myGen !== ludoMountGen || mountedStageType !== 'ludo') {
+                        renderer3d.destroy?.();
+                        return;
+                    }
+                    activeCanvasRenderer = renderer3d;
+                    const curSt = currentGame?.state || {};
+                    const curTurn = currentGame?.status === 'active' && currentGame?.turn_role === (getMyRole?.() || 'admin');
+                    activeCanvasRenderer.update(curSt, getMyRole?.() || 'admin', curTurn);
+                })
+                .catch(mountFallback2D);
+
+            camBtn?.addEventListener('click', () => {
+                if (typeof activeCanvasRenderer?.toggleView === 'function') {
+                    const mode = activeCanvasRenderer.toggleView();
+                    camBtn.textContent = mode === 'top' ? '🎥 Vista Top' : '🎥 Vista 3D';
+                }
             });
-            mountedStageType = 'ludo';
-            stageEl.querySelector('#pchat-ludo-roll-btn')?.addEventListener('click', () => {
-                sfx.play('dice');
-                const face = stageEl.querySelector('#pchat-ludo-dice-face');
-                if (face) gsap.fromTo(face, { rotation: -24, scale: 0.78 }, { rotation: 0, scale: 1, duration: 0.28, ease: 'back.out(2)' });
-                sendAction('roll');
-            });
+            stageEl.querySelector('#pchat-ludo-roll-btn')?.addEventListener('click', triggerRoll);
         }
 
         updateStatusBarUI('ludo');
-        activeCanvasRenderer.update(st, myRole, myTurn);
+        activeCanvasRenderer?.update?.(st, myRole, myTurn);
 
         const rollBtn = stageEl.querySelector('#pchat-ludo-roll-btn');
         const faceEl = stageEl.querySelector('#pchat-ludo-dice-face');
         const hintEl = stageEl.querySelector('#pchat-ludo-dice-hint');
+        const badgeEl = stageEl.querySelector('#pchat-ludo-badge');
+        const displayDice = dice ?? lastDice;
+
         if (rollBtn) rollBtn.disabled = !(myTurn && dice === null);
-        if (faceEl) faceEl.textContent = dice ?? lastDice ?? '🎲';
+        if (faceEl) {
+            faceEl.textContent = displayDice ?? '🎲';
+            faceEl.classList.toggle('is-six', Number(displayDice) === 6);
+        }
+        if (badgeEl) {
+            const showSixBadge = Number(displayDice) === 6 && st.roll_seq > 0;
+            badgeEl.hidden = !showSixBadge;
+            if (showSixBadge) {
+                badgeEl.textContent = dice === 6
+                    ? '🎲 ¡Sacaste 6! Sales a la partida y repites turno'
+                    : '🎲 ¡Sacaste 6! Turno extra';
+            }
+        }
         if (hintEl) {
-            hintEl.textContent = myTurn
-                ? (dice === null ? 'Toca para lanzar dado' : `Sacaste ${dice}: toca ficha dorada`)
-                : 'Esperando jugada';
+            if (!myTurn) {
+                hintEl.textContent = 'Esperando jugada';
+            } else if (dice === null) {
+                hintEl.textContent = allMyTokensInBase ? 'Saca 6 para salir a la partida' : 'Toca el dado para lanzar';
+            } else if (dice === 6 && legalTokens.some((i) => Number(myTokens[i]) === -1)) {
+                hintEl.textContent = '¡6! Sales a la partida';
+            } else {
+                hintEl.textContent = `Sacaste ${dice}: toca ficha dorada`;
+            }
+        }
+
+        // Auto-movimiento ágil cuando solo existe una jugada única tras girar el dado 3D
+        const curVer = Number(currentGame?.version || 0);
+        if (myTurn && dice !== null && legalTokens.length > 0) {
+            const allLegalInBase = legalTokens.every((i) => Number(myTokens[i]) === -1);
+            const isUniqueChoice = legalTokens.length === 1 || allLegalInBase;
+            if (isUniqueChoice && ludoAutoMoveVer !== curVer) {
+                clearLudoAutoMove();
+                ludoAutoMoveVer = curVer;
+                const chosenIdx = legalTokens[0];
+                ludoAutoMoveTimer = setTimeout(() => {
+                    ludoAutoMoveTimer = null;
+                    if (
+                        mountedStageType === 'ludo'
+                        && currentGame?.status === 'active'
+                        && currentGame.turn_role === (getMyRole?.() || 'admin')
+                        && currentGame.state?.dice === dice
+                    ) {
+                        triggerMoveToken(chosenIdx);
+                    }
+                }, 740);
+            }
+        } else {
+            clearLudoAutoMove();
         }
     }
 
