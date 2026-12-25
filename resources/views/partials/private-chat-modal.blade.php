@@ -102,7 +102,7 @@
                             <div class="pchat-more-menu" id="pchat-more-menu" role="menu" hidden>
                                 <button type="button" class="pchat-menu-item" id="pchat-more-games-btn" role="menuitem">
                                     <span class="pchat-menu-icon" aria-hidden="true">🎮</span>
-                                    <span>Juegos en pareja (6)</span>
+                                    <span>Juegos 3D en pareja (9)</span>
                                     <span class="pchat-menu-status-dot" id="pchat-games-menu-dot" aria-hidden="true"></span>
                                 </button>
                                 <button type="button" class="pchat-menu-item" id="pchat-voice-call-btn" role="menuitem">
@@ -706,7 +706,7 @@
             <div class="pchat-games-hdr-left">
                 <span class="pchat-games-hdr-ico" aria-hidden="true">🎮</span>
                 <div class="pchat-games-hdr-text">
-                    <strong id="pchat-games-modal-title">Juegos 2D en Pareja · En Vivo</strong>
+                    <strong id="pchat-games-modal-title">Salón 3D de Juegos en Pareja · En Vivo</strong>
                     <small id="pchat-games-scoreboard">🌹 0 — 0 👑</small>
                 </div>
             </div>
@@ -722,33 +722,33 @@
         <div class="pchat-games-reaction-toast" id="pchat-games-reaction-toast" hidden></div>
 
         <div class="pchat-games-body">
-            <!-- Selector de los 6 Juegos en Línea -->
+            <!-- Selector de los 9 Juegos en Línea 3D -->
             <div class="pchat-games-lobby" id="pchat-games-lobby">
-                <p class="pchat-games-lobby-intro">Elige un juego para competir o disfrutar juntos en tiempo real:</p>
+                <p class="pchat-games-lobby-intro">Elige un juego 3D para competir o disfrutar juntos en tiempo real:</p>
 
                 <div class="pchat-games-grid">
                     <!-- 1. Ludo Romántico -->
                     <article class="pchat-game-card">
-                        <div class="pchat-gc-head"><span>🎲</span><strong>Ludo Romántico</strong></div>
-                        <p>Parchís clásico 1 vs 1: 4 fichas cada uno, casillas seguras, capturas y meta.</p>
-                        <button type="button" class="pchat-gc-play-btn" data-start-game="ludo">▶ Jugar Ludo</button>
+                        <div class="pchat-gc-head"><span>🎲</span><strong>Ludo 3D Romántico</strong></div>
+                        <p>Parchís 3D 1 vs 1: dado giratorio 1-6 (6 es salida), capturas y meta.</p>
+                        <button type="button" class="pchat-gc-play-btn" data-start-game="ludo">▶ Jugar Ludo 3D</button>
                     </article>
 
-                    <!-- 2. Carrera de Laberinto -->
+                    <!-- 2. Carrera de Laberinto 3D -->
                     <article class="pchat-game-card">
-                        <div class="pchat-gc-head"><span>🌀</span><strong>Laberinto en Vivo</strong></div>
-                        <p>Mismo mapa generado al instante. Compite por llegar primero al centro.</p>
+                        <div class="pchat-gc-head"><span>🌀</span><strong>Laberinto 3D en Vivo</strong></div>
+                        <p>Muros 3D con sombras e iluminación real. Llega primero al cristal dorado.</p>
                         <div class="pchat-gc-pills" role="group" aria-label="Modo Laberinto">
                             <button type="button" class="pchat-gc-pill is-active" data-game-opt="maze" data-submode="race">🏁 Carrera</button>
-                            <button type="button" class="pchat-gc-pill" data-game-opt="maze" data-submode="fog">🔦 Niebla</button>
+                            <button type="button" class="pchat-gc-pill" data-game-opt="maze" data-submode="fog">🔦 Linterna 3D</button>
                         </div>
-                        <button type="button" class="pchat-gc-play-btn" data-start-game="maze">▶ Jugar Laberinto</button>
+                        <button type="button" class="pchat-gc-play-btn" data-start-game="maze">▶ Jugar Laberinto 3D</button>
                     </article>
 
-                    <!-- 3. Adivinanzas & Ahorcado -->
+                    <!-- 3. Adivinanzas & Ahorcado 3D -->
                     <article class="pchat-game-card">
-                        <div class="pchat-gc-head"><span>🧩</span><strong>Adivinanzas & Ahorcado</strong></div>
-                        <p>Resuelve acertijos juntos o pon una palabra secreta con pista personalizada.</p>
+                        <div class="pchat-gc-head"><span>🧩</span><strong>Adivinanzas & Ahorcado 3D</strong></div>
+                        <p>Escenario 3D en tiempo real, fichas giratorias o palabra secreta personalizada.</p>
                         <div class="pchat-gc-pills" role="group" aria-label="Modo Adivinanzas">
                             <button type="button" class="pchat-gc-pill is-active" data-game-opt="riddle" data-submode="bank">🎲 Acertijos</button>
                             <button type="button" class="pchat-gc-pill" data-game-opt="riddle" data-submode="custom">🤫 Secreta</button>
@@ -757,40 +757,61 @@
                             <input type="text" id="pchat-riddle-secret-input" maxlength="32" placeholder="Palabra secreta (sin acentos/números)">
                             <input type="text" id="pchat-riddle-hint-input" maxlength="120" placeholder="Pista para tu pareja...">
                         </div>
-                        <button type="button" class="pchat-gc-play-btn" data-start-game="riddle">▶ Jugar Adivinanzas</button>
+                        <button type="button" class="pchat-gc-play-btn" data-start-game="riddle">▶ Jugar Ahorcado 3D</button>
                     </article>
 
-                    <!-- 4. Conecta 4 & Tres en Raya Infinito -->
+                    <!-- 4. Conecta 4 & Tres en Raya 3D -->
                     <article class="pchat-game-card">
-                        <div class="pchat-gc-head"><span>🔴</span><strong>Conecta 4 / Gato Infinito</strong></div>
-                        <p>Estrategia por turnos: tablero 7×6 o 3 en raya donde nunca hay empates.</p>
+                        <div class="pchat-gc-head"><span>🔴</span><strong>Conecta 4 / Gato 3D</strong></div>
+                        <p>Tablero vertical 3D con caída gravitacional real o 3 en raya infinito en 3D.</p>
                         <div class="pchat-gc-pills" role="group" aria-label="Modo Conecta 4">
-                            <button type="button" class="pchat-gc-pill is-active" data-game-opt="connect4" data-submode="classic">🔴 Conecta 4</button>
-                            <button type="button" class="pchat-gc-pill" data-game-opt="connect4" data-submode="infinite_ttt">❌ Gato Infinito</button>
+                            <button type="button" class="pchat-gc-pill is-active" data-game-opt="connect4" data-submode="classic">🔴 Conecta 4 3D</button>
+                            <button type="button" class="pchat-gc-pill" data-game-opt="connect4" data-submode="infinite_ttt">❌ Gato 3D</button>
                         </div>
-                        <button type="button" class="pchat-gc-play-btn" data-start-game="connect4">▶ Jugar Estrategia</button>
+                        <button type="button" class="pchat-gc-play-btn" data-start-game="connect4">▶ Jugar Estrategia 3D</button>
                     </article>
 
                     <!-- 5. Dibuja y Adivina -->
                     <article class="pchat-game-card">
-                        <div class="pchat-gc-head"><span>🎨</span><strong>Dibuja y Adivina</strong></div>
-                        <p>Dibuja con el dedo o ratón en vivo mientras tu pareja adivina qué es.</p>
+                        <div class="pchat-gc-head"><span>🎨</span><strong>Pizarra 3D · Dibuja y Adivina</strong></div>
+                        <p>Caballete realista con tinta de relieve, borrador, tamaños y trazos en vivo.</p>
                         <div class="pchat-gc-custom-fields">
                             <input type="text" id="pchat-draw-custom-input" maxlength="32" placeholder="Palabra opcional (vacío = al azar)">
                         </div>
-                        <button type="button" class="pchat-gc-play-btn" data-start-game="draw">▶ Empezar a Dibujar</button>
+                        <button type="button" class="pchat-gc-play-btn" data-start-game="draw">▶ Abrir Pizarra 3D</button>
                     </article>
 
-                    <!-- 6. Verdad o Reto / Preguntas en Pareja -->
+                    <!-- 6. Verdad o Reto / Cartas 3D -->
                     <article class="pchat-game-card">
-                        <div class="pchat-gc-head"><span>💌</span><strong>Preguntas / Verdad o Reto</strong></div>
-                        <p>Responden en secreto al mismo tiempo y las cartas se revelan juntas.</p>
+                        <div class="pchat-gc-head"><span>💌</span><strong>Cartas 3D · Verdad o Reto</strong></div>
+                        <p>Carta 3D reversible: responden en secreto y se gira con animación al instante.</p>
                         <div class="pchat-gc-pills" role="group" aria-label="Mazo de cartas">
                             <button type="button" class="pchat-gc-pill is-active" data-game-opt="truth_or_dare" data-submode="romantic">🌹 Romántico</button>
                             <button type="button" class="pchat-gc-pill" data-game-opt="truth_or_dare" data-submode="fun">😂 Divertido</button>
                             <button type="button" class="pchat-gc-pill" data-game-opt="truth_or_dare" data-submode="memories">📸 Recuerdos</button>
                         </div>
-                        <button type="button" class="pchat-gc-play-btn" data-start-game="truth_or_dare">▶ Sacar Carta</button>
+                        <button type="button" class="pchat-gc-play-btn" data-start-game="truth_or_dare">▶ Sacar Carta 3D</button>
+                    </article>
+
+                    <!-- 7. Batalla Naval 3D (NUEVO) -->
+                    <article class="pchat-game-card is-new-game">
+                        <div class="pchat-gc-head"><span>⚓</span><strong>Batalla Naval 3D</strong><span class="pchat-gc-new-badge">NUEVO</span></div>
+                        <p>Flota 3D sobre olas en movimiento. Lanza cañonazos y hunde los 4 barcos rivales.</p>
+                        <button type="button" class="pchat-gc-play-btn" data-start-game="battleship">▶ Jugar Batalla 3D</button>
+                    </article>
+
+                    <!-- 8. Memoria Romántica 3D (NUEVO) -->
+                    <article class="pchat-game-card is-new-game">
+                        <div class="pchat-gc-head"><span>🃏</span><strong>Memoria Romántica 3D</strong><span class="pchat-gc-new-badge">NUEVO</span></div>
+                        <p>16 cartas 3D en mesa de terciopelo. Encuentra más pares que tu pareja para ganar.</p>
+                        <button type="button" class="pchat-gc-play-btn" data-start-game="memory">▶ Jugar Memoria 3D</button>
+                    </article>
+
+                    <!-- 9. Penales 3D en Pareja (NUEVO) -->
+                    <article class="pchat-game-card is-new-game">
+                        <div class="pchat-gc-head"><span>⚽</span><strong>Penales 3D en Pareja</strong><span class="pchat-gc-new-badge">NUEVO</span></div>
+                        <p>Pateador vs portero en arco 3D: apuntan en secreto y el balón vuela en tiempo real.</p>
+                        <button type="button" class="pchat-gc-play-btn" data-start-game="penalties">▶ Jugar Penales 3D</button>
                     </article>
                 </div>
             </div>

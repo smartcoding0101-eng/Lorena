@@ -34,7 +34,10 @@ class PrivateChatGamesTest extends TestCase
             ->assertSee('data-start-game="riddle"', false)
             ->assertSee('data-start-game="connect4"', false)
             ->assertSee('data-start-game="draw"', false)
-            ->assertSee('data-start-game="truth_or_dare"', false);
+            ->assertSee('data-start-game="truth_or_dare"', false)
+            ->assertSee('data-start-game="battleship"', false)
+            ->assertSee('data-start-game="memory"', false)
+            ->assertSee('data-start-game="penalties"', false);
     }
 
     public function test_all_six_in_chat_games_sync_and_protect_secrets(): void
@@ -199,5 +202,72 @@ class PrivateChatGamesTest extends TestCase
             ->assertJsonPath('game.status', 'idle');
 
         $this->assertGreaterThan(0, PrivateChatMessage::query()->count());
+    }
+
+    public function test_three_new_3d_couple_games_sync_and_protect_secrets(): void
+    {
+        $this->postJson('/private-chat/pair', [
+            'password' => 'Admin12345',
+            'role' => 'admin',
+            'display_name' => 'Administrador',
+        ])->assertOk();
+
+        // 7) Batalla Naval 3D: barcos rivales ocultos para el visor activo
+        $bsStart = $this->postJson('/private-chat/games/start', ['game_type' => 'battleship'])
+            ->assertOk()
+            ->assertJsonPath('game.game_type', 'battleship')
+            ->assertJsonPath('game.state.size', 6);
+        $this->assertArrayHasKey('admin', $bsStart->json('game.state.ships'));
+        $this->assertArrayNotHasKey('guest', $bsStart->json('game.state.ships'));
+
+        $this->postJson('/private-chat/games/action', ['op' => 'shuffle'])->assertOk();
+        $this->postJson('/private-chat/games/action', ['op' => 'fire', 'payload' => ['cell' => 0]])
+            ->assertOk()
+            ->assertJsonPath('game.state.shot_seq', 1);
+
+        // 8) Memoria 3D: cartas boca abajo no revelan iconos en JSON
+        $memStart = $this->postJson('/private-chat/games/start', ['game_type' => 'memory'])
+            ->assertOk()
+            ->assertJsonPath('game.game_type', 'memory');
+        $this->assertCount(16, $memStart->json('game.state.cards'));
+        $this->assertNull($memStart->json('game.state.cards.0'));
+
+        $memFlip1 = $this->postJson('/private-chat/games/action', ['op' => 'flip', 'payload' => ['index' => 0]])
+            ->assertOk()
+            ->assertJsonPath('game.state.flipped.0', 0);
+        $this->assertNotNull($memFlip1->json('game.state.cards.0'));
+        $this->assertNull($memFlip1->json('game.state.cards.1'));
+
+        $this->postJson('/private-chat/games/action', ['op' => 'flip', 'payload' => ['index' => 1]])
+            ->assertOk()
+            ->assertJsonPath('game.state.reveal_seq', 1);
+
+        // 9) Penales 3D: elección simultánea secreta hasta que ambos eligen
+        $this->postJson('/private-chat/games/start', ['game_type' => 'penalties'])
+            ->assertOk()
+            ->assertJsonPath('game.game_type', 'penalties')
+            ->assertJsonPath('game.state.kicker_role', 'admin');
+
+        $this->postJson('/private-chat/games/action', ['op' => 'kick', 'payload' => ['zone' => 2]])
+            ->assertOk()
+            ->assertJsonPath('game.state.pending_kick', 2)
+            ->assertJsonPath('game.state.shot_seq', 0);
+
+        $this->withSession([])->postJson('/private-chat/pair', [
+            'password' => 'Admin12345',
+            'role' => 'guest',
+        ])->assertOk();
+
+        // El portero solo ve __LOCKED__, nunca la esquina exacta del pateador
+        $this->getJson('/private-chat/games/state')
+            ->assertOk()
+            ->assertJsonPath('game.state.pending_kick', '__LOCKED__');
+
+        $penResolve = $this->postJson('/private-chat/games/action', ['op' => 'dive', 'payload' => ['zone' => 4]])
+            ->assertOk()
+            ->assertJsonPath('game.state.shot_seq', 1)
+            ->assertJsonPath('game.state.last_shot.goal', true)
+            ->assertJsonPath('game.state.goals.admin', 1)
+            ->assertJsonPath('game.state.kicker_role', 'guest');
     }
 }

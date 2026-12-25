@@ -17,6 +17,8 @@ class PrivateChatGameController extends Controller
 
     private const LUDO_SAFE_SQUARES = [0, 8, 13, 21, 26, 34, 39, 47];
 
+    private const MEMORY_ICONS = ['🌹', '💍', '🍫', '🌙', '💌', '🎵', '🥂', '🦋'];
+
     private const RIDDLE_BANK = [
         ['word' => 'BESO', 'hint' => 'Se da sin perder nada y dice te quiero sin palabras'],
         ['word' => 'ABRAZO', 'hint' => 'Dos personas unidas formando el lugar más seguro'],
@@ -193,6 +195,48 @@ class PrivateChatGameController extends Controller
             $state['revealed'] = $bothAnswered;
         }
 
+        if ($type === 'battleship') {
+            $other = $viewerRole === 'admin' ? 'guest' : 'admin';
+            $enemyFleet = is_array($state['ships'][$other] ?? null) ? $state['ships'][$other] : [];
+            if ($isActive) {
+                $sunkIds = $state['sunk'][$viewerRole] ?? [];
+                $state['sunk_enemy_ships'] = array_values(array_filter(
+                    $enemyFleet,
+                    fn ($s) => in_array($s['id'] ?? '', $sunkIds, true)
+                ));
+                if (isset($state['ships'][$other])) {
+                    unset($state['ships'][$other]);
+                }
+            } else {
+                $state['sunk_enemy_ships'] = array_values($enemyFleet);
+            }
+        }
+
+        if ($type === 'memory') {
+            $cards = is_array($state['cards'] ?? null) ? $state['cards'] : [];
+            $matched = array_map('intval', is_array($state['matched'] ?? null) ? $state['matched'] : []);
+            $flipped = array_map('intval', is_array($state['flipped'] ?? null) ? $state['flipped'] : []);
+            $visible = [];
+            foreach ($cards as $idx => $icon) {
+                if (in_array((int) $idx, $matched, true) || in_array((int) $idx, $flipped, true) || ! $isActive) {
+                    $visible[$idx] = $icon;
+                } else {
+                    $visible[$idx] = null;
+                }
+            }
+            $state['cards'] = $visible;
+        }
+
+        if ($type === 'penalties' && $isActive) {
+            $kicker = $state['kicker_role'] ?? 'admin';
+            if ($viewerRole !== $kicker && ($state['pending_kick'] ?? null) !== null) {
+                $state['pending_kick'] = '__LOCKED__';
+            }
+            if ($viewerRole === $kicker && ($state['pending_dive'] ?? null) !== null) {
+                $state['pending_dive'] = '__LOCKED__';
+            }
+        }
+
         return $state;
     }
 
@@ -232,7 +276,7 @@ class PrivateChatGameController extends Controller
         }
 
         $validated = $request->validate([
-            'game_type' => ['required', 'string', 'in:ludo,maze,riddle,connect4,draw,truth_or_dare'],
+            'game_type' => ['required', 'string', 'in:ludo,maze,riddle,connect4,draw,truth_or_dare,battleship,memory,penalties'],
             'submode' => ['nullable', 'string', 'max:40'],
             'custom_secret' => ['nullable', 'string', 'max:40'],
             'custom_hint' => ['nullable', 'string', 'max:180'],
@@ -313,6 +357,9 @@ class PrivateChatGameController extends Controller
                 'connect4' => self::handleConnect4Action($g, $myRole, $paired['name'], $op, $payload),
                 'draw' => self::handleDrawAction($g, $myRole, $paired['name'], $op, $payload),
                 'truth_or_dare' => self::handleTruthOrDareAction($g, $myRole, $paired['name'], $op, $payload),
+                'battleship' => self::handleBattleshipAction($g, $myRole, $paired['name'], $op, $payload),
+                'memory' => self::handleMemoryAction($g, $myRole, $paired['name'], $op, $payload),
+                'penalties' => self::handlePenaltiesAction($g, $myRole, $paired['name'], $op, $payload),
                 default => ['error' => 'Tipo de juego no válido.', 'status' => 422, 'game' => $g],
             };
         });
@@ -547,6 +594,56 @@ class PrivateChatGameController extends Controller
                     '💌 Nueva carta en pareja: ' . $card['kind'],
                 ];
             })(),
+            'battleship' => [
+                $hostRole,
+                [
+                    'size' => 6,
+                    'ships' => [
+                        'admin' => self::generateBattleshipFleet(6),
+                        'guest' => self::generateBattleshipFleet(6),
+                    ],
+                    'shots' => ['admin' => [], 'guest' => []],
+                    'hits' => ['admin' => [], 'guest' => []],
+                    'sunk' => ['admin' => [], 'guest' => []],
+                    'last_shot' => null,
+                    'shot_seq' => 0,
+                ],
+                '⚓ Batalla Naval 3D iniciada · Turno de ' . $hostName,
+            ],
+            'memory' => (function () use ($hostRole, $hostName) {
+                $deck = array_merge(self::MEMORY_ICONS, self::MEMORY_ICONS);
+                shuffle($deck);
+
+                return [
+                    $hostRole,
+                    [
+                        'cards' => array_values($deck),
+                        'flipped' => [],
+                        'matched' => [],
+                        'pairs' => ['admin' => 0, 'guest' => 0],
+                        'last_reveal' => null,
+                        'reveal_seq' => 0,
+                    ],
+                    '🃏 Memoria Romántica 3D · Turno de ' . $hostName,
+                ];
+            })(),
+            'penalties' => [
+                'both',
+                [
+                    'max_kicks' => 3,
+                    'round' => 1,
+                    'kicker_role' => $hostRole,
+                    'keeper_role' => $hostRole === 'admin' ? 'guest' : 'admin',
+                    'kicks_taken' => ['admin' => 0, 'guest' => 0],
+                    'goals' => ['admin' => 0, 'guest' => 0],
+                    'pending_kick' => null,
+                    'pending_dive' => null,
+                    'last_shot' => null,
+                    'shot_seq' => 0,
+                    'history' => [],
+                ],
+                '⚽ Duelo de Penales 3D · Tiro #1 listo',
+            ],
         };
     }
 
@@ -1362,6 +1459,429 @@ class PrivateChatGameController extends Controller
         return ['error' => 'Acción inválida.', 'status' => 422, 'game' => $g];
     }
 
+    // ── 7. BATALLA NAVAL 3D (FLOTA 6×6) ──────────────────────────────────────
+    private static function generateBattleshipFleet(int $size = 6): array
+    {
+        $sizes = [3, 2, 2, 1];
+        $occupied = [];
+        $fleet = [];
+
+        foreach ($sizes as $idx => $len) {
+            $placed = false;
+            for ($attempt = 0; $attempt < 120; $attempt++) {
+                $horiz = random_int(0, 1) === 1;
+                $r = random_int(0, $horiz ? $size - 1 : $size - $len);
+                $c = random_int(0, $horiz ? $size - $len : $size - 1);
+                $cells = [];
+                $ok = true;
+                for ($k = 0; $k < $len; $k++) {
+                    $cell = ($r + ($horiz ? 0 : $k)) * $size + ($c + ($horiz ? $k : 0));
+                    if (in_array($cell, $occupied, true)) {
+                        $ok = false;
+                        break;
+                    }
+                    $cells[] = $cell;
+                }
+                if ($ok) {
+                    foreach ($cells as $cell) {
+                        $occupied[] = $cell;
+                    }
+                    $fleet[] = [
+                        'id' => 'ship_' . ($idx + 1),
+                        'size' => $len,
+                        'cells' => $cells,
+                    ];
+                    $placed = true;
+                    break;
+                }
+            }
+            if (! $placed) {
+                for ($cell = 0; $cell < $size * $size; $cell++) {
+                    if (! in_array($cell, $occupied, true)) {
+                        $occupied[] = $cell;
+                        $fleet[] = ['id' => 'ship_' . ($idx + 1), 'size' => 1, 'cells' => [$cell]];
+                        break;
+                    }
+                }
+            }
+        }
+
+        return $fleet;
+    }
+
+    private static function handleBattleshipAction(PrivateChatGame $g, string $role, string $name, string $op, array $payload): array
+    {
+        $state = is_array($g->state_json) ? $g->state_json : [];
+        $size = (int) ($state['size'] ?? 6);
+        $peer = $role === 'admin' ? 'guest' : 'admin';
+
+        if ($op === 'shuffle') {
+            $shotsAdmin = $state['shots']['admin'] ?? [];
+            $shotsGuest = $state['shots']['guest'] ?? [];
+            if (! empty($shotsAdmin) || ! empty($shotsGuest)) {
+                return ['error' => 'Ya comenzó la batalla; no puedes mover barcos.', 'status' => 422, 'game' => $g];
+            }
+            $state['ships'][$role] = self::generateBattleshipFleet($size);
+            $g->forceFill([
+                'state_json' => $state,
+                'last_action_label' => "⚓ {$name} reorganizó su flota",
+                'version' => (int) $g->version + 1,
+            ])->save();
+
+            return ['game' => $g->fresh()];
+        }
+
+        if ($op !== 'fire') {
+            return ['error' => 'Acción inválida en Batalla Naval.', 'status' => 422, 'game' => $g];
+        }
+        if ($g->turn_role !== $role) {
+            return ['error' => 'Es el turno de disparo de tu pareja.', 'status' => 422, 'game' => $g];
+        }
+
+        $cell = (int) ($payload['cell'] ?? -1);
+        if ($cell < 0 || $cell >= $size * $size) {
+            return ['error' => 'Coordenada fuera del mar.', 'status' => 422, 'game' => $g];
+        }
+
+        $shots = array_values(array_map('intval', $state['shots'][$role] ?? []));
+        if (in_array($cell, $shots, true)) {
+            return ['error' => 'Ya disparaste a esa casilla.', 'status' => 422, 'game' => $g];
+        }
+
+        $shots[] = $cell;
+        $state['shots'][$role] = $shots;
+        $hits = array_values(array_map('intval', $state['hits'][$role] ?? []));
+        $sunkIds = array_values($state['sunk'][$role] ?? []);
+        $enemyFleet = is_array($state['ships'][$peer] ?? null) ? $state['ships'][$peer] : [];
+
+        $isHit = false;
+        $sunkSize = null;
+        $totalEnemyCells = 0;
+
+        foreach ($enemyFleet as $ship) {
+            $shipCells = array_map('intval', $ship['cells'] ?? []);
+            $totalEnemyCells += count($shipCells);
+            if (in_array($cell, $shipCells, true)) {
+                $isHit = true;
+                if (! in_array($cell, $hits, true)) {
+                    $hits[] = $cell;
+                }
+                $allHit = ! empty($shipCells) && collect($shipCells)->every(fn ($c) => in_array($c, $hits, true));
+                if ($allHit && ! in_array($ship['id'], $sunkIds, true)) {
+                    $sunkIds[] = $ship['id'];
+                    $sunkSize = count($shipCells);
+                }
+            }
+        }
+
+        $state['hits'][$role] = $hits;
+        $state['sunk'][$role] = $sunkIds;
+        $state['shot_seq'] = (int) ($state['shot_seq'] ?? 0) + 1;
+        $state['last_shot'] = [
+            'seq' => $state['shot_seq'],
+            'shooter' => $role,
+            'target' => $peer,
+            'cell' => $cell,
+            'hit' => $isHit,
+            'sunk_size' => $sunkSize,
+        ];
+
+        if ($totalEnemyCells > 0 && count($hits) >= $totalEnemyCells) {
+            $scores = self::incrementScore($g, $role);
+            $label = "🏆 ¡{$name} hundió toda la flota enemiga!";
+            $g->forceFill([
+                'status' => 'finished',
+                'turn_role' => null,
+                'winner_role' => $role,
+                'state_json' => $state,
+                'scores_json' => $scores,
+                'last_action_label' => $label,
+                'version' => (int) $g->version + 1,
+            ])->save();
+
+            return [
+                'game' => $g->fresh(),
+                'notify_peer' => true,
+                'notify_title' => '⚓ Fin de Batalla Naval',
+                'notify_body' => $label,
+                'record_chat' => "⚓ {$name} ganó la Batalla Naval 3D",
+            ];
+        }
+
+        $nextTurn = $isHit ? $role : $peer;
+        $label = $sunkSize
+            ? "💥 ¡{$name} hundió un barco ({$sunkSize}) y sigue tirando!"
+            : ($isHit ? "🔥 ¡{$name} dio en el blanco! Repite disparo" : "🌊 {$name} cayó al agua · Turno de tu pareja");
+
+        $g->forceFill([
+            'turn_role' => $nextTurn,
+            'state_json' => $state,
+            'last_action_label' => $label,
+            'version' => (int) $g->version + 1,
+        ])->save();
+
+        return [
+            'game' => $g->fresh(),
+            'notify_peer' => $nextTurn === $peer,
+            'notify_body' => $label,
+        ];
+    }
+
+    // ── 8. MEMORIA ROMÁNTICA 3D ──────────────────────────────────────────────
+    private static function handleMemoryAction(PrivateChatGame $g, string $role, string $name, string $op, array $payload): array
+    {
+        if ($op !== 'flip') {
+            return ['error' => 'Acción inválida en Memoria 3D.', 'status' => 422, 'game' => $g];
+        }
+        if ($g->turn_role !== $role) {
+            return ['error' => 'Aún es el turno de tu pareja.', 'status' => 422, 'game' => $g];
+        }
+
+        $state = is_array($g->state_json) ? $g->state_json : [];
+        $cards = is_array($state['cards'] ?? null) ? $state['cards'] : [];
+        $matched = array_values(array_map('intval', $state['matched'] ?? []));
+        $flipped = array_values(array_map('intval', $state['flipped'] ?? []));
+        $peer = $role === 'admin' ? 'guest' : 'admin';
+
+        $idx = (int) ($payload['index'] ?? -1);
+        if ($idx < 0 || $idx >= count($cards)) {
+            return ['error' => 'Carta inválida.', 'status' => 422, 'game' => $g];
+        }
+        if (in_array($idx, $matched, true) || in_array($idx, $flipped, true)) {
+            return ['error' => 'Esa carta ya está descubierta.', 'status' => 422, 'game' => $g];
+        }
+
+        if (count($flipped) === 0) {
+            $state['flipped'] = [$idx];
+            $g->forceFill([
+                'state_json' => $state,
+                'last_action_label' => "🃏 {$name} volteó la 1.ª carta",
+                'version' => (int) $g->version + 1,
+            ])->save();
+
+            return ['game' => $g->fresh()];
+        }
+
+        $firstIdx = (int) $flipped[0];
+        $firstIcon = (string) ($cards[$firstIdx] ?? '');
+        $secondIcon = (string) ($cards[$idx] ?? '');
+        $isMatch = $firstIcon !== '' && $firstIcon === $secondIcon;
+
+        $state['flipped'] = [];
+        $state['reveal_seq'] = (int) ($state['reveal_seq'] ?? 0) + 1;
+        $state['last_reveal'] = [
+            'seq' => $state['reveal_seq'],
+            'indices' => [$firstIdx, $idx],
+            'icons' => [$firstIcon, $secondIcon],
+            'match' => $isMatch,
+            'by' => $role,
+        ];
+
+        if ($isMatch) {
+            $matched[] = $firstIdx;
+            $matched[] = $idx;
+            $state['matched'] = array_values(array_unique($matched));
+            $pairs = $state['pairs'] ?? ['admin' => 0, 'guest' => 0];
+            $pairs[$role] = (int) ($pairs[$role] ?? 0) + 1;
+            $state['pairs'] = $pairs;
+
+            if (count($state['matched']) >= count($cards)) {
+                $adm = (int) ($pairs['admin'] ?? 0);
+                $gst = (int) ($pairs['guest'] ?? 0);
+                $winner = $adm === $gst ? 'draw' : ($adm > $gst ? 'admin' : 'guest');
+                $scores = $winner === 'draw'
+                    ? (is_array($g->scores_json) ? $g->scores_json : ['admin' => 0, 'guest' => 0])
+                    : self::incrementScore($g, $winner);
+                $label = $winner === 'draw'
+                    ? "🤝 ¡Empate perfecto ({$adm}-{$gst}) en Memoria 3D!"
+                    : "🏆 ¡" . ($winner === 'admin' ? 'Admin' : 'Invitado') . " ganó Memoria 3D ({$adm}-{$gst})!";
+
+                $g->forceFill([
+                    'status' => 'finished',
+                    'turn_role' => null,
+                    'winner_role' => $winner,
+                    'state_json' => $state,
+                    'scores_json' => $scores,
+                    'last_action_label' => $label,
+                    'version' => (int) $g->version + 1,
+                ])->save();
+
+                return [
+                    'game' => $g->fresh(),
+                    'correct' => true,
+                    'notify_peer' => true,
+                    'notify_body' => $label,
+                    'record_chat' => "🃏 Memoria 3D finalizada: {$adm} — {$gst}",
+                ];
+            }
+
+            $label = "✨ ¡{$name} encontró par de {$firstIcon} y repite turno!";
+            $g->forceFill([
+                'turn_role' => $role,
+                'state_json' => $state,
+                'last_action_label' => $label,
+                'version' => (int) $g->version + 1,
+            ])->save();
+
+            return ['game' => $g->fresh(), 'correct' => true];
+        }
+
+        $label = "🃏 {$name} no coincidió ({$firstIcon} / {$secondIcon}) · Tu turno";
+        $g->forceFill([
+            'turn_role' => $peer,
+            'state_json' => $state,
+            'last_action_label' => $label,
+            'version' => (int) $g->version + 1,
+        ])->save();
+
+        return [
+            'game' => $g->fresh(),
+            'correct' => false,
+            'notify_peer' => true,
+            'notify_body' => 'No coincidió · ¡Es tu turno en Memoria 3D!',
+        ];
+    }
+
+    // ── 9. DUELO DE PENALES 3D ───────────────────────────────────────────────
+    private static function handlePenaltiesAction(PrivateChatGame $g, string $role, string $name, string $op, array $payload): array
+    {
+        $state = is_array($g->state_json) ? $g->state_json : [];
+        $kicker = $state['kicker_role'] ?? 'admin';
+        $keeper = $state['keeper_role'] ?? ($kicker === 'admin' ? 'guest' : 'admin');
+        $zone = (int) ($payload['zone'] ?? -1);
+
+        if ($zone < 0 || $zone > 5) {
+            return ['error' => 'Elige una zona válida del arco (1-6).', 'status' => 422, 'game' => $g];
+        }
+
+        if ($op === 'kick') {
+            if ($role !== $kicker) {
+                return ['error' => 'En este tiro te toca atajar como portero.', 'status' => 422, 'game' => $g];
+            }
+            $state['pending_kick'] = $zone;
+        } elseif ($op === 'dive') {
+            if ($role !== $keeper) {
+                return ['error' => 'En este tiro te toca patear el penal.', 'status' => 422, 'game' => $g];
+            }
+            $state['pending_dive'] = $zone;
+        } else {
+            return ['error' => 'Acción inválida en Penales 3D.', 'status' => 422, 'game' => $g];
+        }
+
+        $kickZone = $state['pending_kick'] ?? null;
+        $diveZone = $state['pending_dive'] ?? null;
+
+        if ($kickZone === null || $diveZone === null) {
+            $waitPeer = $kickZone !== null ? $keeper : $kicker;
+            $label = $kickZone !== null
+                ? "⚽ {$name} apuntó su disparo · Falta que ataje el portero"
+                : "🧤 {$name} eligió dónde lanzarse · Falta el pateador";
+            $g->forceFill([
+                'state_json' => $state,
+                'last_action_label' => $label,
+                'version' => (int) $g->version + 1,
+            ])->save();
+
+            return [
+                'game' => $g->fresh(),
+                'notify_peer' => $waitPeer !== $role,
+                'notify_body' => $label,
+            ];
+        }
+
+        $kickZone = (int) $kickZone;
+        $diveZone = (int) $diveZone;
+        $isGoal = $kickZone !== $diveZone;
+
+        $kicksTaken = $state['kicks_taken'] ?? ['admin' => 0, 'guest' => 0];
+        $kicksTaken[$kicker] = (int) ($kicksTaken[$kicker] ?? 0) + 1;
+        $goals = $state['goals'] ?? ['admin' => 0, 'guest' => 0];
+        if ($isGoal) {
+            $goals[$kicker] = (int) ($goals[$kicker] ?? 0) + 1;
+        }
+
+        $state['kicks_taken'] = $kicksTaken;
+        $state['goals'] = $goals;
+        $state['pending_kick'] = null;
+        $state['pending_dive'] = null;
+        $state['shot_seq'] = (int) ($state['shot_seq'] ?? 0) + 1;
+        $state['last_shot'] = [
+            'seq' => $state['shot_seq'],
+            'round' => (int) ($state['round'] ?? 1),
+            'kicker' => $kicker,
+            'keeper' => $keeper,
+            'kick_zone' => $kickZone,
+            'dive_zone' => $diveZone,
+            'goal' => $isGoal,
+        ];
+        $history = is_array($state['history'] ?? null) ? $state['history'] : [];
+        $history[] = $state['last_shot'];
+        $state['history'] = array_slice($history, -14);
+
+        $maxKicks = (int) ($state['max_kicks'] ?? 3);
+        $admG = (int) ($goals['admin'] ?? 0);
+        $gstG = (int) ($goals['guest'] ?? 0);
+        $admT = (int) ($kicksTaken['admin'] ?? 0);
+        $gstT = (int) ($kicksTaken['guest'] ?? 0);
+        $admRem = max(0, $maxKicks - $admT);
+        $gstRem = max(0, $maxKicks - $gstT);
+
+        $winner = null;
+        if ($admT >= $maxKicks && $gstT >= $maxKicks) {
+            if ($admT === $gstT && $admG !== $gstG) {
+                $winner = $admG > $gstG ? 'admin' : 'guest';
+            }
+        } else {
+            if ($admG > $gstG + $gstRem) {
+                $winner = 'admin';
+            } elseif ($gstG > $admG + $admRem) {
+                $winner = 'guest';
+            }
+        }
+
+        if ($winner !== null) {
+            $scores = self::incrementScore($g, $winner);
+            $winName = $winner === 'admin' ? 'Admin' : 'Invitado';
+            $label = ($isGoal ? '⚽ ¡GOOOL!' : '🧤 ¡ATAJADA!') . " · 🏆 ¡{$winName} ganó Penales 3D ({$admG}-{$gstG})!";
+            $g->forceFill([
+                'status' => 'finished',
+                'turn_role' => null,
+                'winner_role' => $winner,
+                'state_json' => $state,
+                'scores_json' => $scores,
+                'last_action_label' => $label,
+                'version' => (int) $g->version + 1,
+            ])->save();
+
+            return [
+                'game' => $g->fresh(),
+                'notify_peer' => true,
+                'notify_title' => '⚽ Fin de Penales 3D',
+                'notify_body' => $label,
+                'record_chat' => "⚽ Penales 3D: {$winName} ganó {$admG} — {$gstG}",
+            ];
+        }
+
+        $nextKicker = $keeper;
+        $state['round'] = (int) ($state['round'] ?? 1) + 1;
+        $state['kicker_role'] = $nextKicker;
+        $state['keeper_role'] = $kicker;
+        $shotDesc = $isGoal ? '⚽ ¡GOOOL!' : '🧤 ¡ATAJADÓN!';
+        $label = "{$shotDesc} ({$admG}-{$gstG}) · Tiro #{$state['round']}";
+
+        $g->forceFill([
+            'state_json' => $state,
+            'last_action_label' => $label,
+            'version' => (int) $g->version + 1,
+        ])->save();
+
+        return [
+            'game' => $g->fresh(),
+            'notify_peer' => true,
+            'notify_body' => $label,
+        ];
+    }
+
     private static function incrementScore(PrivateChatGame $g, string $winnerRole): array
     {
         $scores = is_array($g->scores_json) ? $g->scores_json : ['admin' => 0, 'guest' => 0];
@@ -1405,11 +1925,14 @@ class PrivateChatGameController extends Controller
     {
         return match ($type) {
             'ludo' => 'Ludo Romántico',
-            'maze' => 'Carrera de Laberinto',
+            'maze' => 'Laberinto 3D',
             'riddle' => 'Adivinanzas & Ahorcado',
-            'connect4' => 'Conecta 4 / Tres en Raya',
+            'connect4' => 'Conecta 4 / Tres en Raya 3D',
             'draw' => 'Dibuja y Adivina',
             'truth_or_dare' => 'Preguntas en Pareja',
+            'battleship' => 'Batalla Naval 3D',
+            'memory' => 'Memoria Romántica 3D',
+            'penalties' => 'Penales 3D',
             default => 'Juegos en Pareja',
         };
     }

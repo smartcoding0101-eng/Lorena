@@ -66,10 +66,16 @@ export function createPrivateChatGamesController({ getCsrf, getMyRole, setFeedba
 
     // Instancias 2D/3D persistentes (evitan recrear el Canvas en cada frame o jugada)
     let activeCanvasRenderer = null;
-    let mountedStageType = null; // 'ludo' | 'maze' | 'connect4_classic' | 'draw' | etc.
+    let mountedStageType = null; // 'ludo' | 'maze' | 'riddle' | 'connect4_classic' | 'connect4_inf' | 'draw' | 'battleship' | 'penalties'
     let ludoMountGen = 0;
+    let sceneMountGen = 0;
     let ludoAutoMoveTimer = null;
     let ludoAutoMoveVer = -1;
+    let bsViewBoard = 'enemy';
+    let lastShownTodCardNum = 0;
+    let memPreviewSeq = 0;
+    let memPreviewData = null;
+    let memPreviewTimer = null;
 
     // Cola optimista para Laberinto 60fps sin esperas de red
     let mazeDirQueue = [];
@@ -108,6 +114,14 @@ export function createPrivateChatGamesController({ getCsrf, getMyRole, setFeedba
         clearLudoAutoMove();
         ludoAutoMoveVer = -1;
         ludoMountGen += 1;
+        sceneMountGen += 1;
+        if (memPreviewTimer) {
+            clearTimeout(memPreviewTimer);
+            memPreviewTimer = null;
+        }
+        memPreviewData = null;
+        memPreviewSeq = 0;
+        lastShownTodCardNum = 0;
         if (activeCanvasRenderer && typeof activeCanvasRenderer.destroy === 'function') {
             activeCanvasRenderer.destroy();
         }
@@ -170,9 +184,9 @@ export function createPrivateChatGamesController({ getCsrf, getMyRole, setFeedba
     function syncFastGamePolling() {
         stopFastGamePolling();
         const isLiveInteractive = modal?.open && currentGame?.status === 'active'
-            && ['maze', 'draw', 'ludo', 'connect4', 'riddle'].includes(currentGame.game_type);
+            && ['maze', 'draw', 'ludo', 'connect4', 'riddle', 'battleship', 'memory', 'penalties'].includes(currentGame.game_type);
         if (!isLiveInteractive) return;
-        const intervalMs = ['maze', 'draw'].includes(currentGame.game_type) ? 450 : 950;
+        const intervalMs = ['maze', 'draw'].includes(currentGame.game_type) ? 450 : 900;
         fastPollTimer = setInterval(() => {
             if (!modal?.open || currentGame?.status !== 'active') {
                 stopFastGamePolling();
@@ -191,13 +205,16 @@ export function createPrivateChatGamesController({ getCsrf, getMyRole, setFeedba
 
     function gameDisplayName(type) {
         return {
-            ludo: '🎲 Ludo 2D',
-            maze: '🌀 Laberinto 2D',
-            riddle: '🧩 Adivinanzas',
-            connect4: currentGame?.state?.submode === 'infinite_ttt' ? '❌ Gato Infinito' : '🔴 Conecta 4',
-            draw: '🎨 Dibuja y Adivina',
-            truth_or_dare: '💌 Preguntas en Pareja',
-        }[type] || '🎮 Juegos en Pareja';
+            ludo: '🎲 Ludo 3D',
+            maze: '🌀 Laberinto 3D',
+            riddle: '🧩 Ahorcado 3D',
+            connect4: currentGame?.state?.submode === 'infinite_ttt' ? '❌ Gato 3D' : '🔴 Conecta 4 3D',
+            draw: '🎨 Pizarra 3D',
+            truth_or_dare: '💌 Cartas 3D',
+            battleship: '⚓ Batalla Naval 3D',
+            memory: '🃏 Memoria 3D',
+            penalties: '⚽ Penales 3D',
+        }[type] || '🎮 Juegos 3D';
     }
 
     function syncChromeAndMiniBar() {
@@ -378,7 +395,7 @@ export function createPrivateChatGamesController({ getCsrf, getMyRole, setFeedba
                 lastRenderedVersion = incomingVer;
                 renderCurrentView();
             }
-            if (currentGame.status === 'active' && ['maze', 'draw', 'ludo', 'connect4', 'riddle'].includes(currentGame.game_type)) {
+            if (currentGame.status === 'active' && ['maze', 'draw', 'ludo', 'connect4', 'riddle', 'battleship', 'memory', 'penalties'].includes(currentGame.game_type)) {
                 if (!fastPollTimer) syncFastGamePolling();
             } else {
                 stopFastGamePolling();
@@ -408,6 +425,9 @@ export function createPrivateChatGamesController({ getCsrf, getMyRole, setFeedba
             case 'connect4': renderConnect4(); break;
             case 'draw': renderDraw(); break;
             case 'truth_or_dare': renderTruthOrDare(); break;
+            case 'battleship': renderBattleship(); break;
+            case 'memory': renderMemory(); break;
+            case 'penalties': renderPenalties(); break;
             default:
                 destroyActiveCanvasRenderer();
                 lobbyEl.hidden = false;
@@ -663,16 +683,22 @@ export function createPrivateChatGamesController({ getCsrf, getMyRole, setFeedba
         const myRole = getMyRole?.() || 'admin';
         const isFog = st.submode === 'fog';
 
-        if (mountedStageType !== 'maze' || !activeCanvasRenderer) {
+        if (mountedStageType !== 'maze') {
             destroyActiveCanvasRenderer();
+            mountedStageType = 'maze';
+            const myGen = ++sceneMountGen;
+
             stageEl.innerHTML = `
                 ${buildStatusBarHtml()}
                 <div class="pchat-maze-wrap">
                     <div class="pchat-maze-meta">
-                        <span id="pchat-maze-mode-lbl">${isFog ? '🔦 Modo Niebla (Linterna 2D)' : '🏁 Modo Carrera 2D'}</span>
+                        <span id="pchat-maze-mode-lbl">${isFog ? '🔦 Modo Niebla (Linterna 3D)' : '🏁 Modo Carrera 3D'}</span>
                         <span>Tus pasos: <strong id="pchat-maze-steps-val">${st.steps?.[myRole] || 0}</strong></span>
                     </div>
-                    <canvas id="pchat-maze-canvas" class="pchat-2d-canvas is-maze" width="360" height="360"></canvas>
+                    <div class="pchat-3d-stage-wrap">
+                        <button type="button" class="pchat-3d-cam-btn" id="pchat-maze-cam-btn" title="Cambiar vista 3D / Arriba">🎥 Vista 3D</button>
+                        <canvas id="pchat-maze-canvas" class="pchat-3d-canvas" width="380" height="380"></canvas>
+                    </div>
                     <div class="pchat-maze-dpad" aria-label="Controles del laberinto">
                         <button type="button" class="pchat-dpad-btn" data-maze-dir="up">⬆️</button>
                         <div class="pchat-dpad-mid">
@@ -684,11 +710,51 @@ export function createPrivateChatGamesController({ getCsrf, getMyRole, setFeedba
                     </div>
                 </div>
             `;
-            const canvas = stageEl.querySelector('#pchat-maze-canvas');
-            activeCanvasRenderer = createMaze2DCanvasRenderer(canvas, {
-                onSwipe: (dir) => optimisticMazeMove(dir),
+
+            const camBtn = stageEl.querySelector('#pchat-maze-cam-btn');
+            const mountFallback2D = () => {
+                if (myGen !== sceneMountGen || mountedStageType !== 'maze') return;
+                const oldCanvas = stageEl.querySelector('#pchat-maze-canvas');
+                if (!oldCanvas) return;
+                const fresh = oldCanvas.cloneNode(false);
+                fresh.className = 'pchat-2d-canvas is-maze';
+                fresh.width = 360;
+                fresh.height = 360;
+                oldCanvas.replaceWith(fresh);
+                if (camBtn) camBtn.hidden = true;
+                activeCanvasRenderer = createMaze2DCanvasRenderer(fresh, {
+                    onSwipe: (dir) => optimisticMazeMove(dir),
+                });
+                activeCanvasRenderer.update(currentGame?.state || {}, getMyRole?.() || 'admin');
+            };
+
+            import('./private-chat-games-scenes-3d.js')
+                .then(({ createMaze3DSceneRenderer }) => {
+                    if (myGen !== sceneMountGen || mountedStageType !== 'maze') return null;
+                    const canvas = stageEl.querySelector('#pchat-maze-canvas');
+                    if (!canvas) return null;
+                    return createMaze3DSceneRenderer(canvas, {
+                        onSwipe: (dir) => optimisticMazeMove(dir),
+                        onFallback2D: mountFallback2D,
+                    });
+                })
+                .then((renderer3d) => {
+                    if (!renderer3d) return;
+                    if (myGen !== sceneMountGen || mountedStageType !== 'maze') {
+                        renderer3d.destroy?.();
+                        return;
+                    }
+                    activeCanvasRenderer = renderer3d;
+                    activeCanvasRenderer.update(currentGame?.state || {}, getMyRole?.() || 'admin');
+                })
+                .catch(mountFallback2D);
+
+            camBtn?.addEventListener('click', () => {
+                if (typeof activeCanvasRenderer?.toggleView === 'function') {
+                    const mode = activeCanvasRenderer.toggleView();
+                    camBtn.textContent = mode === 'top' ? '🎥 Vista Top' : '🎥 Vista 3D';
+                }
             });
-            mountedStageType = 'maze';
 
             stageEl.querySelectorAll('[data-maze-dir]').forEach((btn) => {
                 btn.addEventListener('pointerdown', (e) => {
@@ -699,11 +765,11 @@ export function createPrivateChatGamesController({ getCsrf, getMyRole, setFeedba
         }
 
         updateStatusBarUI('maze');
-        activeCanvasRenderer.update(st, myRole);
+        activeCanvasRenderer?.update?.(st, myRole);
         const stepsEl = stageEl.querySelector('#pchat-maze-steps-val');
         if (stepsEl) stepsEl.textContent = String(st.steps?.[myRole] || 0);
         const modeLbl = stageEl.querySelector('#pchat-maze-mode-lbl');
-        if (modeLbl) modeLbl.textContent = isFog ? '🔦 Modo Niebla (Linterna 2D)' : '🏁 Modo Carrera 2D';
+        if (modeLbl) modeLbl.textContent = isFog ? '🔦 Modo Niebla (Linterna 3D)' : '🏁 Modo Carrera 3D';
     }
 
     window.addEventListener('keydown', (e) => {
@@ -716,10 +782,8 @@ export function createPrivateChatGamesController({ getCsrf, getMyRole, setFeedba
         }
     });
 
-    // ── 3. ADIVINANZAS & AHORCADO DÚO (CON ANIMACIÓN GSAP EN LETRAS) ──────────
+    // ── 3. ADIVINANZAS & AHORCADO 3D (THREE.JS + FICHAS GIRATORIAS) ───────────
     function renderRiddle() {
-        destroyActiveCanvasRenderer();
-        mountedStageType = 'riddle';
         const st = currentGame.state || {};
         const myRole = getMyRole?.() || 'admin';
         const isSetter = st.setter_role === myRole;
@@ -728,43 +792,109 @@ export function createPrivateChatGamesController({ getCsrf, getMyRole, setFeedba
         const maxWrong = Number(st.max_wrong || 6);
         const masked = Array.isArray(st.masked) ? st.masked : [];
         const isFinished = currentGame.status === 'finished';
+        const won = isFinished && currentGame.winner_role === myRole;
 
-        stageEl.innerHTML = `
-            ${buildStatusBarHtml()}
-            <div class="pchat-riddle-wrap">
-                <div class="pchat-riddle-hearts" aria-label="Intentos restantes">
-                    ${Array.from({ length: maxWrong }, (_, i) => i < (maxWrong - wrong) ? '❤️' : '🤍').join(' ')}
-                    <small>(${maxWrong - wrong} intentos)</small>
-                </div>
-                <div class="pchat-riddle-hint-card">
-                    <strong>💡 Pista:</strong>
-                    <span id="pchat-riddle-hint-text"></span>
-                </div>
-                <div class="pchat-riddle-word" id="pchat-riddle-word"></div>
-                ${isSetter && !isFinished ? '<p class="pchat-riddle-wait">🤫 Pusiste la palabra secreta. Espera a que tu pareja adivine.</p>' : ''}
-                ${!isSetter && !isFinished ? `
-                    <form id="pchat-riddle-guess-form" class="pchat-riddle-guess-form">
+        if (mountedStageType !== 'riddle') {
+            destroyActiveCanvasRenderer();
+            mountedStageType = 'riddle';
+            const myGen = ++sceneMountGen;
+
+            stageEl.innerHTML = `
+                ${buildStatusBarHtml()}
+                <div class="pchat-riddle-wrap">
+                    <div class="pchat-3d-stage-wrap is-hangman" id="pchat-hangman-3d-wrap">
+                        <canvas id="pchat-hangman-canvas" class="pchat-3d-canvas" width="260" height="180"></canvas>
+                    </div>
+                    <div class="pchat-riddle-hearts" id="pchat-riddle-hearts" aria-label="Intentos restantes"></div>
+                    <div class="pchat-riddle-hint-card">
+                        <strong>💡 Pista:</strong>
+                        <span id="pchat-riddle-hint-text"></span>
+                    </div>
+                    <div class="pchat-riddle-word" id="pchat-riddle-word"></div>
+                    <p class="pchat-riddle-wait" id="pchat-riddle-wait" hidden>🤫 Pusiste la palabra secreta. Espera a que tu pareja adivine.</p>
+                    <form id="pchat-riddle-guess-form" class="pchat-riddle-guess-form" hidden>
                         <input type="text" id="pchat-riddle-guess-input" maxlength="32" placeholder="¿Sabes la palabra? Escríbela aquí..." autocomplete="off">
                         <button type="submit">Responder</button>
                     </form>
-                    <div class="pchat-riddle-kbd" id="pchat-riddle-kbd"></div>
-                ` : ''}
-            </div>
-        `;
+                    <div class="pchat-riddle-kbd" id="pchat-riddle-kbd" hidden></div>
+                </div>
+            `;
+
+            import('./private-chat-games-scenes-3d.js')
+                .then(({ createHangman3DSceneRenderer }) => {
+                    if (myGen !== sceneMountGen || mountedStageType !== 'riddle') return null;
+                    const canvas = stageEl.querySelector('#pchat-hangman-canvas');
+                    if (!canvas) return null;
+                    return createHangman3DSceneRenderer(canvas, {
+                        onFallback2D: () => {
+                            const w = stageEl.querySelector('#pchat-hangman-3d-wrap');
+                            if (w) w.hidden = true;
+                        },
+                    });
+                })
+                .then((r3d) => {
+                    if (!r3d) return;
+                    if (myGen !== sceneMountGen || mountedStageType !== 'riddle') {
+                        r3d.destroy?.();
+                        return;
+                    }
+                    activeCanvasRenderer = r3d;
+                    activeCanvasRenderer.update(
+                        Number(currentGame?.state?.wrong_count || 0),
+                        currentGame?.status === 'finished' && currentGame?.winner_role === (getMyRole?.() || 'admin')
+                    );
+                })
+                .catch(() => {
+                    const w = stageEl.querySelector('#pchat-hangman-3d-wrap');
+                    if (w) w.hidden = true;
+                });
+
+            stageEl.querySelector('#pchat-riddle-guess-form')?.addEventListener('submit', (e) => {
+                e.preventDefault();
+                const inp = stageEl.querySelector('#pchat-riddle-guess-input');
+                const val = (inp?.value || '').trim();
+                if (val) {
+                    if (inp) inp.value = '';
+                    sendAction('guess_word', { attempt: val });
+                }
+            });
+        }
+
         updateStatusBarUI('riddle');
-        stageEl.querySelector('#pchat-riddle-hint-text').textContent = st.hint || '';
+        activeCanvasRenderer?.update?.(wrong, won);
+
+        const heartsEl = stageEl.querySelector('#pchat-riddle-hearts');
+        if (heartsEl) {
+            heartsEl.innerHTML = `${Array.from({ length: maxWrong }, (_, i) => i < (maxWrong - wrong) ? '❤️' : '🤍').join(' ')} <small>(${maxWrong - wrong} intentos)</small>`;
+        }
+        const hintEl = stageEl.querySelector('#pchat-riddle-hint-text');
+        if (hintEl) hintEl.textContent = st.hint || '';
+
+        const waitEl = stageEl.querySelector('#pchat-riddle-wait');
+        const formEl = stageEl.querySelector('#pchat-riddle-guess-form');
+        const kbdEl = stageEl.querySelector('#pchat-riddle-kbd');
+        if (waitEl) waitEl.hidden = !(isSetter && !isFinished);
+        if (formEl) formEl.hidden = !(!isSetter && !isFinished);
+        if (kbdEl) kbdEl.hidden = !(!isSetter && !isFinished);
 
         const wordWrap = stageEl.querySelector('#pchat-riddle-word');
-        masked.forEach((ch) => {
-            const tile = document.createElement('span');
-            tile.className = `pchat-riddle-tile${ch === ' ' ? ' is-space' : (ch !== '_' ? ' is-open' : '')}`;
-            tile.textContent = ch === '_' ? '' : ch;
-            wordWrap.appendChild(tile);
-        });
-        gsap.fromTo(wordWrap.querySelectorAll('.pchat-riddle-tile.is-open'), { scale: 0.78 }, { scale: 1, duration: 0.22, ease: 'back.out(2)' });
+        if (wordWrap) {
+            wordWrap.innerHTML = '';
+            masked.forEach((ch) => {
+                const tile = document.createElement('span');
+                tile.className = `pchat-riddle-tile${ch === ' ' ? ' is-space' : (ch !== '_' ? ' is-open' : '')}`;
+                tile.textContent = ch === '_' ? '' : ch;
+                wordWrap.appendChild(tile);
+            });
+            gsap.fromTo(
+                wordWrap.querySelectorAll('.pchat-riddle-tile.is-open'),
+                { rotationX: -75, scale: 0.8 },
+                { rotationX: 0, scale: 1, duration: 0.26, ease: 'back.out(1.8)' }
+            );
+        }
 
-        const kbd = stageEl.querySelector('#pchat-riddle-kbd');
-        if (kbd) {
+        if (kbdEl && !isSetter && !isFinished) {
+            kbdEl.innerHTML = '';
             SPANISH_ALPHA.forEach((letter) => {
                 const btn = document.createElement('button');
                 btn.type = 'button';
@@ -780,18 +910,12 @@ export function createPrivateChatGamesController({ getCsrf, getMyRole, setFeedba
                         sendAction('guess_letter', { letter });
                     });
                 }
-                kbd.appendChild(btn);
+                kbdEl.appendChild(btn);
             });
         }
-
-        stageEl.querySelector('#pchat-riddle-guess-form')?.addEventListener('submit', (e) => {
-            e.preventDefault();
-            const val = (stageEl.querySelector('#pchat-riddle-guess-input')?.value || '').trim();
-            if (val) sendAction('guess_word', { attempt: val });
-        });
     }
 
-    // ── 4. CONECTA 4 (CANVAS 2D FÍSICAS REBOTE) & GATO INFINITO ───────────────
+    // ── 4. CONECTA 4 3D (TABLERO VERTICAL FÍSICO) & GATO INFINITO 3D ─────────
     function renderConnect4() {
         const st = currentGame.state || {};
         const myRole = getMyRole?.() || 'admin';
@@ -799,48 +923,100 @@ export function createPrivateChatGamesController({ getCsrf, getMyRole, setFeedba
         const isInf = st.submode === 'infinite_ttt';
 
         if (isInf) {
-            destroyActiveCanvasRenderer();
-            mountedStageType = 'connect4_inf';
             const board = st.board || Array(9).fill(null);
             const queues = st.queues || { admin: [], guest: [] };
             const fadingCell = myTurn && (queues[myRole]?.length >= 3) ? queues[myRole][0] : -1;
             const winSet = new Set(Array.isArray(st.win_line) ? st.win_line : []);
 
-            stageEl.innerHTML = `
-                ${buildStatusBarHtml()}
-                <div class="pchat-ttt-wrap">
-                    <p class="pchat-ttt-note">Máximo 3 fichas por jugador: tu 4.ª ficha mueve la más antigua (nunca hay empate).</p>
-                    <div class="pchat-ttt-grid" id="pchat-ttt-grid"></div>
-                </div>
-            `;
+            if (mountedStageType !== 'connect4_inf') {
+                destroyActiveCanvasRenderer();
+                mountedStageType = 'connect4_inf';
+                const myGen = ++sceneMountGen;
+
+                stageEl.innerHTML = `
+                    ${buildStatusBarHtml()}
+                    <div class="pchat-ttt-wrap">
+                        <p class="pchat-ttt-note">Máximo 3 fichas 3D por jugador: tu 4.ª jugada mueve la más antigua (nunca hay empate).</p>
+                        <div class="pchat-3d-stage-wrap" style="width:min(320px,100%);">
+                            <canvas id="pchat-ttt-canvas" class="pchat-3d-canvas" width="320" height="320"></canvas>
+                        </div>
+                        <div class="pchat-ttt-grid" id="pchat-ttt-grid" hidden></div>
+                    </div>
+                `;
+
+                const mountInfFallback = () => {
+                    if (myGen !== sceneMountGen || mountedStageType !== 'connect4_inf') return;
+                    const c = stageEl.querySelector('#pchat-ttt-canvas');
+                    const g = stageEl.querySelector('#pchat-ttt-grid');
+                    if (c?.parentElement) c.parentElement.hidden = true;
+                    if (g) g.hidden = false;
+                };
+
+                import('./private-chat-games-scenes-3d.js')
+                    .then(({ createInfiniteTTT3DSceneRenderer }) => {
+                        if (myGen !== sceneMountGen || mountedStageType !== 'connect4_inf') return null;
+                        const canvas = stageEl.querySelector('#pchat-ttt-canvas');
+                        if (!canvas) return null;
+                        return createInfiniteTTT3DSceneRenderer(canvas, {
+                            onCellClick: (cell) => {
+                                sfx.play('drop');
+                                sendAction('place', { cell });
+                            },
+                            onFallback2D: mountInfFallback,
+                        });
+                    })
+                    .then((r3d) => {
+                        if (!r3d) return;
+                        if (myGen !== sceneMountGen || mountedStageType !== 'connect4_inf') {
+                            r3d.destroy?.();
+                            return;
+                        }
+                        activeCanvasRenderer = r3d;
+                        const cur = currentGame?.state || {};
+                        const curTurn = currentGame?.status === 'active' && currentGame?.turn_role === (getMyRole?.() || 'admin');
+                        activeCanvasRenderer.update(cur, getMyRole?.() || 'admin', curTurn);
+                    })
+                    .catch(mountInfFallback);
+            }
+
             updateStatusBarUI('connect4');
-            const grid = stageEl.querySelector('#pchat-ttt-grid');
-            board.forEach((val, idx) => {
-                const cell = document.createElement('button');
-                cell.type = 'button';
-                cell.className = `pchat-ttt-cell${val ? ` is-${val}` : ''}${idx === fadingCell ? ' is-fading' : ''}${winSet.has(idx) ? ' is-win' : ''}`;
-                cell.textContent = val === 'admin' ? '🌹' : (val === 'guest' ? '👑' : '');
-                if (myTurn && val === null) {
-                    cell.addEventListener('click', () => {
-                        sfx.play('drop');
-                        sendAction('place', { cell: idx });
-                    });
-                } else {
-                    cell.disabled = true;
-                }
-                grid.appendChild(cell);
-            });
+            activeCanvasRenderer?.update?.(st, myRole, myTurn);
+
+            const fallbackGrid = stageEl.querySelector('#pchat-ttt-grid');
+            if (fallbackGrid && !fallbackGrid.hidden) {
+                fallbackGrid.innerHTML = '';
+                board.forEach((val, idx) => {
+                    const cell = document.createElement('button');
+                    cell.type = 'button';
+                    cell.className = `pchat-ttt-cell${val ? ` is-${val}` : ''}${idx === fadingCell ? ' is-fading' : ''}${winSet.has(idx) ? ' is-win' : ''}`;
+                    cell.textContent = val === 'admin' ? '🌹' : (val === 'guest' ? '👑' : '');
+                    if (myTurn && val === null) {
+                        cell.addEventListener('click', () => {
+                            sfx.play('drop');
+                            sendAction('place', { cell: idx });
+                        });
+                    } else {
+                        cell.disabled = true;
+                    }
+                    fallbackGrid.appendChild(cell);
+                });
+            }
             return;
         }
 
         const board = st.board || Array(42).fill(null);
-        if (mountedStageType !== 'connect4_classic' || !activeCanvasRenderer) {
+        if (mountedStageType !== 'connect4_classic') {
             destroyActiveCanvasRenderer();
+            mountedStageType = 'connect4_classic';
+            const myGen = ++sceneMountGen;
+
             stageEl.innerHTML = `
                 ${buildStatusBarHtml()}
                 <div class="pchat-c4-wrap">
                     <div class="pchat-c4-drop-row" id="pchat-c4-drop-row"></div>
-                    <canvas id="pchat-c4-canvas" class="pchat-2d-canvas is-c4" width="364" height="312"></canvas>
+                    <div class="pchat-3d-stage-wrap" style="width:min(380px,100%);">
+                        <canvas id="pchat-c4-canvas" class="pchat-3d-canvas" width="380" height="330"></canvas>
+                    </div>
                 </div>
             `;
             const dropRow = stageEl.querySelector('#pchat-c4-drop-row');
@@ -851,21 +1027,57 @@ export function createPrivateChatGamesController({ getCsrf, getMyRole, setFeedba
                 btn.textContent = '⬇';
                 btn.dataset.c4Col = String(c);
                 btn.addEventListener('click', () => {
-                    if (currentGame.status === 'active' && currentGame.turn_role === myRole) {
+                    if (currentGame.status === 'active' && currentGame.turn_role === (getMyRole?.() || 'admin')) {
                         sfx.play('drop');
                         sendAction('drop', { col: c });
                     }
                 });
                 dropRow.appendChild(btn);
             }
-            const canvas = stageEl.querySelector('#pchat-c4-canvas');
-            activeCanvasRenderer = createConnect4CanvasRenderer(canvas, {
-                onColumnClick: (col) => {
-                    sfx.play('drop');
-                    sendAction('drop', { col });
-                },
-            });
-            mountedStageType = 'connect4_classic';
+
+            const mountC4Fallback2D = () => {
+                if (myGen !== sceneMountGen || mountedStageType !== 'connect4_classic') return;
+                const oldCanvas = stageEl.querySelector('#pchat-c4-canvas');
+                if (!oldCanvas) return;
+                const fresh = oldCanvas.cloneNode(false);
+                fresh.className = 'pchat-2d-canvas is-c4';
+                fresh.width = 364;
+                fresh.height = 312;
+                oldCanvas.replaceWith(fresh);
+                activeCanvasRenderer = createConnect4CanvasRenderer(fresh, {
+                    onColumnClick: (col) => {
+                        sfx.play('drop');
+                        sendAction('drop', { col });
+                    },
+                });
+                const curTurn = currentGame?.status === 'active' && currentGame?.turn_role === (getMyRole?.() || 'admin');
+                activeCanvasRenderer.update(currentGame?.state || {}, curTurn);
+            };
+
+            import('./private-chat-games-scenes-3d.js')
+                .then(({ createConnect43DSceneRenderer }) => {
+                    if (myGen !== sceneMountGen || mountedStageType !== 'connect4_classic') return null;
+                    const canvas = stageEl.querySelector('#pchat-c4-canvas');
+                    if (!canvas) return null;
+                    return createConnect43DSceneRenderer(canvas, {
+                        onColumnClick: (col) => {
+                            sfx.play('drop');
+                            sendAction('drop', { col });
+                        },
+                        onFallback2D: mountC4Fallback2D,
+                    });
+                })
+                .then((r3d) => {
+                    if (!r3d) return;
+                    if (myGen !== sceneMountGen || mountedStageType !== 'connect4_classic') {
+                        r3d.destroy?.();
+                        return;
+                    }
+                    activeCanvasRenderer = r3d;
+                    const curTurn = currentGame?.status === 'active' && currentGame?.turn_role === (getMyRole?.() || 'admin');
+                    activeCanvasRenderer.update(currentGame?.state || {}, curTurn);
+                })
+                .catch(mountC4Fallback2D);
         }
 
         updateStatusBarUI('connect4');
@@ -873,10 +1085,10 @@ export function createPrivateChatGamesController({ getCsrf, getMyRole, setFeedba
             const col = Number(b.dataset.c4Col);
             b.disabled = !myTurn || board[col] !== null;
         });
-        activeCanvasRenderer.update(st, myTurn);
+        activeCanvasRenderer?.update?.(st, myTurn);
     }
 
-    // ── 5. DIBUJA Y ADIVINA (STREAMING DE TRAZOS EN VIVO MIENTRAS DIBUJAS) ────
+    // ── 5. PIZARRA 3D REALISTA · DIBUJA Y ADIVINA ────────────────────────────
     function renderDraw() {
         const st = currentGame.state || {};
         const myRole = getMyRole?.() || 'admin';
@@ -890,12 +1102,15 @@ export function createPrivateChatGamesController({ getCsrf, getMyRole, setFeedba
                 ${buildStatusBarHtml()}
                 <div class="pchat-draw-wrap">
                     <div class="pchat-draw-word-bar" id="pchat-draw-word-bar"></div>
-                    <canvas id="pchat-draw-canvas" class="pchat-draw-canvas" width="460" height="300"></canvas>
+                    <div class="pchat-draw-easel">
+                        <canvas id="pchat-draw-canvas" class="pchat-draw-canvas" width="460" height="300"></canvas>
+                    </div>
                     <div class="pchat-draw-tools" id="pchat-draw-tools" ${isDrawer && !isFinished ? '' : 'hidden'}>
                         <div class="pchat-draw-colors">
-                            ${['#be185d', '#1f2937', '#2563eb', '#059669', '#d97706', '#dc2626'].map((c) => `
-                                <button type="button" class="pchat-draw-swatch${drawBrushColor === c ? ' is-active' : ''}" data-brush-color="${c}" style="background:${c}"></button>
+                            ${['#be185d', '#1f2937', '#2563eb', '#059669', '#d97706', '#dc2626', '#ffffff'].map((c) => `
+                                <button type="button" class="pchat-draw-swatch${drawBrushColor === c ? ' is-active' : ''}" data-brush-color="${c}" style="background:${c}" title="${c === '#ffffff' ? 'Borrador' : c}"></button>
                             `).join('')}
+                            <input type="range" id="pchat-draw-size-range" class="pchat-draw-size-range" min="2" max="14" value="${drawBrushWidth}" title="Grosor del pincel">
                         </div>
                         <div class="pchat-draw-actions">
                             <button type="button" class="pchat-mp-row-btn" id="pchat-draw-hint-btn" title="Dar 1 letra de pista">💡 Pista</button>
@@ -955,14 +1170,21 @@ export function createPrivateChatGamesController({ getCsrf, getMyRole, setFeedba
                     if (prev && Math.hypot(pt[0] - prev[0], pt[1] - prev[1]) < 0.006) return;
                     pts.push(pt);
                     if (pts.length >= 2) {
+                        ctx.save();
                         ctx.strokeStyle = drawBrushColor;
                         ctx.lineWidth = drawBrushWidth;
                         ctx.lineCap = 'round';
                         ctx.lineJoin = 'round';
+                        if (drawBrushColor !== '#ffffff') {
+                            ctx.shadowColor = 'rgba(15, 23, 42, 0.16)';
+                            ctx.shadowBlur = 2.5;
+                            ctx.shadowOffsetY = 2;
+                        }
                         ctx.beginPath();
                         ctx.moveTo(pts[pts.length - 2][0] * canvas.width, pts[pts.length - 2][1] * canvas.height);
                         ctx.lineTo(pt[0] * canvas.width, pt[1] * canvas.height);
                         ctx.stroke();
+                        ctx.restore();
                     }
                 });
 
@@ -982,6 +1204,9 @@ export function createPrivateChatGamesController({ getCsrf, getMyRole, setFeedba
                         drawBrushColor = sw.dataset.brushColor;
                         stageEl.querySelectorAll('[data-brush-color]').forEach((x) => x.classList.toggle('is-active', x === sw));
                     });
+                });
+                stageEl.querySelector('#pchat-draw-size-range')?.addEventListener('input', (e) => {
+                    drawBrushWidth = Number(e.target.value || 4);
                 });
                 stageEl.querySelector('#pchat-draw-hint-btn')?.addEventListener('click', () => sendAction('hint'));
                 stageEl.querySelector('#pchat-draw-undo-btn')?.addEventListener('click', () => sendAction('undo'));
@@ -1037,10 +1262,16 @@ export function createPrivateChatGamesController({ getCsrf, getMyRole, setFeedba
             ctx.fillRect(0, 0, canvas.width, canvas.height);
             (st.strokes || []).forEach((stroke) => {
                 if (!Array.isArray(stroke?.p) || stroke.p.length === 0) return;
+                ctx.save();
                 ctx.strokeStyle = stroke.c || '#be185d';
                 ctx.lineWidth = Number(stroke.w || 4);
                 ctx.lineCap = 'round';
                 ctx.lineJoin = 'round';
+                if (stroke.c !== '#ffffff') {
+                    ctx.shadowColor = 'rgba(15, 23, 42, 0.16)';
+                    ctx.shadowBlur = 2.5;
+                    ctx.shadowOffsetY = 2;
+                }
                 ctx.beginPath();
                 stroke.p.forEach(([nx, ny], i) => {
                     const x = nx * canvas.width;
@@ -1052,11 +1283,12 @@ export function createPrivateChatGamesController({ getCsrf, getMyRole, setFeedba
                     ctx.lineTo(stroke.p[0][0] * canvas.width + 0.1, stroke.p[0][1] * canvas.height + 0.1);
                 }
                 ctx.stroke();
+                ctx.restore();
             });
         }
     }
 
-    // ── 6. PREGUNTAS EN PAREJA / VERDAD O RETO (CON REVELACIÓN GSAP) ──────────
+    // ── 6. CARTAS 3D · PREGUNTAS EN PAREJA / VERDAD O RETO ────────────────────
     function renderTruthOrDare() {
         destroyActiveCanvasRenderer();
         mountedStageType = 'truth_or_dare';
@@ -1068,13 +1300,18 @@ export function createPrivateChatGamesController({ getCsrf, getMyRole, setFeedba
         const peerAns = st.answers?.[peerRole];
         const revealed = Boolean(st.revealed);
         const deck = st.deck || 'romantic';
+        const cardNum = Number(st.card_num || 1);
+        const isNewCard = cardNum !== lastShownTodCardNum;
+        lastShownTodCardNum = cardNum;
 
         stageEl.innerHTML = `
             ${buildStatusBarHtml()}
             <div class="pchat-tod-wrap">
-                <div class="pchat-tod-card">
-                    <span class="pchat-tod-kind">${card.kind || 'Pregunta'} · Carta #${st.card_num || 1}</span>
-                    <p class="pchat-tod-text" id="pchat-tod-text"></p>
+                <div class="pchat-tod-scene">
+                    <div class="pchat-tod-card is-3d-flip" id="pchat-tod-card">
+                        <span class="pchat-tod-kind">${card.kind || 'Pregunta'} · Carta #${cardNum}</span>
+                        <p class="pchat-tod-text" id="pchat-tod-text"></p>
+                    </div>
                 </div>
 
                 ${!revealed ? `
@@ -1100,12 +1337,23 @@ export function createPrivateChatGamesController({ getCsrf, getMyRole, setFeedba
                 `}
 
                 <div class="pchat-tod-next-row">
-                    <button type="button" class="pchat-gc-play-btn" id="pchat-tod-next-btn">🔄 Siguiente carta</button>
+                    <button type="button" class="pchat-gc-play-btn" id="pchat-tod-next-btn">🔄 Siguiente carta 3D</button>
                 </div>
             </div>
         `;
         updateStatusBarUI('truth_or_dare');
         stageEl.querySelector('#pchat-tod-text').textContent = card.text || '';
+
+        if (isNewCard) {
+            const cardEl = stageEl.querySelector('#pchat-tod-card');
+            if (cardEl) {
+                gsap.fromTo(
+                    cardEl,
+                    { rotationY: -90, scale: 0.9 },
+                    { rotationY: 0, scale: 1, duration: 0.45, ease: 'back.out(1.4)' }
+                );
+            }
+        }
 
         const inputEl = stageEl.querySelector('#pchat-tod-input');
         if (inputEl && myAns) inputEl.value = myAns;
@@ -1117,8 +1365,8 @@ export function createPrivateChatGamesController({ getCsrf, getMyRole, setFeedba
             if (gEl) gEl.textContent = st.answers?.guest || '';
             gsap.fromTo(
                 stageEl.querySelectorAll('.pchat-tod-ans-box'),
-                { scale: 0.9, opacity: 0 },
-                { scale: 1, opacity: 1, duration: 0.28, stagger: 0.08, ease: 'back.out(1.6)' }
+                { rotationX: -45, scale: 0.9, opacity: 0 },
+                { rotationX: 0, scale: 1, opacity: 1, duration: 0.34, stagger: 0.08, ease: 'back.out(1.6)' }
             );
         }
 
@@ -1138,6 +1386,259 @@ export function createPrivateChatGamesController({ getCsrf, getMyRole, setFeedba
             sfx.play('card');
             sendAction('next_card', { deck });
         });
+    }
+
+    // ── 7. BATALLA NAVAL 3D (OCÉANO CON OLAS Y CAÑONAZOS 3D) ──────────────────
+    function renderBattleship() {
+        const st = currentGame.state || {};
+        const myRole = getMyRole?.() || 'admin';
+        const myTurn = currentGame.status === 'active' && currentGame.turn_role === myRole;
+        const canShuffle = currentGame.status === 'active'
+            && (st.shots?.admin?.length || 0) === 0
+            && (st.shots?.guest?.length || 0) === 0;
+
+        if (mountedStageType !== 'battleship') {
+            destroyActiveCanvasRenderer();
+            mountedStageType = 'battleship';
+            bsViewBoard = 'enemy';
+            const myGen = ++sceneMountGen;
+
+            stageEl.innerHTML = `
+                ${buildStatusBarHtml()}
+                <div class="pchat-bs-wrap">
+                    <div class="pchat-bs-tabs">
+                        <button type="button" class="pchat-bs-tab-btn is-active" data-bs-tab="enemy">🎯 Mar Enemigo (Atacar)</button>
+                        <button type="button" class="pchat-bs-tab-btn" data-bs-tab="mine">🚢 Mi Flota 3D</button>
+                        <button type="button" class="pchat-bs-tab-btn" id="pchat-bs-shuffle-btn" hidden>🔀 Reubicar flota</button>
+                    </div>
+                    <div class="pchat-3d-stage-wrap is-ocean">
+                        <canvas id="pchat-bs-canvas" class="pchat-3d-canvas" width="390" height="390"></canvas>
+                    </div>
+                    <div class="pchat-bs-stats" id="pchat-bs-stats"></div>
+                </div>
+            `;
+
+            stageEl.querySelectorAll('[data-bs-tab]').forEach((btn) => {
+                btn.addEventListener('click', () => {
+                    bsViewBoard = btn.dataset.bsTab;
+                    stageEl.querySelectorAll('[data-bs-tab]').forEach((x) => x.classList.toggle('is-active', x === btn));
+                    const cur = currentGame?.state || {};
+                    const turn = currentGame?.status === 'active' && currentGame?.turn_role === (getMyRole?.() || 'admin');
+                    activeCanvasRenderer?.update?.(cur, getMyRole?.() || 'admin', turn, bsViewBoard);
+                });
+            });
+
+            stageEl.querySelector('#pchat-bs-shuffle-btn')?.addEventListener('click', () => {
+                sfx.play('card');
+                sendAction('shuffle');
+            });
+
+            import('./private-chat-games-scenes-3d.js')
+                .then(({ createBattleship3DSceneRenderer }) => {
+                    if (myGen !== sceneMountGen || mountedStageType !== 'battleship') return null;
+                    const canvas = stageEl.querySelector('#pchat-bs-canvas');
+                    if (!canvas) return null;
+                    return createBattleship3DSceneRenderer(canvas, {
+                        onCellFire: (cell) => {
+                            sfx.play('dice');
+                            sendAction('fire', { cell });
+                        },
+                    });
+                })
+                .then((r3d) => {
+                    if (!r3d) return;
+                    if (myGen !== sceneMountGen || mountedStageType !== 'battleship') {
+                        r3d.destroy?.();
+                        return;
+                    }
+                    activeCanvasRenderer = r3d;
+                    const cur = currentGame?.state || {};
+                    const turn = currentGame?.status === 'active' && currentGame?.turn_role === (getMyRole?.() || 'admin');
+                    activeCanvasRenderer.update(cur, getMyRole?.() || 'admin', turn, bsViewBoard);
+                });
+        }
+
+        updateStatusBarUI('battleship');
+        activeCanvasRenderer?.update?.(st, myRole, myTurn, bsViewBoard);
+
+        const shuffleBtn = stageEl.querySelector('#pchat-bs-shuffle-btn');
+        if (shuffleBtn) shuffleBtn.hidden = !canShuffle;
+
+        const statsEl = stageEl.querySelector('#pchat-bs-stats');
+        if (statsEl) {
+            const myHits = (st.hits?.[myRole] || []).length;
+            const mySunk = (st.sunk?.[myRole] || []).length;
+            statsEl.innerHTML = `<span>🔥 Impactos: <strong>${myHits}/8</strong></span><span>💥 Barcos hundidos: <strong>${mySunk}/4</strong></span>`;
+        }
+    }
+
+    // ── 8. MEMORIA ROMÁNTICA 3D (CARTAS 3D GIRATORIAS EN MESA) ─────────────────
+    function renderMemory() {
+        destroyActiveCanvasRenderer();
+        mountedStageType = 'memory';
+        const st = currentGame.state || {};
+        const myRole = getMyRole?.() || 'admin';
+        const myTurn = currentGame.status === 'active' && currentGame.turn_role === myRole;
+        const cards = Array.isArray(st.cards) ? st.cards : Array(16).fill(null);
+        const matchedSet = new Set((st.matched || []).map(Number));
+        const flippedSet = new Set((st.flipped || []).map(Number));
+
+        const lastRev = st.last_reveal;
+        if (lastRev && lastRev.seq && Number(lastRev.seq) !== memPreviewSeq && !lastRev.match) {
+            memPreviewSeq = Number(lastRev.seq);
+            memPreviewData = {
+                a: Number(lastRev.indices?.[0]),
+                b: Number(lastRev.indices?.[1]),
+                icons: lastRev.icons || [],
+            };
+            if (memPreviewTimer) clearTimeout(memPreviewTimer);
+            memPreviewTimer = setTimeout(() => {
+                memPreviewTimer = null;
+                memPreviewData = null;
+                if (mountedStageType === 'memory') renderMemory();
+            }, 1150);
+        }
+
+        const admPairs = Number(st.pairs?.admin || 0);
+        const gstPairs = Number(st.pairs?.guest || 0);
+
+        stageEl.innerHTML = `
+            ${buildStatusBarHtml()}
+            <div class="pchat-mem-wrap">
+                <div class="pchat-mem-scores">
+                    <span>🌹 Admin: <strong>${admPairs} pares</strong></span>
+                    <span>👑 Invitado: <strong>${gstPairs} pares</strong></span>
+                </div>
+                <div class="pchat-mem-grid" id="pchat-mem-grid"></div>
+            </div>
+        `;
+        updateStatusBarUI('memory');
+
+        const grid = stageEl.querySelector('#pchat-mem-grid');
+        cards.forEach((icon, idx) => {
+            const isMatched = matchedSet.has(idx);
+            const isFlipped = flippedSet.has(idx);
+            const isTempA = memPreviewData && memPreviewData.a === idx;
+            const isTempB = memPreviewData && memPreviewData.b === idx;
+            const showFront = isMatched || isFlipped || isTempA || isTempB;
+            const faceIcon = isTempA
+                ? memPreviewData.icons?.[0]
+                : (isTempB ? memPreviewData.icons?.[1] : icon);
+
+            const btn = document.createElement('button');
+            btn.type = 'button';
+            btn.className = `pchat-mem-card${showFront ? ' is-flipped' : ''}${isMatched ? ' is-matched' : ''}`;
+            btn.innerHTML = `
+                <span class="pchat-mem-face pchat-mem-back">✨</span>
+                <span class="pchat-mem-face pchat-mem-front">${faceIcon || ''}</span>
+            `;
+            btn.disabled = !myTurn || isMatched || isFlipped || Boolean(memPreviewData);
+            if (!btn.disabled) {
+                btn.addEventListener('click', () => {
+                    sfx.play('card');
+                    sendAction('flip', { index: idx });
+                });
+            }
+            grid.appendChild(btn);
+        });
+    }
+
+    // ── 9. DUELO DE PENALES 3D (ARCO, PORTERO Y BALÓN CON CURVA REAL) ─────────
+    function renderPenalties() {
+        const st = currentGame.state || {};
+        const myRole = getMyRole?.() || 'admin';
+        const isActive = currentGame.status === 'active';
+        const kicker = st.kicker_role || 'admin';
+        const isKicker = myRole === kicker;
+        const myPending = isKicker ? st.pending_kick : st.pending_dive;
+        const peerPending = isKicker ? st.pending_dive : st.pending_kick;
+
+        const ZONE_LABELS = [
+            '↖️ Arr. Izq', '⬆️ Centro Arr.', '↗️ Arr. Der',
+            '↙️ Aba. Izq', '⬇️ Centro Aba.', '↘️ Aba. Der',
+        ];
+
+        const selectZone = (zone) => {
+            if (!isActive) return;
+            sfx.play(isKicker ? 'move' : 'card');
+            sendAction(isKicker ? 'kick' : 'dive', { zone });
+        };
+
+        if (mountedStageType !== 'penalties') {
+            destroyActiveCanvasRenderer();
+            mountedStageType = 'penalties';
+            const myGen = ++sceneMountGen;
+
+            stageEl.innerHTML = `
+                ${buildStatusBarHtml()}
+                <div class="pchat-pen-wrap">
+                    <div class="pchat-pen-scoreboard" id="pchat-pen-scoreboard"></div>
+                    <div class="pchat-3d-stage-wrap is-stadium">
+                        <canvas id="pchat-pen-canvas" class="pchat-3d-canvas" width="400" height="290"></canvas>
+                    </div>
+                    <p class="pchat-pen-role-note" id="pchat-pen-role-note"></p>
+                    <div class="pchat-pen-zones" id="pchat-pen-zones"></div>
+                </div>
+            `;
+
+            import('./private-chat-games-scenes-3d.js')
+                .then(({ createPenalty3DSceneRenderer }) => {
+                    if (myGen !== sceneMountGen || mountedStageType !== 'penalties') return null;
+                    const canvas = stageEl.querySelector('#pchat-pen-canvas');
+                    if (!canvas) return null;
+                    return createPenalty3DSceneRenderer(canvas, {
+                        onZoneSelect: selectZone,
+                    });
+                })
+                .then((r3d) => {
+                    if (!r3d) return;
+                    if (myGen !== sceneMountGen || mountedStageType !== 'penalties') {
+                        r3d.destroy?.();
+                        return;
+                    }
+                    activeCanvasRenderer = r3d;
+                    activeCanvasRenderer.update(currentGame?.state || {}, getMyRole?.() || 'admin', currentGame?.status === 'active');
+                });
+        }
+
+        updateStatusBarUI('penalties');
+        activeCanvasRenderer?.update?.(st, myRole, isActive);
+
+        const sbEl = stageEl.querySelector('#pchat-pen-scoreboard');
+        if (sbEl) {
+            const admG = Number(st.goals?.admin || 0);
+            const gstG = Number(st.goals?.guest || 0);
+            sbEl.innerHTML = `<span>🌹 ${admG} — ${gstG} 👑</span><span>Tiro #${st.round || 1} (Tanda de ${st.max_kicks || 3})</span>`;
+        }
+
+        const noteEl = stageEl.querySelector('#pchat-pen-role-note');
+        if (noteEl) {
+            if (!isActive) {
+                noteEl.textContent = '🏁 Tanda de penales finalizada';
+            } else if (myPending !== null) {
+                noteEl.textContent = peerPending === '__LOCKED__'
+                    ? '⚡ ¡Ambos eligieron! Procesando tiro...'
+                    : `🔒 Elegiste tu zona (${ZONE_LABELS[myPending]}). Esperando a tu pareja...`;
+            } else {
+                noteEl.textContent = isKicker
+                    ? '⚽ Eres PATEADOR: elige en secreto a dónde tirar'
+                    : '🧤 Eres PORTERO: elige en secreto hacia dónde lanzarte';
+            }
+        }
+
+        const zonesEl = stageEl.querySelector('#pchat-pen-zones');
+        if (zonesEl) {
+            zonesEl.innerHTML = '';
+            ZONE_LABELS.forEach((lbl, idx) => {
+                const btn = document.createElement('button');
+                btn.type = 'button';
+                btn.className = `pchat-pen-zone-btn${myPending === idx ? ' is-selected' : ''}`;
+                btn.textContent = lbl;
+                btn.disabled = !isActive;
+                btn.addEventListener('click', () => selectZone(idx));
+                zonesEl.appendChild(btn);
+            });
+        }
     }
 
     // ── EVENTOS UI DE LOBBY, MODAL Y REACCIONES ──────────────────────────────

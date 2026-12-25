@@ -4517,3 +4517,304 @@ dialog.pchat-games-modal::backdrop {
     display: flex;
     justify-content: center;
 }
+
+/* ── Mejoras 3D Realistas + 3 Nuevos Juegos en Pareja ── */
+.pchat-gc-new-badge {
+    margin-left: auto;
+    font-size: 9.5px;
+    font-weight: 900;
+    letter-spacing: 0.05em;
+    background: linear-gradient(135deg, #f59e0b, #be185d);
+    color: #ffffff;
+    padding: 2px 7px;
+    border-radius: 999px;
+}
+
+.pchat-3d-stage-wrap {
+    position: relative;
+    width: min(400px, 100%);
+    border-radius: 18px;
+    overflow: hidden;
+    background: radial-gradient(circle at 50% 35%, #fff1f2 0%, #fbcfe8 55%, #831843 100%);
+    border: 2px solid rgba(190, 24, 93, 0.28);
+    box-shadow: inset 0 0 22px rgba(131, 24, 67, 0.16), 0 10px 24px rgba(131, 24, 67, 0.18);
+    display: flex;
+    align-items: center;
+    justify-content: center;
+}
+
+.pchat-3d-stage-wrap.is-ocean {
+    background: radial-gradient(circle at 50% 25%, #e0f2fe 0%, #7dd3fc 42%, #0c4a6e 100%);
+    border-color: rgba(14, 165, 233, 0.45);
+}
+
+.pchat-3d-stage-wrap.is-stadium {
+    background: linear-gradient(180deg, #0f172a 0%, #1e3a8a 42%, #14532d 100%);
+    border-color: rgba(22, 163, 74, 0.45);
+}
+
+.pchat-3d-stage-wrap.is-hangman {
+    width: min(280px, 100%);
+    background: radial-gradient(circle at 50% 30%, #fffbeb 0%, #fde68a 60%, #d97706 100%);
+}
+
+.pchat-3d-canvas {
+    width: 100%;
+    height: auto;
+    display: block;
+    touch-action: manipulation;
+}
+
+.pchat-3d-cam-btn {
+    position: absolute;
+    top: 8px;
+    right: 8px;
+    z-index: 4;
+    border: 1px solid rgba(190, 24, 93, 0.25);
+    background: rgba(255, 255, 255, 0.92);
+    backdrop-filter: blur(6px);
+    color: #831843;
+    font-size: 11px;
+    font-weight: 800;
+    border-radius: 999px;
+    padding: 4px 10px;
+    cursor: pointer;
+    box-shadow: 0 3px 10px rgba(0, 0, 0, 0.14);
+}
+
+/* Teclas y fichas con relieve 3D para Ahorcado */
+.pchat-riddle-tile {
+    border-radius: 8px;
+    border: 1px solid rgba(190, 24, 93, 0.25);
+    border-bottom: 4px solid #be185d;
+    background: linear-gradient(180deg, #ffffff, #fdf2f8);
+    box-shadow: 0 4px 8px rgba(131, 24, 67, 0.12);
+    transform-style: preserve-3d;
+}
+
+.pchat-riddle-key {
+    box-shadow: 0 3px 0 rgba(190, 24, 93, 0.28), 0 4px 8px rgba(0, 0, 0, 0.08);
+    transition: transform 0.1s ease, box-shadow 0.1s ease;
+}
+
+.pchat-riddle-key:active:not(:disabled) {
+    transform: translateY(2px);
+    box-shadow: 0 1px 0 rgba(190, 24, 93, 0.28);
+}
+
+/* Pizarra realista 3D para Dibuja y Adivina */
+.pchat-draw-easel {
+    width: min(468px, 100%);
+    padding: 10px;
+    border-radius: 18px;
+    background: linear-gradient(145deg, #92400e, #78350f);
+    box-shadow: 0 14px 28px rgba(120, 53, 15, 0.3), inset 0 2px 3px rgba(255, 255, 255, 0.25);
+}
+
+.pchat-draw-canvas {
+    width: 100%;
+    border: 2px solid #f5f5f4;
+    border-radius: 10px;
+    background: radial-gradient(circle at 50% 45%, #ffffff 0%, #fafaf9 100%);
+    box-shadow: inset 0 3px 10px rgba(0, 0, 0, 0.12);
+}
+
+.pchat-draw-size-range {
+    width: 72px;
+    accent-color: #be185d;
+}
+
+/* Cartas 3D reversibles para Verdad o Reto */
+.pchat-tod-scene {
+    perspective: 1100px;
+}
+
+.pchat-tod-card.is-3d-flip {
+    transform-style: preserve-3d;
+    border: 2px solid rgba(253, 224, 71, 0.45);
+    box-shadow: 0 16px 32px rgba(131, 24, 67, 0.32), inset 0 1px 0 rgba(255, 255, 255, 0.35);
+    transition: transform 0.6s cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.pchat-tod-card.is-3d-flip:hover {
+    transform: rotateX(4deg) translateY(-2px);
+}
+
+/* Batalla Naval 3D */
+.pchat-bs-wrap {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 10px;
+}
+
+.pchat-bs-tabs {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: center;
+    gap: 8px;
+}
+
+.pchat-bs-tab-btn {
+    border: 1.5px solid rgba(14, 165, 233, 0.35);
+    background: #ffffff;
+    color: #0369a1;
+    border-radius: 999px;
+    padding: 6px 14px;
+    font-size: 12px;
+    font-weight: 800;
+    cursor: pointer;
+}
+
+.pchat-bs-tab-btn.is-active {
+    background: linear-gradient(135deg, #0284c7, #0369a1);
+    color: #ffffff;
+    border-color: #0284c7;
+}
+
+.pchat-bs-stats {
+    display: flex;
+    gap: 12px;
+    font-size: 12px;
+    font-weight: 700;
+    color: #0c4a6e;
+}
+
+/* Memoria Romántica 3D */
+.pchat-mem-wrap {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 10px;
+}
+
+.pchat-mem-scores {
+    display: flex;
+    gap: 16px;
+    font-size: 13px;
+    font-weight: 800;
+    color: #831843;
+}
+
+.pchat-mem-grid {
+    display: grid;
+    grid-template-columns: repeat(4, 1fr);
+    gap: 8px;
+    width: min(350px, 100%);
+    padding: 12px;
+    border-radius: 18px;
+    background: radial-gradient(circle at 50% 40%, #831843, #500724);
+    box-shadow: inset 0 0 20px rgba(0, 0, 0, 0.35), 0 12px 24px rgba(80, 7, 36, 0.25);
+    perspective: 1000px;
+}
+
+.pchat-mem-card {
+    position: relative;
+    aspect-ratio: 1 / 1.12;
+    border: none;
+    padding: 0;
+    background: transparent;
+    cursor: pointer;
+    transform-style: preserve-3d;
+    transition: transform 0.5s cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.pchat-mem-card.is-flipped,
+.pchat-mem-card.is-matched {
+    transform: rotateY(180deg);
+}
+
+.pchat-mem-card:disabled {
+    cursor: default;
+}
+
+.pchat-mem-face {
+    position: absolute;
+    inset: 0;
+    border-radius: 12px;
+    backface-visibility: hidden;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    box-shadow: 0 5px 12px rgba(0, 0, 0, 0.28);
+}
+
+.pchat-mem-back {
+    background: linear-gradient(135deg, #be185d, #9d174d);
+    border: 2px solid #fde047;
+    color: #fef08a;
+    font-size: 20px;
+}
+
+.pchat-mem-front {
+    background: linear-gradient(160deg, #ffffff, #fdf2f8);
+    border: 2px solid #f472b6;
+    transform: rotateY(180deg);
+    font-size: 28px;
+}
+
+.pchat-mem-card.is-matched .pchat-mem-front {
+    background: linear-gradient(160deg, #fef9c3, #fde68a);
+    border-color: #eab308;
+    box-shadow: 0 0 14px rgba(250, 204, 21, 0.65);
+}
+
+/* Penales 3D */
+.pchat-pen-wrap {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 10px;
+}
+
+.pchat-pen-scoreboard {
+    width: min(400px, 100%);
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    padding: 8px 14px;
+    border-radius: 12px;
+    background: linear-gradient(135deg, #0f172a, #1e293b);
+    color: #ffffff;
+    font-size: 13px;
+    font-weight: 800;
+}
+
+.pchat-pen-role-note {
+    margin: 0;
+    font-size: 12.5px;
+    font-weight: 700;
+    color: #831843;
+    text-align: center;
+}
+
+.pchat-pen-zones {
+    display: grid;
+    grid-template-columns: repeat(3, 1fr);
+    gap: 6px;
+    width: min(400px, 100%);
+}
+
+.pchat-pen-zone-btn {
+    border: 1.5px solid rgba(22, 163, 74, 0.35);
+    background: #ffffff;
+    color: #14532d;
+    border-radius: 10px;
+    padding: 8px 6px;
+    font-size: 11.5px;
+    font-weight: 800;
+    cursor: pointer;
+    box-shadow: 0 3px 0 rgba(22, 163, 74, 0.2);
+}
+
+.pchat-pen-zone-btn.is-selected {
+    background: linear-gradient(135deg, #be185d, #9d174d);
+    color: #ffffff;
+    border-color: #be185d;
+}
+
+.pchat-pen-zone-btn:disabled {
+    opacity: 0.55;
+    cursor: not-allowed;
+}
