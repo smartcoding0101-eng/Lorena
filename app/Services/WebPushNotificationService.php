@@ -137,6 +137,11 @@ class WebPushNotificationService
             return 0;
         }
 
+        $unreadCount = PrivateChatMessage::query()
+            ->where('sender_role', '!=', $peerRole)
+            ->whereNull('read_at')
+            ->count();
+
         $preview = match ($message->message_type) {
             'audio' => '🎤 Envió una nota de voz',
             'image' => '📷 Envió una foto' . ($message->body ? ': ' . Str::limit((string) $message->body, 70) : ''),
@@ -146,14 +151,20 @@ class WebPushNotificationService
             default => Str::limit((string) $message->body, 110),
         };
 
+        $senderLabel = $message->sender_name ?: 'Chat Privado';
+        $title = $unreadCount > 1
+            ? "💌 {$senderLabel} ({$unreadCount} nuevos)"
+            : "💌 {$senderLabel}";
+
         $payload = [
             'kind' => 'chat_message',
             'message_id' => $message->id,
-            'sender_name' => $message->sender_name ?: 'Chat Privado',
-            'title' => '💌 ' . ($message->sender_name ?: 'Chat Privado'),
+            'unread_count' => $unreadCount,
+            'sender_name' => $senderLabel,
+            'title' => $title,
             'body' => $preview !== '' ? $preview : 'Nuevo mensaje en el chat privado',
             'url' => '/#inicio?open_private_chat=1',
-            'tag' => 'pchat-msg-' . $message->id,
+            'tag' => 'pchat-inbox',
             'open_private_chat' => true,
         ];
 

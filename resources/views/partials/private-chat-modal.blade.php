@@ -208,6 +208,7 @@
                         <strong id="pchat-vcall-status">Audio en vivo</strong>
                         <div class="pchat-vcall-meta">
                             <span class="pchat-vcall-meter" aria-hidden="true"><span id="pchat-vcall-meter-fill"></span></span>
+                            <span class="pchat-vcall-net-pill" id="pchat-vcall-net-pill" hidden></span>
                             <span class="pchat-vcall-peer-muted" id="pchat-vcall-peer-muted" hidden>🔇 Pareja silenciada</span>
                         </div>
                     </div>
@@ -220,6 +221,7 @@
                     <button type="button" class="pchat-vcall-btn is-join" id="pchat-vcall-join-btn" hidden>🎧 Unirse y hablar</button>
                     <button type="button" class="pchat-vcall-btn is-unblock" id="pchat-vcall-unblock-btn" hidden>🔊 Activar sonido</button>
                     <button type="button" class="pchat-vcall-btn" id="pchat-vcall-mute-btn" hidden>🎙️ Mic activo</button>
+                    <button type="button" class="pchat-vcall-btn" id="pchat-vcall-speaker-btn" aria-pressed="true" title="Cambiar entre altavoz o auricular" hidden>🔊 Altavoz</button>
                     <button type="button" class="pchat-vcall-btn" id="pchat-vcall-mode-btn" hidden>🗣️ Voz Nítida</button>
                     <button type="button" class="pchat-vcall-btn" id="pchat-vcall-duck-btn" title="Mantener música al 100% o bajarla al hablar" hidden>🎚️ Música 100%</button>
                     <button type="button" class="pchat-vcall-btn is-hangup" id="pchat-vcall-hangup-btn" title="Salir de voz en vivo" aria-label="Colgar audio en vivo" hidden>☎️ Salir</button>
@@ -626,14 +628,27 @@
 
 <!-- Banner flotante global de nuevo mensaje en el Chat Privado (fuera del modal) -->
 <div class="pchat-live-msg-alert" id="pchat-live-msg-alert" role="status" aria-live="polite" hidden>
-    <div class="pchat-live-alert-icon" aria-hidden="true">💌</div>
-    <div class="pchat-live-alert-text">
-        <strong id="pchat-live-alert-title">Nuevo mensaje</strong>
-        <small id="pchat-live-alert-body">Tienes un mensaje en el chat privado</small>
+    <div class="pchat-live-alert-top">
+        <div class="pchat-live-alert-icon" aria-hidden="true">💌</div>
+        <div class="pchat-live-alert-text">
+            <strong id="pchat-live-alert-title">Nuevo mensaje</strong>
+            <small id="pchat-live-alert-body">Tienes un mensaje en el chat privado</small>
+        </div>
+        <div class="pchat-live-alert-actions">
+            <button type="button" class="pchat-live-alert-open" id="pchat-live-alert-open">Abrir</button>
+            <button type="button" class="pchat-live-alert-close" id="pchat-live-alert-close" aria-label="Cerrar aviso">✕</button>
+        </div>
     </div>
-    <div class="pchat-live-alert-actions">
-        <button type="button" class="pchat-live-alert-open" id="pchat-live-alert-open">Abrir</button>
-        <button type="button" class="pchat-live-alert-close" id="pchat-live-alert-close" aria-label="Cerrar aviso">✕</button>
+    <div class="pchat-live-reply-bar">
+        <div class="pchat-live-chips" aria-label="Respuestas rápidas">
+            <button type="button" class="pchat-live-chip" data-live-reply="❤️">❤️</button>
+            <button type="button" class="pchat-live-chip" data-live-reply="👍">👍</button>
+            <button type="button" class="pchat-live-chip" data-live-reply="Ya voy ✨">Ya voy</button>
+        </div>
+        <form id="pchat-live-reply-form" class="pchat-live-reply-form">
+            <input type="text" id="pchat-live-reply-input" maxlength="500" placeholder="Responder rápido..." autocomplete="off">
+            <button type="submit" id="pchat-live-reply-send" aria-label="Enviar respuesta rápida">➤</button>
+        </form>
     </div>
 </div>
 
@@ -669,7 +684,10 @@
                     <span class="pchat-acall-timer" id="pchat-acall-timer">00:00</span>
                 </div>
             </div>
-            <button type="button" class="pchat-acall-min-btn" id="pchat-acall-minimize-btn" title="Minimizar llamada para seguir chateando" aria-label="Minimizar llamada">—</button>
+            <div class="pchat-acall-hdr-actions">
+                <button type="button" class="pchat-acall-pip-btn" id="pchat-acall-pip-btn" title="Ventana flotante encima de otras pestañas o ventanas" aria-label="Ventana flotante" hidden>🪟 Flotar</button>
+                <button type="button" class="pchat-acall-min-btn" id="pchat-acall-minimize-btn" title="Minimizar llamada para seguir chateando" aria-label="Minimizar llamada">—</button>
+            </div>
         </header>
 
         <div class="pchat-acall-stage">

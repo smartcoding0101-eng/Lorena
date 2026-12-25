@@ -3,7 +3,7 @@
 //  Estable con música de fondo (YouTube / Video) sin atenuar ni cortar la voz
 // ═══════════════════════════════════════════════════════════════════════════
 
-function preferOpusVoiceSdp(sdp) {
+function preferOpusVoiceSdp(sdp, { musicMode = false } = {}) {
     if (!sdp || typeof sdp !== 'string') return sdp;
     try {
         const lines = sdp.split('\r\n');
@@ -13,16 +13,45 @@ function preferOpusVoiceSdp(sdp) {
         if (!ptMatch) return sdp;
         const pt = ptMatch[1];
         const fmtpPrefix = `a=fmtp:${pt} `;
+        const targetBitrate = musicMode ? 128000 : 96000;
         return lines.map((line) => {
             if (!line.startsWith(fmtpPrefix)) return line;
-            let params = line.slice(fmtpPrefix.length);
-            if (!params.includes('usedtx=')) params += ';usedtx=0';
-            if (!params.includes('useinbandfec=')) params += ';useinbandfec=1';
-            if (!params.includes('maxaveragebitrate=')) params += ';maxaveragebitrate=64000';
-            return `${fmtpPrefix}${params}`;
+            const rawParams = line.slice(fmtpPrefix.length).split(';').filter(Boolean);
+            const map = new Map();
+            rawParams.forEach((kv) => {
+                const eq = kv.indexOf('=');
+                if (eq > 0) map.set(kv.slice(0, eq).trim(), kv.slice(eq + 1).trim());
+            });
+            map.set('usedtx', '0');
+            map.set('useinbandfec', '1');
+            map.set('cbr', '1');
+            map.set('maxplaybackrate', '48000');
+            map.set('sprop-maxcapturerate', '48000');
+            map.set('maxaveragebitrate', String(targetBitrate));
+            return fmtpPrefix + Array.from(map.entries()).map(([k, v]) => `${k}=${v}`).join(';');
         }).join('\r\n');
     } catch (_) {
         return sdp;
+    }
+}
+
+async function applyAudioSenderBitrate(pc, musicMode = false) {
+    if (!pc || typeof pc.getSenders !== 'function') return;
+    const bitrate = musicMode ? 128000 : 96000;
+    for (const sender of pc.getSenders()) {
+        if (sender.track?.kind !== 'audio' || typeof sender.getParameters !== 'function' || typeof sender.setParameters !== 'function') {
+            continue;
+        }
+        try {
+            const params = sender.getParameters();
+            if (!Array.isArray(params.encodings) || params.encodings.length === 0) {
+                params.encodings = [{}];
+            }
+            params.encodings[0].maxBitrate = bitrate;
+            params.encodings[0].priority = 'high';
+            params.encodings[0].networkPriority = 'high';
+            await sender.setParameters(params);
+        } catch (_) {}
     }
 }
 
@@ -36,6 +65,8 @@ export function createPrivateChatVoiceController({ getCsrf, getMyRole, setFeedba
     const muteBtn = document.getElementById('pchat-vcall-mute-btn');
     const modeBtn = document.getElementById('pchat-vcall-mode-btn');
     const duckBtn = document.getElementById('pchat-vcall-duck-btn');
+    const speakerBtn = document.getElementById('pchat-vcall-speaker-btn');
+    const netPillEl = document.getElementById('pchat-vcall-net-pill');
     const unblockAudioBtn = document.getElementById('pchat-vcall-unblock-btn');
     const volumeWrapEl = document.getElementById('pchat-vcall-vol-wrap');
     const volumeSliderEl = document.getElementById('pchat-vcall-volume');
@@ -56,6 +87,7 @@ export function createPrivateChatVoiceController({ getCsrf, getMyRole, setFeedba
     let isJoined = false;
     let isMuted = false;
     let isSingingMode = false;
+    let isSpeakerBoostOn = true;
     // Ducking DESACTIVADO por defecto: la música de fondo (YouTube) NO disminuye la voz ni se corta
     let isDuckingEnabled = false;
     let lastLocalSpeaking = false;
@@ -72,6 +104,8 @@ export function createPrivateChatVoiceController({ getCsrf, getMyRole, setFeedba
     let makingOffer = false;
     let ignoreOffer = false;
     let iceRestartTimer = null;
+    let handshakeWatchdogTimer = null;
+    let statsMonitorTimer = null;
 
     // Medidor visual de micrófono + Pipeline Web Audio API para voz clara sobre música
     let meterAudioCtx = null;
@@ -96,8 +130,11 @@ export function createPrivateChatVoiceController({ getCsrf, getMyRole, setFeedba
                 echoCancellation: false,
                 noiseSuppression: false,
                 autoGainControl: false,
+                googAutoGainControl: false,
+                googHighpassFilter: false,
                 channelCount: 1,
                 sampleRate: 48000,
+                sampleSize: 16,
             };
         }
         // Mantener autoGainControl en false evita que Chrome baje/bombee tu voz cuando suena YouTube
@@ -105,7 +142,10 @@ export function createPrivateChatVoiceController({ getCsrf, getMyRole, setFeedba
             echoCancellation: true,
             noiseSuppression: true,
             autoGainControl: false,
+            googAutoGainControl: false,
             channelCount: 1,
+            sampleRate: 48000,
+            sampleSize: 16,
         };
     }
 
@@ -115,26 +155,55 @@ export function createPrivateChatVoiceController({ getCsrf, getMyRole, setFeedba
 
     function currentTargetGain() {
         const raw = volumeSliderEl ? Number(volumeSliderEl.value) : 1.25;
-        return Math.max(0, Math.min(2, isNaN(raw) ? 1.25 : raw));
+        const base = Math.max(0, Math.min(2, isNaN(raw) ? 1.25 : raw));
+        if (base === 0) return 0;
+        return isSpeakerBoostOn ? base : Math.min(0.85, base * 0.72);
+    }
+
+    function isWebAudioRunning() {
+        return Boolean(usingWebAudioPlayback && playbackGainNode && playbackAudioCtx?.state === 'running');
     }
 
     function applyOutputGain(val = currentTargetGain()) {
         const g = Math.max(0, Math.min(2, Number(val) || 0));
-        const boostOnly = g > 1.02 && usingWebAudioPlayback && playbackAudioCtx?.state === 'running';
+        const useWebAudioOnly = isWebAudioRunning();
+
         if (playbackGainNode && playbackAudioCtx) {
-            // El elemento <audio> nativo ya aporta 1.0x estable en móvil; WebAudio añade solo el extra (> 1.0)
-            // para no silenciar nunca el hardware si Chromium suspende createMediaStreamSource.
-            const extraGain = boostOnly ? Math.max(0, g - 1) : 0;
+            // Ruta ÚNICA sin doble fase: cuando Web Audio está activo reproduce por Web Audio
+            // y silencia la salida directa de <audio> para evitar cancelación o eco metálico.
+            const targetWebGain = useWebAudioOnly ? g : 0;
             try {
-                playbackGainNode.gain.setTargetAtTime(extraGain, playbackAudioCtx.currentTime, 0.02);
+                playbackGainNode.gain.setTargetAtTime(targetWebGain, playbackAudioCtx.currentTime, 0.02);
             } catch (_) {
-                playbackGainNode.gain.value = extraGain;
+                playbackGainNode.gain.value = targetWebGain;
             }
         }
         if (remoteAudioEl) {
-            remoteAudioEl.muted = false;
-            remoteAudioEl.volume = Math.max(0, Math.min(1, g));
+            remoteAudioEl.muted = useWebAudioOnly;
+            remoteAudioEl.volume = useWebAudioOnly ? 0 : Math.max(0, Math.min(1, g));
         }
+    }
+
+    async function applyAudioSink() {
+        try {
+            if (navigator.mediaDevices?.enumerateDevices) {
+                const devices = await navigator.mediaDevices.enumerateDevices();
+                const outputs = devices.filter((d) => d.kind === 'audiooutput' && d.deviceId);
+                if (outputs.length > 0) {
+                    const preferred = isSpeakerBoostOn
+                        ? (outputs.find((d) => /speaker|altavoz/i.test(d.label || '')) || outputs.find((d) => d.deviceId === 'default') || outputs[0])
+                        : (outputs.find((d) => /earpiece|auricular|communications|handset/i.test(d.label || '')) || outputs.find((d) => d.deviceId === 'default') || outputs[0]);
+                    if (preferred?.deviceId) {
+                        if (remoteAudioEl && typeof remoteAudioEl.setSinkId === 'function') {
+                            remoteAudioEl.setSinkId(preferred.deviceId).catch(() => {});
+                        }
+                        if (playbackAudioCtx && typeof playbackAudioCtx.setSinkId === 'function') {
+                            playbackAudioCtx.setSinkId(preferred.deviceId).catch(() => {});
+                        }
+                    }
+                }
+            }
+        } catch (_) {}
     }
 
     function teardownPlaybackPipeline() {
@@ -166,7 +235,6 @@ export function createPrivateChatVoiceController({ getCsrf, getMyRole, setFeedba
 
         const cleanStream = audioTracks.length > 0 ? new MediaStream(audioTracks) : targetStream;
         remoteAudioEl.srcObject = cleanStream;
-        // SIEMPRE dejar <audio> desmuteado como salida principal nativa (evita bug silencioso de WebRTC+WebAudio en Android/iOS)
         remoteAudioEl.muted = false;
         remoteAudioEl.volume = Math.max(0, Math.min(1, currentTargetGain()));
 
@@ -180,14 +248,22 @@ export function createPrivateChatVoiceController({ getCsrf, getMyRole, setFeedba
                 const source = playbackAudioCtx.createMediaStreamSource(cleanStream);
                 const highpass = playbackAudioCtx.createBiquadFilter();
                 highpass.type = 'highpass';
-                highpass.frequency.value = 80;
+                highpass.frequency.value = 75;
+
+                // Compresor suave para mantener voz nítida sin distorsión
+                const compressor = playbackAudioCtx.createDynamicsCompressor();
+                compressor.threshold.value = -20;
+                compressor.knee.value = 18;
+                compressor.ratio.value = 3.2;
+                compressor.attack.value = 0.004;
+                compressor.release.value = 0.16;
 
                 const gain = playbackAudioCtx.createGain();
-                const boostActive = playbackAudioCtx.state === 'running' && currentTargetGain() > 1.02;
-                gain.gain.value = boostActive ? Math.max(0, currentTargetGain() - 1) : 0;
+                gain.gain.value = playbackAudioCtx.state === 'running' ? currentTargetGain() : 0;
 
                 source.connect(highpass);
-                highpass.connect(gain);
+                highpass.connect(compressor);
+                compressor.connect(gain);
                 gain.connect(playbackAudioCtx.destination);
 
                 playbackSource = source;
@@ -198,13 +274,16 @@ export function createPrivateChatVoiceController({ getCsrf, getMyRole, setFeedba
             }
         }
 
+        applyAudioSink();
         remoteAudioEl.play().then(() => {
             if (playbackAudioCtx && playbackAudioCtx.state === 'suspended') {
-                playbackAudioCtx.resume().catch(() => {});
+                return playbackAudioCtx.resume().catch(() => {});
             }
+        }).finally(() => {
             applyOutputGain();
             if (unblockAudioBtn) unblockAudioBtn.hidden = true;
         }).catch(() => {
+            applyOutputGain();
             if (unblockAudioBtn) {
                 unblockAudioBtn.hidden = false;
                 setStatus('🔇 Toca "Activar sonido" para oír');
@@ -243,6 +322,21 @@ export function createPrivateChatVoiceController({ getCsrf, getMyRole, setFeedba
             duckBtn.title = isDuckingEnabled
                 ? 'Baja la música al hablar (clic para dejar música al 100%)'
                 : 'Música y voz estables sin bajar volumen (clic para activar ducking)';
+        }
+
+        if (speakerBtn) {
+            speakerBtn.hidden = !isJoined;
+            speakerBtn.textContent = isSpeakerBoostOn ? '🔊 Altavoz' : '🎧 Auricular';
+            speakerBtn.classList.toggle('is-speaker-on', isSpeakerBoostOn);
+            speakerBtn.setAttribute('aria-pressed', isSpeakerBoostOn ? 'true' : 'false');
+        }
+
+        if (netPillEl) {
+            netPillEl.hidden = !isJoined;
+            if (!isJoined) {
+                netPillEl.textContent = '';
+                netPillEl.className = 'pchat-vcall-net-pill';
+            }
         }
 
         if (joinBtn) {
@@ -346,6 +440,54 @@ export function createPrivateChatVoiceController({ getCsrf, getMyRole, setFeedba
         onSpeakingChange?.({ speaking: lastLocalSpeaking, duckingEnabled: isDuckingEnabled });
     });
 
+    function stopStatsMonitor() {
+        if (statsMonitorTimer) {
+            clearInterval(statsMonitorTimer);
+            statsMonitorTimer = null;
+        }
+    }
+
+    function startStatsMonitor(pc) {
+        stopStatsMonitor();
+        if (!pc || typeof pc.getStats !== 'function') return;
+        const sample = async () => {
+            if (!isJoined || peerConnection !== pc || !netPillEl) {
+                stopStatsMonitor();
+                return;
+            }
+            try {
+                const stats = await pc.getStats();
+                let activePair = null;
+                const localCandidates = new Map();
+                stats.forEach((report) => {
+                    if (report.type === 'local-candidate') {
+                        localCandidates.set(report.id, report);
+                    }
+                    if (report.type === 'candidate-pair' && report.state === 'succeeded' && (report.nominated || !activePair)) {
+                        activePair = report;
+                    }
+                });
+                if (activePair) {
+                    const lc = localCandidates.get(activePair.localCandidateId);
+                    const isRelay = lc?.candidateType === 'relay';
+                    const rttMs = typeof activePair.currentRoundTripTime === 'number'
+                        ? Math.round(activePair.currentRoundTripTime * 1000)
+                        : null;
+                    const modeTag = isRelay ? '🛡️ TURN Relay' : '⚡ P2P Directo';
+                    netPillEl.hidden = false;
+                    netPillEl.textContent = rttMs !== null ? `${modeTag} · ${rttMs}ms` : modeTag;
+                    netPillEl.className = `pchat-vcall-net-pill ${isRelay ? 'is-relay' : 'is-p2p'}`;
+                } else if (pc.connectionState === 'failed' && !hasTurnConfigured()) {
+                    netPillEl.hidden = false;
+                    netPillEl.textContent = '⚠️ Sin TURN (bloqueado en 4G)';
+                    netPillEl.className = 'pchat-vcall-net-pill is-warn';
+                }
+            } catch (_) {}
+        };
+        sample();
+        statsMonitorTimer = setInterval(sample, 4500);
+    }
+
     function stopSignalPolling() {
         if (signalPollTimer) {
             clearInterval(signalPollTimer);
@@ -355,6 +497,11 @@ export function createPrivateChatVoiceController({ getCsrf, getMyRole, setFeedba
             clearTimeout(iceRestartTimer);
             iceRestartTimer = null;
         }
+        if (handshakeWatchdogTimer) {
+            clearTimeout(handshakeWatchdogTimer);
+            handshakeWatchdogTimer = null;
+        }
+        stopStatsMonitor();
     }
 
     function cleanupVoicePeer() {
@@ -441,7 +588,7 @@ export function createPrivateChatVoiceController({ getCsrf, getMyRole, setFeedba
                 const offer = await pc.createOffer({ offerToReceiveAudio: true });
                 const tunedOffer = new RTCSessionDescription({
                     type: offer.type,
-                    sdp: preferOpusVoiceSdp(offer.sdp),
+                    sdp: preferOpusVoiceSdp(offer.sdp, { musicMode: isSingingMode }),
                 });
                 await pc.setLocalDescription(tunedOffer);
                 await sendRtcSignal(sessionToken, 'offer', pc.localDescription.toJSON());
@@ -469,7 +616,7 @@ export function createPrivateChatVoiceController({ getCsrf, getMyRole, setFeedba
                             const offer = await peerConnection.createOffer({ iceRestart: true, offerToReceiveAudio: true });
                             const tunedOffer = new RTCSessionDescription({
                                 type: offer.type,
-                                sdp: preferOpusVoiceSdp(offer.sdp),
+                                sdp: preferOpusVoiceSdp(offer.sdp, { musicMode: isSingingMode }),
                             });
                             await peerConnection.setLocalDescription(tunedOffer);
                             await sendRtcSignal(sessionToken, 'offer', peerConnection.localDescription.toJSON());
@@ -486,19 +633,30 @@ export function createPrivateChatVoiceController({ getCsrf, getMyRole, setFeedba
             const st = pc.connectionState;
             if (st === 'connected') {
                 if (iceRestartTimer) { clearTimeout(iceRestartTimer); iceRestartTimer = null; }
-                setStatus(isSingingMode ? '🎤 En vivo · Modo Música' : '🟢 En vivo · Escuchándose');
+                if (handshakeWatchdogTimer) { clearTimeout(handshakeWatchdogTimer); handshakeWatchdogTimer = null; }
+                setStatus(isSingingMode ? '🎤 En vivo · Audio HD Música' : '🟢 En vivo · Voz HD Conectada');
+                applyAudioSenderBitrate(pc, isSingingMode);
+                startStatsMonitor(pc);
                 if (remoteAudioEl && remoteAudioEl.srcObject && remoteAudioEl.paused) {
                     remoteAudioEl.muted = false;
-                    remoteAudioEl.play().catch(() => {
+                    remoteAudioEl.play().finally(() => applyOutputGain()).catch(() => {
                         if (unblockAudioBtn) unblockAudioBtn.hidden = false;
                     });
+                } else {
+                    applyOutputGain();
                 }
             } else if (st === 'connecting') {
                 setStatus('🟡 Conectando audio...');
             } else if (st === 'failed') {
+                stopStatsMonitor();
                 setStatus(hasTurnConfigured()
                     ? '🟠 Reconectando audio...'
                     : '⚠️ Red bloqueó P2P (configura TURN en Admin)');
+                if (netPillEl) {
+                    netPillEl.hidden = false;
+                    netPillEl.textContent = hasTurnConfigured() ? '🟠 Reintentando TURN...' : '⚠️ Sin TURN (4G bloqueado)';
+                    netPillEl.className = 'pchat-vcall-net-pill is-warn';
+                }
             } else if (st === 'disconnected') {
                 setStatus('🟠 Reconectando voz...');
             }
@@ -520,7 +678,7 @@ export function createPrivateChatVoiceController({ getCsrf, getMyRole, setFeedba
             const offer = await pc.createOffer({ offerToReceiveAudio: true, iceRestart });
             const tunedOffer = new RTCSessionDescription({
                 type: offer.type,
-                sdp: preferOpusVoiceSdp(offer.sdp),
+                sdp: preferOpusVoiceSdp(offer.sdp, { musicMode: isSingingMode }),
             });
             await pc.setLocalDescription(tunedOffer);
             await sendRtcSignal(sessionToken, 'offer', pc.localDescription.toJSON());
@@ -609,10 +767,11 @@ export function createPrivateChatVoiceController({ getCsrf, getMyRole, setFeedba
             const answer = await pc.createAnswer();
             const tunedAnswer = new RTCSessionDescription({
                 type: answer.type,
-                sdp: preferOpusVoiceSdp(answer.sdp),
+                sdp: preferOpusVoiceSdp(answer.sdp, { musicMode: isSingingMode }),
             });
             await pc.setLocalDescription(tunedAnswer);
             await sendRtcSignal(sessionToken, 'answer', pc.localDescription.toJSON());
+            applyAudioSenderBitrate(pc, isSingingMode);
             return;
         }
 
@@ -623,6 +782,7 @@ export function createPrivateChatVoiceController({ getCsrf, getMyRole, setFeedba
                     await pc.addIceCandidate(new RTCIceCandidate(cand)).catch(() => {});
                 }
                 pendingIceCandidates = [];
+                applyAudioSenderBitrate(pc, isSingingMode);
             }
         } else if (type === 'ice' && parsed) {
             try {
@@ -698,6 +858,19 @@ export function createPrivateChatVoiceController({ getCsrf, getMyRole, setFeedba
                 await sendRtcSignal(token, 'ready', { ts: Date.now() });
             }
 
+            if (handshakeWatchdogTimer) clearTimeout(handshakeWatchdogTimer);
+            handshakeWatchdogTimer = setTimeout(() => {
+                handshakeWatchdogTimer = null;
+                if (!isJoined || activeSessionToken !== token) return;
+                const st = peerConnection?.connectionState;
+                if (st === 'connected') return;
+                if (isPolitePeer()) {
+                    sendRtcSignal(token, 'ready', { ts: Date.now(), retry: true });
+                } else {
+                    emitOffer(token, { iceRestart: true }).catch(() => {});
+                }
+            }, 3400);
+
             startSignalPolling(token, startAfterId);
         } catch (_) {
             cleanupVoiceMedia();
@@ -750,16 +923,28 @@ export function createPrivateChatVoiceController({ getCsrf, getMyRole, setFeedba
     });
 
     unblockAudioBtn?.addEventListener('click', () => {
-        if (playbackAudioCtx && playbackAudioCtx.state === 'suspended') {
-            playbackAudioCtx.resume().catch(() => {});
-        }
-        if (remoteAudioEl) {
-            remoteAudioEl.muted = usingWebAudioPlayback;
-            remoteAudioEl.play().then(() => {
-                if (unblockAudioBtn) unblockAudioBtn.hidden = true;
-                setStatus(isSingingMode ? '🎤 En vivo · Modo Música' : '🟢 En vivo · Voz conectada');
-            }).catch(() => {});
-        }
+        const resumeP = (playbackAudioCtx && playbackAudioCtx.state === 'suspended')
+            ? playbackAudioCtx.resume().catch(() => {})
+            : Promise.resolve();
+        resumeP.finally(() => {
+            if (remoteAudioEl) {
+                remoteAudioEl.muted = false;
+                remoteAudioEl.play().finally(() => {
+                    applyOutputGain();
+                    if (unblockAudioBtn) unblockAudioBtn.hidden = true;
+                    setStatus(isSingingMode ? '🎤 En vivo · Audio HD Música' : '🟢 En vivo · Voz HD Conectada');
+                }).catch(() => {
+                    applyOutputGain();
+                });
+            }
+        });
+    });
+
+    speakerBtn?.addEventListener('click', () => {
+        isSpeakerBoostOn = !isSpeakerBoostOn;
+        syncControlsUI();
+        applyAudioSink();
+        applyOutputGain();
     });
 
     muteBtn?.addEventListener('click', async () => {
@@ -811,7 +996,8 @@ export function createPrivateChatVoiceController({ getCsrf, getMyRole, setFeedba
         }
 
         if (peerConnection?.connectionState === 'connected') {
-            setStatus(isSingingMode ? '🎤 En vivo · Modo Música' : '🟢 En vivo · Voz conectada');
+            applyAudioSenderBitrate(peerConnection, isSingingMode);
+            setStatus(isSingingMode ? '🎤 En vivo · Audio HD Música' : '🟢 En vivo · Voz HD Conectada');
         }
         setFeedback?.(isSingingMode
             ? '🎤 Modo Música/Canto activado (sin filtros agresivos, ideal con audífonos)'

@@ -254,6 +254,14 @@ class PrivateChatTheaterTest extends TestCase
             ->assertOk()
             ->assertJsonPath('voice.status', 'idle')
             ->assertJsonPath('voice.session_token', null);
+
+        // Verificar que la vista principal renderiza los nuevos controles de diagnóstico TURN y altavoz
+        $adminUser = User::factory()->create(['is_admin' => true]);
+        $this->actingAs($adminUser)
+            ->get('/')
+            ->assertOk()
+            ->assertSee('id="pchat-vcall-net-pill"', false)
+            ->assertSee('id="pchat-vcall-speaker-btn"', false);
     }
 
     public function test_youtube_song_search_supports_keyless_html_and_optional_admin_api_key(): void

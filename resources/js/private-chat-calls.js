@@ -15,11 +15,19 @@ function tuneVoiceSdp(sdp) {
         const prefix = `a=fmtp:${pt} `;
         return lines.map((line) => {
             if (!line.startsWith(prefix)) return line;
-            let params = line.slice(prefix.length);
-            if (!params.includes('usedtx=')) params += ';usedtx=0';
-            if (!params.includes('useinbandfec=')) params += ';useinbandfec=1';
-            if (!params.includes('maxaveragebitrate=')) params += ';maxaveragebitrate=64000';
-            return `${prefix}${params}`;
+            const rawParams = line.slice(prefix.length).split(';').filter(Boolean);
+            const map = new Map();
+            rawParams.forEach((kv) => {
+                const eq = kv.indexOf('=');
+                if (eq > 0) map.set(kv.slice(0, eq).trim(), kv.slice(eq + 1).trim());
+            });
+            map.set('usedtx', '0');
+            map.set('useinbandfec', '1');
+            map.set('cbr', '1');
+            map.set('maxplaybackrate', '48000');
+            map.set('sprop-maxcapturerate', '48000');
+            map.set('maxaveragebitrate', '80000');
+            return prefix + Array.from(map.entries()).map(([k, v]) => `${k}=${v}`).join(';');
         }).join('\r\n');
     } catch (_) {
         return sdp;
@@ -58,6 +66,7 @@ export function createPrivateChatCallsController({
     const activeRemoteAudio = document.getElementById('pchat-acall-remote-audio');
 
     const btnMinimize = document.getElementById('pchat-acall-minimize-btn');
+    const btnPip = document.getElementById('pchat-acall-pip-btn');
     const btnMute = document.getElementById('pchat-acall-mute-btn');
     const btnSpeaker = document.getElementById('pchat-acall-speaker-btn');
     const btnCamera = document.getElementById('pchat-acall-camera-btn');
@@ -120,6 +129,167 @@ export function createPrivateChatCallsController({
     let callAbortedBeforeStart = false;
     let pendingCallType = 'audio';
     const dismissedCallUuids = new Set();
+    let wakeLockSentinel = null;
+    let pipWindow = null;
+    let pipTimerEl = null;
+    let pipStatusEl = null;
+    let pipMuteBtn = null;
+    let pipSpeakerBtn = null;
+    let lastNotifiedCallUuid = null;
+
+    async function acquireWakeLock() {
+        if (wakeLockSentinel || !('wakeLock' in navigator) || document.hidden) return;
+        try {
+            wakeLockSentinel = await navigator.wakeLock.request('screen');
+            wakeLockSentinel.addEventListener?.('release', () => { wakeLockSentinel = null; });
+        } catch (_) {}
+    }
+
+    function releaseWakeLock() {
+        if (wakeLockSentinel) {
+            try { wakeLockSentinel.release(); } catch (_) {}
+            wakeLockSentinel = null;
+        }
+    }
+
+    function closeFloatingPipWindow() {
+        if (pipWindow) {
+            try { pipWindow.close(); } catch (_) {}
+            pipWindow = null;
+        }
+        pipTimerEl = null;
+        pipStatusEl = null;
+        pipMuteBtn = null;
+        pipSpeakerBtn = null;
+    }
+
+    function closeOsCallNotification(uuid) {
+        if (!uuid || !('serviceWorker' in navigator)) return;
+        navigator.serviceWorker.ready.then((reg) => {
+            reg?.getNotifications?.({ tag: `pchat-call-${uuid}` }).then((list) => {
+                list.forEach((n) => n.close());
+            }).catch(() => {});
+        }).catch(() => {});
+    }
+
+    function notifyIncomingCallInOs(callData) {
+        if (!callData?.call_uuid || !document.hidden) return;
+        if (lastNotifiedCallUuid === callData.call_uuid) return;
+        if (typeof Notification === 'undefined' || Notification.permission !== 'granted') return;
+        lastNotifiedCallUuid = callData.call_uuid;
+
+        const isVideo = callData.call_type === 'video';
+        const title = `${isVideo ? '📹 Videollamada entrante de ' : '📞 Llamada entrante de '}${callData.caller_name || getPeerName?.() || 'Tu pareja'}`;
+        const body = 'Toca Contestar o Abrir para hablar en vivo.';
+        const tag = `pchat-call-${callData.call_uuid}`;
+
+        if ('serviceWorker' in navigator) {
+            navigator.serviceWorker.ready.then((reg) => {
+                reg?.showNotification?.(title, {
+                    body,
+                    icon: '/icons/icon-192.png',
+                    badge: '/icons/icon-192.png',
+                    tag,
+                    renotify: true,
+                    requireInteraction: true,
+                    vibrate: [450, 180, 450, 180, 450],
+                    actions: [
+                        { action: 'answer', title: '📞 Contestar' },
+                        { action: 'reject', title: '📵 Rechazar' },
+                    ],
+                    data: {
+                        kind: 'incoming_call',
+                        call_uuid: callData.call_uuid,
+                        open_private_chat: true,
+                        url: `/#inicio?open_private_chat=1&incoming_call=${encodeURIComponent(callData.call_uuid)}`,
+                    },
+                }).catch(() => {});
+            }).catch(() => {});
+        } else {
+            try {
+                const n = new Notification(title, { body, icon: '/icons/icon-192.png', tag, requireInteraction: true });
+                n.onclick = () => { window.focus(); acceptIncomingCall(); n.close(); };
+            } catch (_) {}
+        }
+    }
+
+    function syncPipWindowContents() {
+        if (!pipWindow || pipWindow.closed) return;
+        if (pipTimerEl && activeTimerEl) pipTimerEl.textContent = activeTimerEl.textContent;
+        if (pipStatusEl && activeStatusEl) pipStatusEl.textContent = activeStatusEl.textContent;
+        if (pipMuteBtn) pipMuteBtn.textContent = isMicMuted ? '🔇 Silenciado' : '🎙️ Mic';
+        if (pipSpeakerBtn) pipSpeakerBtn.textContent = isSpeakerOn ? '🔊 Altavoz' : '🔈 Normal';
+    }
+
+    async function openFloatingCallWindow() {
+        if (pipWindow && !pipWindow.closed) {
+            pipWindow.focus?.();
+            return;
+        }
+        if ('documentPictureInPicture' in window && typeof window.documentPictureInPicture.requestWindow === 'function') {
+            try {
+                const win = await window.documentPictureInPicture.requestWindow({ width: 300, height: 220 });
+                pipWindow = win;
+                const doc = win.document;
+                doc.title = 'Llamada en vivo · Carla Lorena';
+                const style = doc.createElement('style');
+                style.textContent = `
+                    body{margin:0;background:linear-gradient(160deg,#1a0612,#4a0d2d);color:#fff;font-family:system-ui,sans-serif;display:flex;flex-direction:column;justify-content:space-between;height:100vh;padding:14px;box-sizing:border-box}
+                    .top{display:flex;align-items:center;gap:10px}
+                    .av{width:46px;height:46px;border-radius:50%;background:rgba(244,114,182,.25);border:2px solid #f472b6;display:flex;align-items:center;justify-content:center;font-size:24px}
+                    .meta strong{display:block;font-size:15px}
+                    .meta small{font-size:12px;color:#fbcfe8}
+                    .timer{font-size:20px;font-weight:800;text-align:center;letter-spacing:.04em}
+                    .acts{display:flex;gap:8px;justify-content:center;flex-wrap:wrap}
+                    button{border:none;border-radius:999px;padding:7px 12px;font-size:12px;font-weight:700;cursor:pointer;color:#fff;background:rgba(255,255,255,.16)}
+                    .hang{background:#e11d48}
+                `;
+                doc.head.appendChild(style);
+                const peerLabel = currentCall?.caller_name || getPeerName?.() || 'Chat Privado';
+                doc.body.innerHTML = `
+                    <div class="top">
+                        <div class="av">${getMyRole?.() === 'admin' ? '🌹' : '👑'}</div>
+                        <div class="meta"><strong></strong><small id="pip-st"></small></div>
+                    </div>
+                    <div class="timer" id="pip-tm"></div>
+                    <div class="acts">
+                        <button type="button" id="pip-mute">🎙️ Mic</button>
+                        <button type="button" id="pip-spk">🔈 Normal</button>
+                        <button type="button" id="pip-end" class="hang">☎️ Colgar</button>
+                    </div>
+                `;
+                doc.querySelector('.meta strong').textContent = peerLabel;
+                pipStatusEl = doc.getElementById('pip-st');
+                pipTimerEl = doc.getElementById('pip-tm');
+                pipMuteBtn = doc.getElementById('pip-mute');
+                pipSpeakerBtn = doc.getElementById('pip-spk');
+                syncPipWindowContents();
+
+                pipMuteBtn?.addEventListener('click', toggleMicMute);
+                pipSpeakerBtn?.addEventListener('click', toggleSpeakerMode);
+                doc.getElementById('pip-end')?.addEventListener('click', () => {
+                    closeFloatingPipWindow();
+                    endActiveCall();
+                });
+                win.addEventListener('pagehide', () => {
+                    pipWindow = null;
+                    pipTimerEl = null;
+                    pipStatusEl = null;
+                    pipMuteBtn = null;
+                    pipSpeakerBtn = null;
+                });
+                return;
+            } catch (_) {}
+        }
+
+        if (activeRemoteVideo && !activeRemoteVideo.hidden && typeof activeRemoteVideo.requestPictureInPicture === 'function') {
+            try {
+                await activeRemoteVideo.requestPictureInPicture();
+                return;
+            } catch (_) {}
+        }
+        setFeedback?.('Tu navegador no admite ventana flotante PiP; usa el icono de minimizar para seguir viendo la llamada en el sitio.', false);
+    }
 
     function markCallDismissed(uuid) {
         if (!uuid) return;
@@ -318,17 +488,17 @@ export function createPrivateChatCallsController({
 
     function updateVolumeBoost(val = currentVolumeBoost()) {
         const g = effectiveGainMultiplier(val);
-        const boostActive = g > 1.02 && usingWebAudioGain && voiceCtx?.state === 'running';
+        const webAudioActive = Boolean(usingWebAudioGain && voiceGainNode && voiceCtx?.state === 'running');
         if (voiceGainNode && voiceCtx) {
-            const extra = boostActive ? Math.max(0, g - 1) : 0;
-            try { voiceGainNode.gain.setTargetAtTime(extra, voiceCtx.currentTime, 0.02); } catch (_) { voiceGainNode.gain.value = extra; }
+            const targetWebGain = webAudioActive ? g : 0;
+            try { voiceGainNode.gain.setTargetAtTime(targetWebGain, voiceCtx.currentTime, 0.02); } catch (_) { voiceGainNode.gain.value = targetWebGain; }
         }
         if (activeRemoteAudio) {
-            activeRemoteAudio.muted = false;
-            activeRemoteAudio.volume = Math.max(0, Math.min(1, g));
+            activeRemoteAudio.muted = webAudioActive;
+            activeRemoteAudio.volume = webAudioActive ? 0 : Math.max(0, Math.min(1, g));
         }
         if (activeRemoteVideo) {
-            activeRemoteVideo.volume = Math.max(0, Math.min(1, g));
+            activeRemoteVideo.volume = webAudioActive ? 0 : Math.max(0, Math.min(1, g));
         }
     }
 
@@ -368,13 +538,20 @@ export function createPrivateChatCallsController({
                     const src = voiceCtx.createMediaStreamSource(audioOnlyStream);
                     const hp = voiceCtx.createBiquadFilter();
                     hp.type = 'highpass';
-                    hp.frequency.value = 80;
+                    hp.frequency.value = 75;
+                    const comp = voiceCtx.createDynamicsCompressor();
+                    comp.threshold.value = -20;
+                    comp.knee.value = 18;
+                    comp.ratio.value = 3.2;
+                    comp.attack.value = 0.004;
+                    comp.release.value = 0.16;
                     const gain = voiceCtx.createGain();
                     const mult = effectiveGainMultiplier();
-                    gain.gain.value = (voiceCtx.state === 'running' && mult > 1.02) ? Math.max(0, mult - 1) : 0;
+                    gain.gain.value = voiceCtx.state === 'running' ? mult : 0;
 
                     src.connect(hp);
-                    hp.connect(gain);
+                    hp.connect(comp);
+                    comp.connect(gain);
                     gain.connect(voiceCtx.destination);
 
                     voiceSourceNode = src;
@@ -386,7 +563,11 @@ export function createPrivateChatCallsController({
             }
 
             applyAudioOutputSink();
-            activeRemoteAudio.play().then(() => updateVolumeBoost()).catch(() => {});
+            activeRemoteAudio.play().then(() => {
+                if (voiceCtx && voiceCtx.state === 'suspended') {
+                    return voiceCtx.resume().catch(() => {});
+                }
+            }).finally(() => updateVolumeBoost()).catch(() => updateVolumeBoost());
         }
     }
 
@@ -410,6 +591,7 @@ export function createPrivateChatCallsController({
             if (activeTimerEl) activeTimerEl.textContent = label;
             if (miniTimerEl) miniTimerEl.textContent = label;
             if (roomCallTimerEl) roomCallTimerEl.textContent = label;
+            syncPipWindowContents();
         };
         tick();
         durationTimer = setInterval(tick, 500);
@@ -431,6 +613,11 @@ export function createPrivateChatCallsController({
         stopDurationTimer();
         stopSignalPolling();
         teardownVoicePipeline();
+        releaseWakeLock();
+        closeFloatingPipWindow();
+        if (document.pictureInPictureElement && typeof document.exitPictureInPicture === 'function') {
+            try { document.exitPictureInPicture(); } catch (_) {}
+        }
         pendingIceCandidates = [];
         makingOffer = false;
         ignoreOffer = false;
@@ -581,6 +768,18 @@ export function createPrivateChatCallsController({
                 roomCallSpeakerBtn.classList.toggle('is-speaker-on', isSpeakerOn);
                 roomCallSpeakerBtn.setAttribute('aria-pressed', isSpeakerOn ? 'true' : 'false');
             }
+            if (btnPip) {
+                const canPip = ('documentPictureInPicture' in window)
+                    || (isVideo && activeRemoteVideo && !activeRemoteVideo.hidden && 'requestPictureInPicture' in activeRemoteVideo);
+                btnPip.hidden = !canPip;
+            }
+            syncPipWindowContents();
+        }
+
+        if (hasCall) {
+            acquireWakeLock();
+        } else {
+            releaseWakeLock();
         }
 
         if (headerAudioCallBtn) {
@@ -1112,9 +1311,12 @@ export function createPrivateChatCallsController({
             if (prevUuid !== callData.call_uuid) {
                 startRingtone('incoming');
             }
+            notifyIncomingCallInOs(callData);
             syncCallUI();
             return;
         }
+
+        closeOsCallNotification(callData.call_uuid);
 
         // Llamada saliente que acaba de ser aceptada por el otro participante
         if (callData.status === 'accepted' && callData.is_caller && prevStatus === 'ringing') {
@@ -1184,6 +1386,25 @@ export function createPrivateChatCallsController({
     btnMinimize?.addEventListener('click', () => {
         isCallMinimized = true;
         syncCallUI();
+    });
+    btnPip?.addEventListener('click', openFloatingCallWindow);
+    document.addEventListener('visibilitychange', () => {
+        if (!document.hidden && (currentCall || isStartingCall)) {
+            acquireWakeLock();
+        }
+    });
+    window.addEventListener('carla-call-rejected', (ev) => {
+        const uuid = ev?.detail?.callUuid;
+        if (uuid) {
+            markCallDismissed(uuid);
+            closeOsCallNotification(uuid);
+        }
+        if (currentCall && (!uuid || currentCall.call_uuid === uuid)) {
+            currentCall = null;
+            cleanupCallMediaAndPeer();
+            syncCallUI();
+            onCallHistoryNeedsRefresh?.();
+        }
     });
     miniRestoreBtn?.addEventListener('click', () => {
         isCallMinimized = false;
@@ -1264,6 +1485,18 @@ export function createPrivateChatCallsController({
         applyCallState,
         startCall,
         acceptCallByUuid: async (uuid) => {
+            if (!uuid) return;
+            closeOsCallNotification(uuid);
+            if (!currentCall || currentCall.call_uuid !== uuid) {
+                try {
+                    const res = await fetch('/private-chat/calls/active', { headers: { 'Accept': 'application/json' } });
+                    if (res.ok) {
+                        const data = await res.json();
+                        if (Array.isArray(data.ice_servers)) iceServers = data.ice_servers;
+                        if (data.call) currentCall = data.call;
+                    }
+                } catch (_) {}
+            }
             if (currentCall && currentCall.call_uuid === uuid && currentCall.status === 'ringing' && currentCall.is_callee) {
                 await acceptIncomingCall();
             }

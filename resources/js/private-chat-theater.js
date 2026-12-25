@@ -1196,20 +1196,26 @@ export function createPrivateChatTheaterController({ getCsrf, getMyRole, setFeed
 
             const drift = wpAudioEl.currentTime - target;
             const absDrift = Math.abs(drift);
-            if (absDrift > 1.3) {
-                if (Date.now() - lastDriftCorrectionAt > 2800) {
+            if (musicSyncPillEl) {
+                const ms = Math.round(absDrift * 1000);
+                musicSyncPillEl.textContent = ms <= 80 ? `⚡ En vivo (±${ms}ms)` : `🔄 Sync (${ms}ms)`;
+            }
+
+            if (absDrift > 0.85) {
+                if (Date.now() - lastDriftCorrectionAt > 2000) {
                     lastDriftCorrectionAt = Date.now();
                     restoreRate();
-                    wpAudioProgrammaticSeek(target + (0.18 * base));
+                    wpAudioProgrammaticSeek(target + (0.08 * base));
                 }
                 return;
             }
-            if (absDrift > 0.14) {
-                applyWpAudioRate(base * (drift < 0 ? 1.07 : 0.93));
-            } else if (absDrift < 0.05) {
+            if (absDrift > 0.06) {
+                const nudge = absDrift > 0.35 ? 0.1 : 0.045;
+                applyWpAudioRate(base * (drift < 0 ? (1 + nudge) : (1 - nudge)));
+            } else if (absDrift < 0.04) {
                 restoreRate();
             }
-        }, 450);
+        }, 300);
     }
 
     function mountAudioWatchParty(url, theater, { force = false } = {}) {
@@ -1284,6 +1290,12 @@ export function createPrivateChatTheaterController({ getCsrf, getMyRole, setFeed
         if (isPlaying && wpAudioEl.paused) {
             suppressRemoteSyncEventsUntil = Math.max(suppressRemoteSyncEventsUntil, Date.now() + 1200);
             wpAudioEl.play().then(() => {
+                // Compensar el tiempo exacto de carga/buffer para que ambos arranquen al unísono de inmediato
+                const targetNow = sharedTargetPosition();
+                const dur = Number(wpAudioEl.duration || 0);
+                if (!(dur > 2 && targetNow >= dur - 0.8) && Math.abs((wpAudioEl.currentTime || 0) - targetNow) > 0.14) {
+                    wpAudioProgrammaticSeek(targetNow + 0.06);
+                }
                 syncAudioPlayerWidgets(true, wpAudioEl.currentTime, wpAudioEl.duration);
             }).catch(() => {
                 if (musicStatusEl) musicStatusEl.textContent = '🔇 Toca ▶ o 🔄 para activar sonido en tu dispositivo';
@@ -1945,12 +1957,47 @@ export function createPrivateChatTheaterController({ getCsrf, getMyRole, setFeed
         } catch (_) {}
     }
 
+    function tuneTheaterOpusSdp(sdp) {
+        if (!sdp || typeof sdp !== 'string') return sdp;
+        try {
+            const lines = sdp.split('\r\n');
+            const opusLine = lines.find((l) => /^a=rtpmap:\d+\s+opus\/48000/i.test(l));
+            if (!opusLine) return sdp;
+            const ptMatch = opusLine.match(/^a=rtpmap:(\d+)\s+opus/i);
+            if (!ptMatch) return sdp;
+            const fmtpPrefix = `a=fmtp:${ptMatch[1]} `;
+            return lines.map((line) => {
+                if (!line.startsWith(fmtpPrefix)) return line;
+                const raw = line.slice(fmtpPrefix.length).split(';').filter(Boolean);
+                const map = new Map();
+                raw.forEach((kv) => {
+                    const eq = kv.indexOf('=');
+                    if (eq > 0) map.set(kv.slice(0, eq).trim(), kv.slice(eq + 1).trim());
+                });
+                map.set('usedtx', '0');
+                map.set('useinbandfec', '1');
+                map.set('cbr', '1');
+                map.set('maxplaybackrate', '48000');
+                map.set('maxaveragebitrate', '128000');
+                return fmtpPrefix + Array.from(map.entries()).map(([k, v]) => `${k}=${v}`).join(';');
+            }).join('\r\n');
+        } catch (_) {
+            return sdp;
+        }
+    }
+
+    let rtcIceRestartTimer = null;
+
     function createPeerConnection(sessionToken, presenterMode) {
         cleanupRtcPeerOnly();
+        if (rtcIceRestartTimer) {
+            clearTimeout(rtcIceRestartTimer);
+            rtcIceRestartTimer = null;
+        }
         activeRtcSessionToken = sessionToken;
         hasJoinedRtcSession = true;
 
-        const pc = new RTCPeerConnection({ iceServers });
+        const pc = new RTCPeerConnection({ iceServers, iceCandidatePoolSize: 6 });
         peerConnection = pc;
 
         pc.onicecandidate = (ev) => {
@@ -1959,10 +2006,26 @@ export function createPrivateChatTheaterController({ getCsrf, getMyRole, setFeed
             }
         };
 
+        pc.oniceconnectionstatechange = () => {
+            const st = pc.iceConnectionState;
+            if ((st === 'failed' || st === 'disconnected') && isRtcPresenter && !rtcIceRestartTimer) {
+                rtcIceRestartTimer = setTimeout(async () => {
+                    rtcIceRestartTimer = null;
+                    if (!peerConnection || !isRtcPresenter || peerConnection.iceConnectionState === 'connected') return;
+                    try {
+                        const offer = await peerConnection.createOffer({ iceRestart: true });
+                        await peerConnection.setLocalDescription(new RTCSessionDescription({ type: offer.type, sdp: tuneTheaterOpusSdp(offer.sdp) }));
+                        await sendRtcSignal(sessionToken, 'offer', peerConnection.localDescription.toJSON());
+                    } catch (_) {}
+                }, 1400);
+            }
+        };
+
         pc.onconnectionstatechange = () => {
             const st = pc.connectionState;
             if (st === 'connected') {
-                setStatusLabel('🟢 En vivo · Conectado P2P');
+                if (rtcIceRestartTimer) { clearTimeout(rtcIceRestartTimer); rtcIceRestartTimer = null; }
+                setStatusLabel('🟢 En vivo · Conectado P2P HD');
             } else if (st === 'connecting') {
                 setStatusLabel('🟡 Conectando transmisión...');
             } else if (st === 'failed') {
@@ -2001,7 +2064,7 @@ export function createPrivateChatTheaterController({ getCsrf, getMyRole, setFeed
         stopSignalPolling();
         lastSignalId = 0;
 
-        signalPollTimer = setInterval(async () => {
+        const pollOnce = async () => {
             if (!activeRtcSessionToken || activeRtcSessionToken !== sessionToken) {
                 stopSignalPolling();
                 return;
@@ -2019,7 +2082,9 @@ export function createPrivateChatTheaterController({ getCsrf, getMyRole, setFeed
                     await handleIncomingSignal(sessionToken, sig);
                 }
             } catch (_) {}
-        }, 900);
+        };
+        pollOnce();
+        signalPollTimer = setInterval(pollOnce, 550);
     }
 
     async function handleIncomingSignal(sessionToken, sig) {
@@ -2035,6 +2100,15 @@ export function createPrivateChatTheaterController({ getCsrf, getMyRole, setFeed
 
         if (!peerConnection) return;
 
+        if (type === 'ready' && isRtcPresenter) {
+            try {
+                const offer = await peerConnection.createOffer({ iceRestart: Boolean(peerConnection.remoteDescription) });
+                await peerConnection.setLocalDescription(new RTCSessionDescription({ type: offer.type, sdp: tuneTheaterOpusSdp(offer.sdp) }));
+                await sendRtcSignal(sessionToken, 'offer', peerConnection.localDescription.toJSON());
+            } catch (_) {}
+            return;
+        }
+
         if (type === 'offer' && !isRtcPresenter && parsed) {
             await peerConnection.setRemoteDescription(new RTCSessionDescription(parsed));
             for (const cand of pendingIceCandidates) {
@@ -2043,7 +2117,7 @@ export function createPrivateChatTheaterController({ getCsrf, getMyRole, setFeed
             pendingIceCandidates = [];
 
             const answer = await peerConnection.createAnswer();
-            await peerConnection.setLocalDescription(answer);
+            await peerConnection.setLocalDescription(new RTCSessionDescription({ type: answer.type, sdp: tuneTheaterOpusSdp(answer.sdp) }));
             await sendRtcSignal(sessionToken, 'answer', peerConnection.localDescription.toJSON());
         } else if (type === 'answer' && isRtcPresenter && parsed) {
             await peerConnection.setRemoteDescription(new RTCSessionDescription(parsed));
@@ -2108,7 +2182,7 @@ export function createPrivateChatTheaterController({ getCsrf, getMyRole, setFeed
             if (rtcJoinBanner) rtcJoinBanner.hidden = true;
 
             const offer = await pc.createOffer();
-            await pc.setLocalDescription(offer);
+            await pc.setLocalDescription(new RTCSessionDescription({ type: offer.type, sdp: tuneTheaterOpusSdp(offer.sdp) }));
             await sendRtcSignal(token, 'offer', pc.localDescription.toJSON());
             startSignalPolling(token);
         } catch (_) {
@@ -2176,6 +2250,7 @@ export function createPrivateChatTheaterController({ getCsrf, getMyRole, setFeed
         await ensureIceServers();
         createPeerConnection(token, false);
         setStatusLabel('🟡 Conectando señal en vivo...');
+        await sendRtcSignal(token, 'ready', { ts: Date.now() });
         startSignalPolling(token);
     });
 

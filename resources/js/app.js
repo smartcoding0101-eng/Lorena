@@ -6468,6 +6468,21 @@ function initGardenPwaInstall() {
     if ('serviceWorker' in navigator) {
         navigator.serviceWorker.register('/sw.js').catch(() => {});
         navigator.serviceWorker.addEventListener('message', (event) => {
+            if (event.data?.type === 'CARLA_CHAT_REPLIED') {
+                window.dispatchEvent(new CustomEvent('carla-chat-replied', {
+                    detail: {
+                        messageId: event.data.messageId || null,
+                        body: event.data.body || '',
+                    },
+                }));
+                return;
+            }
+            if (event.data?.type === 'CARLA_CALL_REJECTED') {
+                window.dispatchEvent(new CustomEvent('carla-call-rejected', {
+                    detail: { callUuid: event.data.callUuid || null },
+                }));
+                return;
+            }
             if (event.data?.type === 'CARLA_OPEN_PRIVATE_CHAT') {
                 if (typeof showScreen === 'function') showScreen('inicio');
                 window.dispatchEvent(new CustomEvent('carla-open-private-chat', {

@@ -168,6 +168,8 @@ export function initPrivateChatSystem() {
     const liveAlertBody = document.getElementById('pchat-live-alert-body');
     const liveAlertOpenBtn = document.getElementById('pchat-live-alert-open');
     const liveAlertCloseBtn = document.getElementById('pchat-live-alert-close');
+    const liveReplyForm = document.getElementById('pchat-live-reply-form');
+    const liveReplyInput = document.getElementById('pchat-live-reply-input');
 
     let csrfToken = document.querySelector('meta[name="csrf-token"]')?.getAttribute('content') || '';
     let isPaired = openBtn.dataset.paired === '1';
@@ -178,6 +180,7 @@ export function initPrivateChatSystem() {
     let isMinimized = false;
     let lastUnreadCount = Number(headerUnread?.textContent || 0) || 0;
     let lastNotifiedUnreadMsgId = 0;
+    let lastAlertMessageId = null;
     let liveAlertHideTimer = null;
     const sentAudioObjectUrls = new Map();
     let messagesMap = new Map();
@@ -368,13 +371,16 @@ export function initPrivateChatSystem() {
 
     function showLiveMessageBanner(unreadMsg) {
         if (!liveMsgAlert || !unreadMsg) return;
+        lastAlertMessageId = unreadMsg.id || null;
         if (liveAlertTitle) liveAlertTitle.textContent = `💌 ${unreadMsg.sender_name || 'Chat Privado'}`;
         if (liveAlertBody) liveAlertBody.textContent = unreadMsg.preview || 'Nuevo mensaje';
         liveMsgAlert.hidden = false;
         clearTimeout(liveAlertHideTimer);
         liveAlertHideTimer = setTimeout(() => {
-            if (liveMsgAlert) liveMsgAlert.hidden = true;
-        }, 9000);
+            if (liveMsgAlert && document.activeElement !== liveReplyInput) {
+                liveMsgAlert.hidden = true;
+            }
+        }, 12000);
     }
 
     function showBackgroundOsNotification(unreadMsg) {
@@ -385,14 +391,23 @@ export function initPrivateChatSystem() {
             body: unreadMsg.preview || 'Nuevo mensaje en el chat privado',
             icon: '/icons/icon-192.png',
             badge: '/icons/icon-192.png',
-            tag: `pchat-msg-${unreadMsg.id}`,
+            tag: 'pchat-inbox',
             renotify: true,
+            vibrate: [220, 90, 220],
         };
         if ('serviceWorker' in navigator) {
             navigator.serviceWorker.ready.then((reg) => {
                 reg?.showNotification?.(title, {
                     ...opts,
-                    data: { open_private_chat: true, url: '/#inicio?open_private_chat=1' },
+                    actions: [
+                        { action: 'reply', type: 'text', title: '💬 Responder', placeholder: 'Escribe aquí para enviar...' },
+                        ...(unreadMsg.id ? [{ action: 'love', title: '❤️ Me encanta' }] : []),
+                    ],
+                    data: {
+                        open_private_chat: true,
+                        message_id: unreadMsg.id || null,
+                        url: '/#inicio?open_private_chat=1',
+                    },
                 }).catch(() => {});
             }).catch(() => {});
         } else {
@@ -402,6 +417,49 @@ export function initPrivateChatSystem() {
             } catch (_) {}
         }
     }
+
+    async function sendBannerQuickReply(rawText) {
+        const text = String(rawText || '').trim();
+        if (!text || !isPaired) return;
+        try {
+            const res = await fetch('/private-chat/messages', {
+                method: 'POST',
+                headers: {
+                    'Content-Type': 'application/json',
+                    'X-CSRF-TOKEN': getCsrf(),
+                    'Accept': 'application/json',
+                },
+                body: JSON.stringify({
+                    message_type: 'text',
+                    body: text,
+                    reply_to_id: lastAlertMessageId || null,
+                }),
+            });
+            if (res.ok) {
+                if (liveReplyInput) liveReplyInput.value = '';
+                if (liveAlertBody) liveAlertBody.textContent = `✓ Enviado: "${text.slice(0, 48)}"`;
+                syncUnreadBadgesUI(0);
+                clearTimeout(liveAlertHideTimer);
+                liveAlertHideTimer = setTimeout(() => {
+                    if (liveMsgAlert) liveMsgAlert.hidden = true;
+                }, 1600);
+                if (dialog.open) syncIncrementalMessages();
+            }
+        } catch (_) {}
+    }
+
+    liveReplyInput?.addEventListener('focus', () => {
+        clearTimeout(liveAlertHideTimer);
+    });
+    liveReplyForm?.addEventListener('submit', (e) => {
+        e.preventDefault();
+        sendBannerQuickReply(liveReplyInput?.value || '');
+    });
+    liveMsgAlert?.querySelectorAll('[data-live-reply]').forEach((chip) => {
+        chip.addEventListener('click', () => {
+            sendBannerQuickReply(chip.dataset.liveReply);
+        });
+    });
 
     liveAlertOpenBtn?.addEventListener('click', () => {
         if (liveMsgAlert) liveMsgAlert.hidden = true;
@@ -416,6 +474,11 @@ export function initPrivateChatSystem() {
         const increased = count > lastUnreadCount;
         lastUnreadCount = count;
         const badgeLabel = count > 99 ? '99+' : String(count);
+
+        if ('setAppBadge' in navigator && typeof navigator.setAppBadge === 'function') {
+            if (count > 0) navigator.setAppBadge(count).catch(() => {});
+            else navigator.clearAppBadge?.().catch(() => {});
+        }
 
         if (headerUnread) {
             headerUnread.textContent = badgeLabel;
@@ -2099,9 +2162,10 @@ export function initPrivateChatSystem() {
 
     function scheduleNextRoomPoll() {
         if (!roomPollingActive) return;
+        const hasLiveAudio = Boolean(theaterCtrl.isWatchPartyActive?.() || voiceCtrl?.isVoiceActive?.());
         const intervalMs = document.hidden
-            ? 9000
-            : (theaterCtrl.isWatchPartyActive?.() ? 1150 : 2400);
+            ? (hasLiveAudio ? 2200 : 9000)
+            : (hasLiveAudio ? 1150 : 2400);
         pollTimer = setTimeout(async () => {
             if (!roomPollingActive) return;
             await syncIncrementalMessages();
@@ -3344,8 +3408,38 @@ export function initPrivateChatSystem() {
         }, delayMs);
     }
 
+    function sendFocusLostKeepalive() {
+        if (!isPaired) return;
+        try {
+            fetch('/private-chat/typing', {
+                method: 'POST',
+                keepalive: true,
+                headers: {
+                    'Content-Type': 'application/json',
+                    'X-CSRF-TOKEN': getCsrf(),
+                    'Accept': 'application/json',
+                },
+                body: JSON.stringify({ is_typing: false, mode: 'text', chat_focused: false }),
+            }).catch(() => {});
+        } catch (_) {}
+    }
+
+    window.addEventListener('pagehide', () => {
+        if (dialog.open && isPaired) sendFocusLostKeepalive();
+    });
+
+    window.addEventListener('carla-chat-replied', () => {
+        syncUnreadBadgesUI(0);
+        if (dialog.open && isPaired) {
+            syncIncrementalMessages();
+        } else {
+            refreshBackgroundChatStatus();
+        }
+    });
+
     document.addEventListener('visibilitychange', () => {
         if (document.hidden) {
+            if (dialog.open && isPaired) sendFocusLostKeepalive();
             stopSseStream();
             stopBackgroundSse();
         } else if (!dialog.open) {
@@ -3355,6 +3449,7 @@ export function initPrivateChatSystem() {
             startSseStream();
             sendTypingHeartbeat(false, 'text', true);
             syncIncrementalMessages();
+            voiceCtrl?.triggerSignalSync?.();
             if (theaterCtrl?.isWatchPartyActive?.()) {
                 theaterCtrl.forceResyncFromServer?.();
             }

@@ -27,7 +27,7 @@
     "src": "resources/images/floral-puzzle.svg"
   },
   "resources/js/app.js": {
-    "file": "assets/app-BHdXaEZJ.js",
+    "file": "assets/app-KAl6aKvo.js",
     "name": "app",
     "src": "resources/js/app.js",
     "isEntry": true,
@@ -47,11 +47,11 @@
       "resources/js/sultana-platformer.js"
     ],
     "css": [
-      "assets/app-BSap1Juo.css"
+      "assets/app-CvppADNV.css"
     ]
   },
   "resources/js/private-chat-games-3d.js": {
-    "file": "assets/private-chat-games-3d-BcQMvQe1.js",
+    "file": "assets/private-chat-games-3d-BUDgesg3.js",
     "name": "private-chat-games-3d",
     "src": "resources/js/private-chat-games-3d.js",
     "isDynamicEntry": true,
@@ -65,7 +65,7 @@
     ]
   },
   "resources/js/private-chat-games-scenes-3d.js": {
-    "file": "assets/private-chat-games-scenes-3d-DQid9c9D.js",
+    "file": "assets/private-chat-games-scenes-3d-D9LT7to3.js",
     "name": "private-chat-games-scenes-3d",
     "src": "resources/js/private-chat-games-scenes-3d.js",
     "isDynamicEntry": true,

@@ -1190,7 +1190,7 @@ class PrivateChatController extends Controller
         $focusChanged = false;
         if ($chatFocused !== null && $hasChatOpenCol && $existing) {
             $currentlyFocused = $existing->chat_open_until !== null && $existing->chat_open_until->isFuture();
-            $needsRefreshSoon = $chatFocused && (! $existing->chat_open_until || $existing->chat_open_until->lt(now()->addSeconds(7)));
+            $needsRefreshSoon = $chatFocused && (! $existing->chat_open_until || $existing->chat_open_until->lt(now()->addSeconds(4)));
             $focusChanged = ($currentlyFocused !== $chatFocused) || $needsRefreshSoon;
         }
 
@@ -1218,7 +1218,7 @@ class PrivateChatController extends Controller
         }
 
         if ($chatFocused !== null && $hasChatOpenCol) {
-            $attrs['chat_open_until'] = $chatFocused ? now()->addSeconds(15) : null;
+            $attrs['chat_open_until'] = $chatFocused ? now()->addSeconds(8) : null;
         }
 
         PrivateChatPresence::query()->updateOrCreate(['role' => $role], $attrs);
