@@ -7,7 +7,9 @@ use App\Models\PrivateChatMessage;
 use App\Services\WebPushNotificationService;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
+use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Schema;
 use Illuminate\Support\Str;
 
@@ -18,6 +20,42 @@ class PrivateChatGameController extends Controller
     private const LUDO_SAFE_SQUARES = [0, 8, 13, 21, 26, 34, 39, 47];
 
     private const MEMORY_ICONS = ['🌹', '💍', '🍫', '🌙', '💌', '🎵', '🥂', '🦋'];
+
+    private const BIBLE_50X50_BANK = [
+        // Nivel 1: Fácil (1..5)
+        ['tier' => 1, 'q' => '¿Cuántos libros tiene la Biblia protestante en total?', 'options' => ['66 libros', '73 libros', '52 libros', '80 libros'], 'answer' => 0, 'ref' => '39 AT + 27 NT'],
+        ['tier' => 1, 'q' => '¿Quién construyó el arca antes del diluvio universal?', 'options' => ['Moisés', 'Abraham', 'Noé', 'David'], 'answer' => 2, 'ref' => 'Génesis 6:14'],
+        ['tier' => 1, 'q' => '¿En qué ciudad nació Jesús?', 'options' => ['Nazaret', 'Jerusalén', 'Belén', 'Capernaúm'], 'answer' => 2, 'ref' => 'Mateo 2:1'],
+        ['tier' => 1, 'q' => '¿Con qué arma derrotó David al gigante Goliat?', 'options' => ['Una lanza', 'Una honda y una piedra', 'Una espada de hierro', 'Un arco'], 'answer' => 1, 'ref' => '1 Samuel 17:49'],
+        ['tier' => 1, 'q' => '¿Cuántos días y noches estuvo Jesús en el desierto ayunando?', 'options' => ['7 días', '21 días', '40 días', '70 días'], 'answer' => 2, 'ref' => 'Mateo 4:2'],
+        ['tier' => 1, 'q' => '¿Quién fue tragado por un gran pez al huir de Dios?', 'options' => ['Jonás', 'Daniel', 'Elías', 'Pedro'], 'answer' => 0, 'ref' => 'Jonás 1:17'],
+        ['tier' => 1, 'q' => '¿Cuál fue el primer milagro público de Jesús?', 'options' => ['Caminar sobre el agua', 'Convertir el agua en vino', 'Sanar a un ciego', 'Multiplicar panes'], 'answer' => 1, 'ref' => 'Juan 2:1-11'],
+        ['tier' => 1, 'q' => '¿Cuántos mandamientos recibió Moisés en el Monte Sinaí?', 'options' => ['7 mandamientos', '10 mandamientos', '12 mandamientos', '15 mandamientos'], 'answer' => 1, 'ref' => 'Éxodo 20:1-17'],
+        ['tier' => 1, 'q' => '¿Quién negó a Jesús tres veces antes de que cantara el gallo?', 'options' => ['Judas', 'Tomás', 'Juan', 'Pedro'], 'answer' => 3, 'ref' => 'Lucas 22:61'],
+        ['tier' => 1, 'q' => '¿Quién fue lanzado al foso de los leones por seguir orando?', 'options' => ['José', 'Daniel', 'Jeremías', 'Samuel'], 'answer' => 1, 'ref' => 'Daniel 6:16'],
+        // Nivel 2: Intermedio (6..10)
+        ['tier' => 2, 'q' => '¿Cuál es el capítulo más largo de toda la Biblia?', 'options' => ['Salmo 23', 'Isaías 53', 'Salmo 119', 'Génesis 1'], 'answer' => 2, 'ref' => 'Salmos 119 (176 vers.)'],
+        ['tier' => 2, 'q' => '¿Qué profeta fue alimentado por cuervos junto al arroyo de Querit?', 'options' => ['Eliseo', 'Elías', 'Isaías', 'Oseas'], 'answer' => 1, 'ref' => '1 Reyes 17:5-6'],
+        ['tier' => 2, 'q' => '¿Quién vio en sueños una escalera que llegaba hasta el cielo con ángeles?', 'options' => ['Isaac', 'Jacob', 'José', 'Abraham'], 'answer' => 1, 'ref' => 'Génesis 28:12'],
+        ['tier' => 2, 'q' => '¿Cuál es el versículo más corto de la Biblia en español?', 'options' => ['Dios es amor', 'Orad sin cesar', 'Jesús lloró', 'Todo lo puedo'], 'answer' => 2, 'ref' => 'Juan 11:35'],
+        ['tier' => 2, 'q' => '¿Quién fue elegido como apóstol para reemplazar a Judas Iscariote?', 'options' => ['Bernabé', 'Silas', 'Matías', 'Esteban'], 'answer' => 2, 'ref' => 'Hechos 1:26'],
+        ['tier' => 2, 'q' => '¿Qué mujer se convirtió en reina de Persia y salvó a su pueblo?', 'options' => ['Rut', 'Ester', 'Débora', 'Raquel'], 'answer' => 1, 'ref' => 'Ester 2:17'],
+        ['tier' => 2, 'q' => '¿Qué libro de la Biblia NO menciona directamente la palabra «Dios»?', 'options' => ['Rut', 'Ester', 'Eclesiastés', 'Filemón'], 'answer' => 1, 'ref' => 'Libro de Ester'],
+        ['tier' => 2, 'q' => '¿Cuántas piedras lisas recogió David del arroyo antes de enfrentar a Goliat?', 'options' => ['3 piedras', '5 piedras', '7 piedras', '12 piedras'], 'answer' => 1, 'ref' => '1 Samuel 17:40'],
+        ['tier' => 2, 'q' => '¿En qué idioma original se escribió casi todo el Nuevo Testamento?', 'options' => ['Latín', 'Hebreo', 'Griego koiné', 'Arameo'], 'answer' => 2, 'ref' => 'Griego koiné'],
+        ['tier' => 2, 'q' => '¿Cuál era el oficio de Lucas, autor del Evangelio y Hechos?', 'options' => ['Pescador', 'Médico', 'Recaudador', 'Carpintero'], 'answer' => 1, 'ref' => 'Colosenses 4:14'],
+        // Nivel 3: Difícil (11..15)
+        ['tier' => 3, 'q' => '¿En qué isla recibió el apóstol Juan la revelación del Apocalipsis?', 'options' => ['Chipre', 'Malta', 'Creta', 'Patmos'], 'answer' => 3, 'ref' => 'Apocalipsis 1:9'],
+        ['tier' => 3, 'q' => '¿Quién fue el hombre que vivió más años según el libro de Génesis (969 años)?', 'options' => ['Enoc', 'Matusalén', 'Lamec', 'Jared'], 'answer' => 1, 'ref' => 'Génesis 5:27'],
+        ['tier' => 3, 'q' => '¿Qué nombre le puso el faraón a José en Egipto?', 'options' => ['Zafnat-panea', 'Belsasar', 'Abimelec', 'Melquisedec'], 'answer' => 0, 'ref' => 'Génesis 41:45'],
+        ['tier' => 3, 'q' => '¿Qué libro del Nuevo Testamento tiene menos versículos en total?', 'options' => ['Judas', 'Filemón', '2 de Juan', '3 de Juan'], 'answer' => 2, 'ref' => '2 Juan (13 versículos)'],
+        ['tier' => 3, 'q' => '¿Cuántos días llevó muerto Lázaro antes de que Jesús lo resucitara?', 'options' => ['2 días', '3 días', '4 días', '7 días'], 'answer' => 2, 'ref' => 'Juan 11:39'],
+        ['tier' => 3, 'q' => '¿Qué profeta pidió que el sol y la luna se detuvieran en batalla?', 'options' => ['Gedeón', 'Josué', 'Sansón', 'Barac'], 'answer' => 1, 'ref' => 'Josué 10:12-13'],
+        ['tier' => 3, 'q' => '¿Cómo se llamaba la joven esclava que abrió la puerta cuando Pedro salió de prisión?', 'options' => ['Lidia', 'Febe', 'Rode', 'Priscila'], 'answer' => 2, 'ref' => 'Hechos 12:13'],
+        ['tier' => 3, 'q' => '¿Qué rey de Judá comenzó a reinar teniendo apenas 8 años de edad?', 'options' => ['Josías', 'Ezequías', 'Manasés', 'Salomón'], 'answer' => 0, 'ref' => '2 Reyes 22:1'],
+        ['tier' => 3, 'q' => '¿En qué monte descansó el arca de Noé cuando bajaron las aguas?', 'options' => ['Monte Horeb', 'Monte Carmelo', 'Montes de Ararat', 'Monte Nebo'], 'answer' => 2, 'ref' => 'Génesis 8:4'],
+        ['tier' => 3, 'q' => '¿Quién es el autor humano al que se atribuyen la mayoría de los Proverbios?', 'options' => ['David', 'Salomón', 'Asaf', 'Isaías'], 'answer' => 1, 'ref' => 'Proverbios 1:1'],
+    ];
 
     private const RIDDLE_BANK = [
         ['word' => 'BESO', 'hint' => 'Se da sin perder nada y dice te quiero sin palabras'],
@@ -195,20 +233,66 @@ class PrivateChatGameController extends Controller
             $state['revealed'] = $bothAnswered;
         }
 
-        if ($type === 'battleship') {
-            $other = $viewerRole === 'admin' ? 'guest' : 'admin';
-            $enemyFleet = is_array($state['ships'][$other] ?? null) ? $state['ships'][$other] : [];
-            if ($isActive) {
-                $sunkIds = $state['sunk'][$viewerRole] ?? [];
-                $state['sunk_enemy_ships'] = array_values(array_filter(
-                    $enemyFleet,
-                    fn ($s) => in_array($s['id'] ?? '', $sunkIds, true)
-                ));
-                if (isset($state['ships'][$other])) {
-                    unset($state['ships'][$other]);
+        if ($type === 'song_guess') {
+            $phase = $state['phase'] ?? 'picking';
+            $picker = $state['picker_role'] ?? 'admin';
+            $rawLines = is_array($state['lyrics_lines'] ?? null) ? $state['lyrics_lines'] : [];
+            $shown = (int) ($state['lines_shown'] ?? 6);
+            if ($isActive && $viewerRole !== $picker && $phase === 'guessing') {
+                $title = (string) ($state['track_name'] ?? '');
+                $maskedLines = self::maskSongTitleInLines($rawLines, $title);
+                $state['visible_lines'] = array_slice($maskedLines, 0, max(4, $shown));
+                $state['total_lines'] = count($maskedLines);
+                unset($state['track_name'], $state['lyrics_lines']);
+                if (empty($state['artist_revealed'])) {
+                    unset($state['artist_name']);
                 }
             } else {
-                $state['sunk_enemy_ships'] = array_values($enemyFleet);
+                $state['visible_lines'] = $phase === 'picking'
+                    ? []
+                    : ($isActive ? array_slice($rawLines, 0, max(4, $shown)) : $rawLines);
+                $state['total_lines'] = count($rawLines);
+                unset($state['lyrics_lines']);
+            }
+        }
+
+        if ($type === 'bible_50x50' && $isActive) {
+            if (isset($state['current']) && is_array($state['current'])) {
+                unset($state['current']['answer']);
+                if (empty($state['verse_revealed'])) {
+                    unset($state['current']['ref']);
+                }
+            }
+        }
+
+        if ($type === 'personal_quiz') {
+            $other = $viewerRole === 'admin' ? 'guest' : 'admin';
+            $phase = $state['phase'] ?? 'writing';
+            $decks = is_array($state['decks'] ?? null) ? $state['decks'] : ['admin' => [], 'guest' => []];
+            $answers = is_array($state['answers'] ?? null) ? $state['answers'] : ['admin' => [], 'guest' => []];
+            $state['my_deck_count'] = count($decks[$viewerRole] ?? []);
+            $state['peer_deck_ready'] = count($decks[$other] ?? []) >= 5;
+
+            if ($isActive && $phase === 'writing') {
+                $state['decks'] = [
+                    $viewerRole => $decks[$viewerRole] ?? [],
+                    $other => [],
+                ];
+            } elseif ($isActive && $phase === 'answering') {
+                $peerDeck = is_array($decks[$other] ?? null) ? $decks[$other] : [];
+                $myAns = is_array($answers[$viewerRole] ?? null) ? $answers[$viewerRole] : [];
+                $safePeerDeck = [];
+                foreach ($peerDeck as $idx => $item) {
+                    $answeredAlready = array_key_exists((int) $idx, $myAns);
+                    $safePeerDeck[$idx] = [
+                        'q' => $item['q'] ?? '',
+                        'a' => $answeredAlready ? ($item['a'] ?? '') : null,
+                    ];
+                }
+                $state['decks'] = [
+                    $viewerRole => $decks[$viewerRole] ?? [],
+                    $other => $safePeerDeck,
+                ];
             }
         }
 
@@ -276,7 +360,7 @@ class PrivateChatGameController extends Controller
         }
 
         $validated = $request->validate([
-            'game_type' => ['required', 'string', 'in:ludo,maze,riddle,connect4,draw,truth_or_dare,battleship,memory,penalties'],
+            'game_type' => ['required', 'string', 'in:ludo,maze,riddle,connect4,draw,truth_or_dare,song_guess,bible_50x50,personal_quiz,memory,penalties'],
             'submode' => ['nullable', 'string', 'max:40'],
             'custom_secret' => ['nullable', 'string', 'max:40'],
             'custom_hint' => ['nullable', 'string', 'max:180'],
@@ -346,7 +430,7 @@ class PrivateChatGameController extends Controller
             $g = PrivateChatGame::singleton();
             $g = PrivateChatGame::query()->where('id', $g->id)->lockForUpdate()->first() ?: $g;
 
-            if ($g->status !== 'active' && ! in_array($op, ['next_card', 'new_round'], true)) {
+            if ($g->status !== 'active' && ! in_array($op, ['next_card', 'new_round', 'next_turn'], true)) {
                 return ['error' => 'La partida actual ya terminó.', 'status' => 422, 'game' => $g];
             }
 
@@ -357,7 +441,9 @@ class PrivateChatGameController extends Controller
                 'connect4' => self::handleConnect4Action($g, $myRole, $paired['name'], $op, $payload),
                 'draw' => self::handleDrawAction($g, $myRole, $paired['name'], $op, $payload),
                 'truth_or_dare' => self::handleTruthOrDareAction($g, $myRole, $paired['name'], $op, $payload),
-                'battleship' => self::handleBattleshipAction($g, $myRole, $paired['name'], $op, $payload),
+                'song_guess' => self::handleSongGuessAction($g, $myRole, $paired['name'], $op, $payload),
+                'bible_50x50' => self::handleBible50x50Action($g, $myRole, $paired['name'], $op, $payload),
+                'personal_quiz' => self::handlePersonalQuizAction($g, $myRole, $paired['name'], $op, $payload),
                 'memory' => self::handleMemoryAction($g, $myRole, $paired['name'], $op, $payload),
                 'penalties' => self::handlePenaltiesAction($g, $myRole, $paired['name'], $op, $payload),
                 default => ['error' => 'Tipo de juego no válido.', 'status' => 422, 'game' => $g],
@@ -594,21 +680,55 @@ class PrivateChatGameController extends Controller
                     '💌 Nueva carta en pareja: ' . $card['kind'],
                 ];
             })(),
-            'battleship' => [
+            'song_guess' => [
                 $hostRole,
                 [
-                    'size' => 6,
-                    'ships' => [
-                        'admin' => self::generateBattleshipFleet(6),
-                        'guest' => self::generateBattleshipFleet(6),
-                    ],
-                    'shots' => ['admin' => [], 'guest' => []],
-                    'hits' => ['admin' => [], 'guest' => []],
-                    'sunk' => ['admin' => [], 'guest' => []],
-                    'last_shot' => null,
-                    'shot_seq' => 0,
+                    'phase' => 'picking',
+                    'picker_role' => $hostRole,
+                    'guesser_role' => $hostRole === 'admin' ? 'guest' : 'admin',
+                    'track_name' => '',
+                    'artist_name' => '',
+                    'lyrics_lines' => [],
+                    'lines_shown' => 6,
+                    'artist_revealed' => false,
+                    'masked_title' => '',
+                    'wrong_guesses' => [],
+                    'max_attempts' => 5,
+                    'round' => 1,
                 ],
-                '⚓ Batalla Naval 3D iniciada · Turno de ' . $hostName,
+                '🎵 Adivina la Canción · ' . $hostName . ' está buscando una canción',
+            ],
+            'bible_50x50' => (function () use ($hostRole, $hostName) {
+                [$qIdx, $qItem] = self::pickBibleQuestion(1, []);
+
+                return [
+                    $hostRole,
+                    [
+                        'step' => 1,
+                        'total_steps' => 15,
+                        'used_indices' => $qIdx !== null ? [$qIdx] : [],
+                        'current' => $qItem,
+                        'eliminated' => [],
+                        'verse_revealed' => false,
+                        'lives' => ['admin' => 2, 'guest' => 2],
+                        'correct_counts' => ['admin' => 0, 'guest' => 0],
+                        'lifelines' => [
+                            'admin' => ['fifty_fifty' => true, 'verse' => true, 'swap' => true],
+                            'guest' => ['fifty_fifty' => true, 'verse' => true, 'swap' => true],
+                        ],
+                        'last_result' => null,
+                    ],
+                    '📖 Pregunta Bíblica 50x50 · Nivel 1/15 · Turno de ' . $hostName,
+                ];
+            })(),
+            'personal_quiz' => [
+                'both',
+                [
+                    'phase' => 'writing',
+                    'decks' => ['admin' => [], 'guest' => []],
+                    'answers' => ['admin' => [], 'guest' => []],
+                ],
+                '💞 5 Preguntas Personales · Cada uno escribe sus 5 preguntas en secreto',
             ],
             'memory' => (function () use ($hostRole, $hostName) {
                 $deck = array_merge(self::MEMORY_ICONS, self::MEMORY_ICONS);
@@ -1459,140 +1579,443 @@ class PrivateChatGameController extends Controller
         return ['error' => 'Acción inválida.', 'status' => 422, 'game' => $g];
     }
 
-    // ── 7. BATALLA NAVAL 3D (FLOTA 6×6) ──────────────────────────────────────
-    private static function generateBattleshipFleet(int $size = 6): array
+    // ── 7. ADIVINA LA CANCIÓN (BUSCADOR LRCLIB + LETRA POR TURNOS) ───────────
+    public function searchSongs(Request $request): JsonResponse
     {
-        $sizes = [3, 2, 2, 1];
-        $occupied = [];
-        $fleet = [];
+        $paired = PrivateChatController::resolvePairedSession($request);
+        if (! $paired) {
+            return $this->unpairedResponse();
+        }
 
-        foreach ($sizes as $idx => $len) {
-            $placed = false;
-            for ($attempt = 0; $attempt < 120; $attempt++) {
-                $horiz = random_int(0, 1) === 1;
-                $r = random_int(0, $horiz ? $size - 1 : $size - $len);
-                $c = random_int(0, $horiz ? $size - $len : $size - 1);
-                $cells = [];
-                $ok = true;
-                for ($k = 0; $k < $len; $k++) {
-                    $cell = ($r + ($horiz ? 0 : $k)) * $size + ($c + ($horiz ? $k : 0));
-                    if (in_array($cell, $occupied, true)) {
-                        $ok = false;
-                        break;
+        $validated = $request->validate([
+            'q' => ['required', 'string', 'min:2', 'max:100'],
+        ]);
+
+        $query = trim($validated['q']);
+        $cacheKey = 'lrc_search_v1_' . sha1(mb_strtolower($query));
+        $results = app()->runningUnitTests() ? null : Cache::get($cacheKey);
+
+        if (! is_array($results)) {
+            $results = [];
+            try {
+                $res = Http::withHeaders([
+                    'User-Agent' => 'ElJardinDeCarlaLorena/1.0 (https://carlalorenahv.com)',
+                    'Lrclib-Client' => 'ElJardinDeCarlaLorena/1.0',
+                    'Accept' => 'application/json',
+                ])->timeout(6)->get('https://lrclib.net/api/search', [
+                    'q' => $query,
+                ]);
+
+                if ($res->successful() && is_array($res->json())) {
+                    $seen = [];
+                    foreach ($res->json() as $item) {
+                        if (! empty($item['instrumental'])) {
+                            continue;
+                        }
+                        $plain = trim((string) ($item['plainLyrics'] ?? ''));
+                        $track = trim((string) ($item['trackName'] ?? ''));
+                        $artist = trim((string) ($item['artistName'] ?? ''));
+                        if ($plain === '' || $track === '') {
+                            continue;
+                        }
+                        $sig = mb_strtolower($track . '|' . $artist);
+                        if (isset($seen[$sig])) {
+                            continue;
+                        }
+                        $seen[$sig] = true;
+
+                        $lines = array_values(array_filter(
+                            array_map('trim', preg_split('/\r\n|\r|\n/', $plain) ?: []),
+                            fn ($l) => $l !== '' && ! str_starts_with($l, '[')
+                        ));
+                        if (count($lines) < 3) {
+                            continue;
+                        }
+                        $results[] = [
+                            'id' => (int) ($item['id'] ?? 0),
+                            'track_name' => Str::limit($track, 120, ''),
+                            'artist_name' => Str::limit($artist ?: 'Artista', 100, ''),
+                            'album_name' => Str::limit((string) ($item['albumName'] ?? ''), 100, ''),
+                            'duration' => (int) ($item['duration'] ?? 0),
+                            'lines' => array_slice($lines, 0, 28),
+                        ];
+                        if (count($results) >= 10) {
+                            break;
+                        }
                     }
-                    $cells[] = $cell;
                 }
-                if ($ok) {
-                    foreach ($cells as $cell) {
-                        $occupied[] = $cell;
-                    }
-                    $fleet[] = [
-                        'id' => 'ship_' . ($idx + 1),
-                        'size' => $len,
-                        'cells' => $cells,
-                    ];
-                    $placed = true;
-                    break;
-                }
+            } catch (\Throwable) {
             }
-            if (! $placed) {
-                for ($cell = 0; $cell < $size * $size; $cell++) {
-                    if (! in_array($cell, $occupied, true)) {
-                        $occupied[] = $cell;
-                        $fleet[] = ['id' => 'ship_' . ($idx + 1), 'size' => 1, 'cells' => [$cell]];
-                        break;
-                    }
-                }
+
+            if (! empty($results) && ! app()->runningUnitTests()) {
+                Cache::put($cacheKey, $results, now()->addMinutes(15));
             }
         }
 
-        return $fleet;
+        return response()->json([
+            'success' => true,
+            'results' => $results,
+        ]);
     }
 
-    private static function handleBattleshipAction(PrivateChatGame $g, string $role, string $name, string $op, array $payload): array
+    private static function normalizeSongTitle(string $raw): string
+    {
+        $clean = preg_replace('/\s*[\(\[].*?[\)\]]\s*/u', ' ', trim($raw)) ?? $raw;
+        $clean = mb_strtolower($clean, 'UTF-8');
+        $clean = strtr($clean, [
+            'á' => 'a', 'é' => 'e', 'í' => 'i', 'ó' => 'o', 'ú' => 'u', 'ü' => 'u', 'ñ' => 'n',
+        ]);
+        $clean = preg_replace('/[^a-z0-9\s]/u', ' ', $clean) ?? $clean;
+
+        return trim(preg_replace('/\s+/', ' ', $clean) ?? '');
+    }
+
+    private static function maskSongTitleInLines(array $lines, string $title): array
+    {
+        $cleanTitle = trim(preg_replace('/\s*[\(\[].*?[\)\]]\s*/u', '', $title) ?? $title);
+        if (mb_strlen($cleanTitle, 'UTF-8') < 3) {
+            return $lines;
+        }
+        $pattern = '/' . preg_quote($cleanTitle, '/') . '/iu';
+
+        return array_map(fn ($line) => preg_replace($pattern, '█████', (string) $line) ?? (string) $line, $lines);
+    }
+
+    private static function buildTitleHintMask(string $title): string
+    {
+        $words = preg_split('/\s+/', trim($title)) ?: [];
+        $masked = array_map(function ($w) {
+            $len = mb_strlen($w, 'UTF-8');
+            if ($len <= 1) {
+                return $w;
+            }
+            $first = mb_substr($w, 0, 1, 'UTF-8');
+            return $first . str_repeat(' _', $len - 1);
+        }, $words);
+
+        return implode('   ', $masked);
+    }
+
+    private static function handleSongGuessAction(PrivateChatGame $g, string $role, string $name, string $op, array $payload): array
     {
         $state = is_array($g->state_json) ? $g->state_json : [];
-        $size = (int) ($state['size'] ?? 6);
-        $peer = $role === 'admin' ? 'guest' : 'admin';
+        $phase = $state['phase'] ?? 'picking';
+        $picker = $state['picker_role'] ?? 'admin';
+        $guesser = $state['guesser_role'] ?? ($picker === 'admin' ? 'guest' : 'admin');
 
-        if ($op === 'shuffle') {
-            $shotsAdmin = $state['shots']['admin'] ?? [];
-            $shotsGuest = $state['shots']['guest'] ?? [];
-            if (! empty($shotsAdmin) || ! empty($shotsGuest)) {
-                return ['error' => 'Ya comenzó la batalla; no puedes mover barcos.', 'status' => 422, 'game' => $g];
-            }
-            $state['ships'][$role] = self::generateBattleshipFleet($size);
+        if ($op === 'next_turn') {
+            $nextPicker = $guesser;
+            $nextGuesser = $picker;
+            $nextName = $nextPicker === 'admin' ? 'Admin' : 'Invitado';
+            $state = [
+                'phase' => 'picking',
+                'picker_role' => $nextPicker,
+                'guesser_role' => $nextGuesser,
+                'track_name' => '',
+                'artist_name' => '',
+                'lyrics_lines' => [],
+                'lines_shown' => 6,
+                'artist_revealed' => false,
+                'masked_title' => '',
+                'wrong_guesses' => [],
+                'max_attempts' => 5,
+                'round' => (int) ($state['round'] ?? 1) + 1,
+            ];
+            $label = "🎵 Ronda #{$state['round']} · Turno de {$nextName} para buscar canción";
             $g->forceFill([
+                'status' => 'active',
+                'turn_role' => $nextPicker,
+                'winner_role' => null,
                 'state_json' => $state,
-                'last_action_label' => "⚓ {$name} reorganizó su flota",
+                'last_action_label' => $label,
                 'version' => (int) $g->version + 1,
             ])->save();
 
             return ['game' => $g->fresh()];
         }
 
-        if ($op !== 'fire') {
-            return ['error' => 'Acción inválida en Batalla Naval.', 'status' => 422, 'game' => $g];
-        }
-        if ($g->turn_role !== $role) {
-            return ['error' => 'Es el turno de disparo de tu pareja.', 'status' => 422, 'game' => $g];
-        }
-
-        $cell = (int) ($payload['cell'] ?? -1);
-        if ($cell < 0 || $cell >= $size * $size) {
-            return ['error' => 'Coordenada fuera del mar.', 'status' => 422, 'game' => $g];
-        }
-
-        $shots = array_values(array_map('intval', $state['shots'][$role] ?? []));
-        if (in_array($cell, $shots, true)) {
-            return ['error' => 'Ya disparaste a esa casilla.', 'status' => 422, 'game' => $g];
-        }
-
-        $shots[] = $cell;
-        $state['shots'][$role] = $shots;
-        $hits = array_values(array_map('intval', $state['hits'][$role] ?? []));
-        $sunkIds = array_values($state['sunk'][$role] ?? []);
-        $enemyFleet = is_array($state['ships'][$peer] ?? null) ? $state['ships'][$peer] : [];
-
-        $isHit = false;
-        $sunkSize = null;
-        $totalEnemyCells = 0;
-
-        foreach ($enemyFleet as $ship) {
-            $shipCells = array_map('intval', $ship['cells'] ?? []);
-            $totalEnemyCells += count($shipCells);
-            if (in_array($cell, $shipCells, true)) {
-                $isHit = true;
-                if (! in_array($cell, $hits, true)) {
-                    $hits[] = $cell;
-                }
-                $allHit = ! empty($shipCells) && collect($shipCells)->every(fn ($c) => in_array($c, $hits, true));
-                if ($allHit && ! in_array($ship['id'], $sunkIds, true)) {
-                    $sunkIds[] = $ship['id'];
-                    $sunkSize = count($shipCells);
-                }
+        if ($op === 'pick_song') {
+            if ($phase !== 'picking' || $role !== $picker) {
+                return ['error' => 'Aún no es tu turno de elegir canción.', 'status' => 422, 'game' => $g];
             }
+            $trackName = trim(strip_tags((string) ($payload['track_name'] ?? '')));
+            $artistName = trim(strip_tags((string) ($payload['artist_name'] ?? 'Artista')));
+            $rawLines = is_array($payload['lines'] ?? null) ? $payload['lines'] : [];
+            $lines = array_values(array_filter(
+                array_map(fn ($l) => trim(strip_tags((string) $l)), array_slice($rawLines, 0, 28)),
+                fn ($l) => $l !== ''
+            ));
+            if ($trackName === '' || count($lines) < 2) {
+                return ['error' => 'Selecciona una canción que tenga letra visible.', 'status' => 422, 'game' => $g];
+            }
+
+            $state['phase'] = 'guessing';
+            $state['track_name'] = Str::limit($trackName, 120, '');
+            $state['artist_name'] = Str::limit($artistName ?: 'Artista', 100, '');
+            $state['lyrics_lines'] = $lines;
+            $state['lines_shown'] = min(6, count($lines));
+            $state['artist_revealed'] = false;
+            $state['masked_title'] = '';
+            $state['wrong_guesses'] = [];
+
+            $label = "🎤 {$name} puso una canción · ¡Lee la letra y adivina el nombre!";
+            $g->forceFill([
+                'turn_role' => $guesser,
+                'state_json' => $state,
+                'last_action_label' => $label,
+                'version' => (int) $g->version + 1,
+            ])->save();
+
+            return [
+                'game' => $g->fresh(),
+                'notify_peer' => true,
+                'notify_body' => $label,
+            ];
         }
 
-        $state['hits'][$role] = $hits;
-        $state['sunk'][$role] = $sunkIds;
-        $state['shot_seq'] = (int) ($state['shot_seq'] ?? 0) + 1;
-        $state['last_shot'] = [
-            'seq' => $state['shot_seq'],
-            'shooter' => $role,
-            'target' => $peer,
-            'cell' => $cell,
-            'hit' => $isHit,
-            'sunk_size' => $sunkSize,
-        ];
+        if ($phase !== 'guessing' || $role !== $guesser) {
+            return ['error' => 'Solo quien adivina puede hacer esa jugada ahora.', 'status' => 422, 'game' => $g];
+        }
 
-        if ($totalEnemyCells > 0 && count($hits) >= $totalEnemyCells) {
-            $scores = self::incrementScore($g, $role);
-            $label = "🏆 ¡{$name} hundió toda la flota enemiga!";
+        if ($op === 'hint') {
+            $shown = (int) ($state['lines_shown'] ?? 6);
+            $total = count($state['lyrics_lines'] ?? []);
+            if ($shown < min(14, $total)) {
+                $state['lines_shown'] = min($total, $shown + 5);
+                $label = "💡 {$name} desbloqueó más líneas de la letra";
+            } elseif (empty($state['artist_revealed'])) {
+                $state['artist_revealed'] = true;
+                $label = "🌟 Pista: El artista es {$state['artist_name']}";
+            } else {
+                $state['masked_title'] = self::buildTitleHintMask((string) ($state['track_name'] ?? ''));
+                $label = "🔠 Pista de iniciales activada";
+            }
+            $g->forceFill([
+                'state_json' => $state,
+                'last_action_label' => $label,
+                'version' => (int) $g->version + 1,
+            ])->save();
+
+            return ['game' => $g->fresh()];
+        }
+
+        if ($op === 'give_up') {
+            $scores = self::incrementScore($g, $picker);
+            $track = (string) ($state['track_name'] ?? '');
+            $artist = (string) ($state['artist_name'] ?? '');
+            $label = "🎶 Era «{$track}» de {$artist} · Punto para quien puso la canción";
             $g->forceFill([
                 'status' => 'finished',
                 'turn_role' => null,
-                'winner_role' => $role,
+                'winner_role' => $picker,
+                'state_json' => $state,
+                'scores_json' => $scores,
+                'last_action_label' => $label,
+                'version' => (int) $g->version + 1,
+            ])->save();
+
+            return ['game' => $g->fresh(), 'correct' => false, 'notify_peer' => true, 'notify_body' => $label];
+        }
+
+        if ($op === 'guess') {
+            $attemptRaw = trim(strip_tags((string) ($payload['attempt'] ?? '')));
+            if ($attemptRaw === '') {
+                return ['error' => 'Escribe el nombre de la canción.', 'status' => 422, 'game' => $g];
+            }
+            $normAttempt = self::normalizeSongTitle($attemptRaw);
+            $normTarget = self::normalizeSongTitle((string) ($state['track_name'] ?? ''));
+
+            $matched = $normAttempt !== '' && (
+                $normAttempt === $normTarget
+                || (mb_strlen($normAttempt, 'UTF-8') >= 5 && str_contains($normTarget, $normAttempt) && mb_strlen($normAttempt, 'UTF-8') >= (int) floor(mb_strlen($normTarget, 'UTF-8') * 0.65))
+            );
+
+            if ($matched) {
+                $scores = self::incrementScore($g, $guesser);
+                $track = (string) ($state['track_name'] ?? '');
+                $artist = (string) ($state['artist_name'] ?? '');
+                $label = "🏆 ¡{$name} adivinó la canción: «{$track}» ({$artist})!";
+                $g->forceFill([
+                    'status' => 'finished',
+                    'turn_role' => null,
+                    'winner_role' => $guesser,
+                    'state_json' => $state,
+                    'scores_json' => $scores,
+                    'last_action_label' => $label,
+                    'version' => (int) $g->version + 1,
+                ])->save();
+
+                return [
+                    'game' => $g->fresh(),
+                    'correct' => true,
+                    'notify_peer' => true,
+                    'notify_body' => $label,
+                    'record_chat' => "🎵 {$name} adivinó «{$track}» de {$artist}",
+                ];
+            }
+
+            $wrong = is_array($state['wrong_guesses'] ?? null) ? $state['wrong_guesses'] : [];
+            $wrong[] = Str::limit($attemptRaw, 50, '');
+            $state['wrong_guesses'] = $wrong;
+            $maxAtt = (int) ($state['max_attempts'] ?? 5);
+
+            if (count($wrong) >= $maxAtt) {
+                $scores = self::incrementScore($g, $picker);
+                $track = (string) ($state['track_name'] ?? '');
+                $artist = (string) ($state['artist_name'] ?? '');
+                $label = "😅 Sin intentos · La canción era «{$track}» ({$artist})";
+                $g->forceFill([
+                    'status' => 'finished',
+                    'turn_role' => null,
+                    'winner_role' => $picker,
+                    'state_json' => $state,
+                    'scores_json' => $scores,
+                    'last_action_label' => $label,
+                    'version' => (int) $g->version + 1,
+                ])->save();
+
+                return ['game' => $g->fresh(), 'correct' => false, 'notify_peer' => true, 'notify_body' => $label];
+            }
+
+            $rem = $maxAtt - count($wrong);
+            $g->forceFill([
+                'state_json' => $state,
+                'last_action_label' => "{$name} probó «{$attemptRaw}» (quedan {$rem} intentos)",
+                'version' => (int) $g->version + 1,
+            ])->save();
+
+            return ['game' => $g->fresh(), 'correct' => false];
+        }
+
+        return ['error' => 'Acción inválida en Adivina la Canción.', 'status' => 422, 'game' => $g];
+    }
+
+    // ── 8. PREGUNTA BÍBLICA 50x50 (ESCALERA DE 15 + COMODINES 50:50) ─────────
+    private static function pickBibleQuestion(int $step, array $usedIndices): array
+    {
+        $tier = $step <= 5 ? 1 : ($step <= 10 ? 2 : 3);
+        $pool = [];
+        foreach (self::BIBLE_50X50_BANK as $idx => $item) {
+            if (($item['tier'] ?? 1) === $tier && ! in_array($idx, $usedIndices, true)) {
+                $pool[] = $idx;
+            }
+        }
+        if (empty($pool)) {
+            foreach (self::BIBLE_50X50_BANK as $idx => $item) {
+                if (! in_array($idx, $usedIndices, true)) {
+                    $pool[] = $idx;
+                }
+            }
+        }
+        if (empty($pool)) {
+            $idx = array_rand(self::BIBLE_50X50_BANK);
+            return [$idx, self::BIBLE_50X50_BANK[$idx]];
+        }
+        $idx = $pool[array_rand($pool)];
+
+        return [$idx, self::BIBLE_50X50_BANK[$idx]];
+    }
+
+    private static function handleBible50x50Action(PrivateChatGame $g, string $role, string $name, string $op, array $payload): array
+    {
+        if ($g->turn_role !== $role) {
+            return ['error' => 'Es el turno de tu pareja en Pregunta Bíblica 50x50.', 'status' => 422, 'game' => $g];
+        }
+
+        $state = is_array($g->state_json) ? $g->state_json : [];
+        $peer = $role === 'admin' ? 'guest' : 'admin';
+        $current = is_array($state['current'] ?? null) ? $state['current'] : null;
+        if (! $current) {
+            return ['error' => 'No hay pregunta activa.', 'status' => 422, 'game' => $g];
+        }
+
+        if ($op === 'lifeline') {
+            $type = (string) ($payload['type'] ?? '');
+            $myLifelines = $state['lifelines'][$role] ?? ['fifty_fifty' => false, 'verse' => false, 'swap' => false];
+            if (empty($myLifelines[$type])) {
+                return ['error' => 'Ya utilizaste ese comodín.', 'status' => 422, 'game' => $g];
+            }
+
+            if ($type === 'fifty_fifty') {
+                $correct = (int) ($current['answer'] ?? 0);
+                $wrongs = array_values(array_diff([0, 1, 2, 3], [$correct]));
+                shuffle($wrongs);
+                $state['eliminated'] = array_slice($wrongs, 0, 2);
+                $myLifelines['fifty_fifty'] = false;
+                $label = "🌓 {$name} usó Comodín 50:50 · Quedan 2 opciones";
+            } elseif ($type === 'verse') {
+                $state['verse_revealed'] = true;
+                $myLifelines['verse'] = false;
+                $label = "📖 {$name} consultó la cita bíblica";
+            } elseif ($type === 'swap') {
+                $used = is_array($state['used_indices'] ?? null) ? $state['used_indices'] : [];
+                [$newIdx, $newQ] = self::pickBibleQuestion((int) ($state['step'] ?? 1), $used);
+                if ($newIdx !== null) {
+                    $used[] = $newIdx;
+                }
+                $state['used_indices'] = $used;
+                $state['current'] = $newQ;
+                $state['eliminated'] = [];
+                $state['verse_revealed'] = false;
+                $myLifelines['swap'] = false;
+                $label = "🔄 {$name} cambió la pregunta";
+            } else {
+                return ['error' => 'Comodín inválido.', 'status' => 422, 'game' => $g];
+            }
+
+            $state['lifelines'][$role] = $myLifelines;
+            $g->forceFill([
+                'state_json' => $state,
+                'last_action_label' => $label,
+                'version' => (int) $g->version + 1,
+            ])->save();
+
+            return ['game' => $g->fresh()];
+        }
+
+        if ($op !== 'answer') {
+            return ['error' => 'Acción inválida en Pregunta Bíblica 50x50.', 'status' => 422, 'game' => $g];
+        }
+
+        $option = (int) ($payload['option'] ?? -1);
+        $eliminated = array_map('intval', is_array($state['eliminated'] ?? null) ? $state['eliminated'] : []);
+        if ($option < 0 || $option > 3 || in_array($option, $eliminated, true)) {
+            return ['error' => 'Opción inválida o eliminada por 50:50.', 'status' => 422, 'game' => $g];
+        }
+
+        $correct = (int) ($current['answer'] ?? 0);
+        $isCorrect = $option === $correct;
+        $step = (int) ($state['step'] ?? 1);
+        $totalSteps = (int) ($state['total_steps'] ?? 15);
+        $lives = $state['lives'] ?? ['admin' => 2, 'guest' => 2];
+        $counts = $state['correct_counts'] ?? ['admin' => 0, 'guest' => 0];
+
+        $state['last_result'] = [
+            'by' => $role,
+            'step' => $step,
+            'chosen' => $option,
+            'correct_idx' => $correct,
+            'is_correct' => $isCorrect,
+            'ref' => $current['ref'] ?? '',
+            'seq' => (int) ($state['last_result']['seq'] ?? 0) + 1,
+        ];
+
+        if ($isCorrect) {
+            $counts[$role] = (int) ($counts[$role] ?? 0) + 1;
+        } else {
+            $lives[$role] = max(0, (int) ($lives[$role] ?? 2) - 1);
+        }
+        $state['lives'] = $lives;
+        $state['correct_counts'] = $counts;
+
+        if (! $isCorrect && $lives[$role] <= 0) {
+            $scores = self::incrementScore($g, $peer);
+            $peerName = $peer === 'admin' ? 'Admin' : 'Invitado';
+            $label = "❌ {$name} perdió sus vidas ({$current['ref']}) · 🏆 ¡Ganó {$peerName}!";
+            $g->forceFill([
+                'status' => 'finished',
+                'turn_role' => null,
+                'winner_role' => $peer,
                 'state_json' => $state,
                 'scores_json' => $scores,
                 'last_action_label' => $label,
@@ -1601,20 +2024,60 @@ class PrivateChatGameController extends Controller
 
             return [
                 'game' => $g->fresh(),
+                'correct' => false,
                 'notify_peer' => true,
-                'notify_title' => '⚓ Fin de Batalla Naval',
                 'notify_body' => $label,
-                'record_chat' => "⚓ {$name} ganó la Batalla Naval 3D",
+                'record_chat' => "📖 Pregunta Bíblica 50x50: {$peerName} ganó la escalera",
             ];
         }
 
-        $nextTurn = $isHit ? $role : $peer;
-        $label = $sunkSize
-            ? "💥 ¡{$name} hundió un barco ({$sunkSize}) y sigue tirando!"
-            : ($isHit ? "🔥 ¡{$name} dio en el blanco! Repite disparo" : "🌊 {$name} cayó al agua · Turno de tu pareja");
+        if ($step >= $totalSteps) {
+            $admC = (int) ($counts['admin'] ?? 0);
+            $gstC = (int) ($counts['guest'] ?? 0);
+            $winner = $admC === $gstC ? 'draw' : ($admC > $gstC ? 'admin' : 'guest');
+            $scores = $winner === 'draw'
+                ? (is_array($g->scores_json) ? $g->scores_json : ['admin' => 0, 'guest' => 0])
+                : self::incrementScore($g, $winner);
+            $label = $winner === 'draw'
+                ? "🏆 ¡Completaron los 15 niveles bíblicos empatados ({$admC}-{$gstC})!"
+                : "🏆 ¡Completaron los 15 niveles! Ganó " . ($winner === 'admin' ? 'Admin' : 'Invitado') . " ({$admC}-{$gstC})";
+            $g->forceFill([
+                'status' => 'finished',
+                'turn_role' => null,
+                'winner_role' => $winner,
+                'state_json' => $state,
+                'scores_json' => $scores,
+                'last_action_label' => $label,
+                'version' => (int) $g->version + 1,
+            ])->save();
+
+            return [
+                'game' => $g->fresh(),
+                'correct' => $isCorrect,
+                'notify_peer' => true,
+                'notify_body' => $label,
+                'record_chat' => "📖 Completaron la escalera 50x50 ({$admC} — {$gstC})",
+            ];
+        }
+
+        $nextStep = $step + 1;
+        $used = is_array($state['used_indices'] ?? null) ? $state['used_indices'] : [];
+        [$nextIdx, $nextQ] = self::pickBibleQuestion($nextStep, $used);
+        if ($nextIdx !== null) {
+            $used[] = $nextIdx;
+        }
+        $state['step'] = $nextStep;
+        $state['used_indices'] = $used;
+        $state['current'] = $nextQ;
+        $state['eliminated'] = [];
+        $state['verse_revealed'] = false;
+
+        $label = $isCorrect
+            ? "✅ ¡Correcto ({$current['ref']})! · Nivel {$nextStep}/{$totalSteps}"
+            : "❌ Incorrecto ({$current['ref']}) · Te queda {$lives[$role]} vida · Nivel {$nextStep}/{$totalSteps}";
 
         $g->forceFill([
-            'turn_role' => $nextTurn,
+            'turn_role' => $peer,
             'state_json' => $state,
             'last_action_label' => $label,
             'version' => (int) $g->version + 1,
@@ -1622,9 +2085,182 @@ class PrivateChatGameController extends Controller
 
         return [
             'game' => $g->fresh(),
-            'notify_peer' => $nextTurn === $peer,
-            'notify_body' => $label,
+            'correct' => $isCorrect,
+            'notify_peer' => true,
+            'notify_body' => $label . ' · ¡Tu turno!',
         ];
+    }
+
+    // ── 9. PREGUNTAS PERSONALES (5 POR CADA USUARIO) ─────────────────────────
+    private static function normalizePersonalAnswer(string $raw): string
+    {
+        $clean = mb_strtolower(trim($raw), 'UTF-8');
+        $clean = strtr($clean, [
+            'á' => 'a', 'é' => 'e', 'í' => 'i', 'ó' => 'o', 'ú' => 'u', 'ü' => 'u', 'ñ' => 'n',
+        ]);
+        $clean = preg_replace('/[^a-z0-9\s]/u', ' ', $clean) ?? $clean;
+
+        return trim(preg_replace('/\s+/', ' ', $clean) ?? '');
+    }
+
+    private static function handlePersonalQuizAction(PrivateChatGame $g, string $role, string $name, string $op, array $payload): array
+    {
+        $state = is_array($g->state_json) ? $g->state_json : [];
+        $phase = $state['phase'] ?? 'writing';
+        $peer = $role === 'admin' ? 'guest' : 'admin';
+
+        if ($op === 'save_questions') {
+            if ($phase !== 'writing') {
+                return ['error' => 'Las preguntas ya quedaron fijadas para esta partida.', 'status' => 422, 'game' => $g];
+            }
+            $rawQs = is_array($payload['questions'] ?? null) ? $payload['questions'] : [];
+            if (count($rawQs) !== 5) {
+                return ['error' => 'Debes escribir exactamente 5 preguntas con sus respuestas.', 'status' => 422, 'game' => $g];
+            }
+
+            $cleanDeck = [];
+            foreach ($rawQs as $i => $row) {
+                $qText = trim(strip_tags((string) ($row['q'] ?? '')));
+                $aText = trim(strip_tags((string) ($row['a'] ?? '')));
+                if (mb_strlen($qText, 'UTF-8') < 3 || $aText === '') {
+                    return ['error' => 'Completa la pregunta #' . ($i + 1) . ' y su respuesta correcta.', 'status' => 422, 'game' => $g];
+                }
+                $cleanDeck[] = [
+                    'q' => Str::limit($qText, 180, ''),
+                    'a' => Str::limit($aText, 120, ''),
+                ];
+            }
+
+            $decks = $state['decks'] ?? ['admin' => [], 'guest' => []];
+            $decks[$role] = $cleanDeck;
+            $state['decks'] = $decks;
+
+            $bothReady = count($decks['admin'] ?? []) === 5 && count($decks['guest'] ?? []) === 5;
+            if ($bothReady) {
+                $state['phase'] = 'answering';
+                $label = '💞 ¡Ambos escribieron sus 5 preguntas! Respondan ahora';
+            } else {
+                $label = "✍️ {$name} guardó sus 5 preguntas · Falta tu pareja";
+            }
+
+            $g->forceFill([
+                'state_json' => $state,
+                'last_action_label' => $label,
+                'version' => (int) $g->version + 1,
+            ])->save();
+
+            return [
+                'game' => $g->fresh(),
+                'notify_peer' => true,
+                'notify_body' => $label,
+            ];
+        }
+
+        if ($op === 'submit_answer') {
+            if ($phase !== 'answering') {
+                return ['error' => 'Esperando a que ambos escriban sus 5 preguntas.', 'status' => 422, 'game' => $g];
+            }
+            $idx = (int) ($payload['index'] ?? -1);
+            $attempt = trim(strip_tags((string) ($payload['attempt'] ?? '')));
+            if ($idx < 0 || $idx > 4 || $attempt === '') {
+                return ['error' => 'Escribe tu respuesta antes de enviar.', 'status' => 422, 'game' => $g];
+            }
+
+            $peerDeck = $state['decks'][$peer] ?? [];
+            if (! isset($peerDeck[$idx])) {
+                return ['error' => 'Pregunta no encontrada.', 'status' => 422, 'game' => $g];
+            }
+
+            $answers = $state['answers'] ?? ['admin' => [], 'guest' => []];
+            $myAns = is_array($answers[$role] ?? null) ? $answers[$role] : [];
+            if (isset($myAns[$idx])) {
+                return ['error' => 'Ya respondiste esta pregunta.', 'status' => 422, 'game' => $g];
+            }
+
+            $expected = (string) ($peerDeck[$idx]['a'] ?? '');
+            $normAtt = self::normalizePersonalAnswer($attempt);
+            $normExp = self::normalizePersonalAnswer($expected);
+            $isCorrect = $normAtt !== '' && (
+                $normAtt === $normExp
+                || (mb_strlen($normAtt, 'UTF-8') >= 4 && mb_strlen($normExp, 'UTF-8') >= 4 && (str_contains($normExp, $normAtt) || str_contains($normAtt, $normExp)))
+            );
+
+            $myAns[$idx] = [
+                'attempt' => Str::limit($attempt, 120, ''),
+                'correct' => $isCorrect,
+                'overridden' => false,
+            ];
+            $answers[$role] = $myAns;
+            $state['answers'] = $answers;
+
+            $admDone = count($answers['admin'] ?? []) >= 5;
+            $gstDone = count($answers['guest'] ?? []) >= 5;
+
+            if ($admDone && $gstDone) {
+                $admHits = collect($answers['admin'])->where('correct', true)->count();
+                $gstHits = collect($answers['guest'])->where('correct', true)->count();
+                $winner = $admHits === $gstHits ? 'draw' : ($admHits > $gstHits ? 'admin' : 'guest');
+                $scores = $winner === 'draw'
+                    ? (is_array($g->scores_json) ? $g->scores_json : ['admin' => 0, 'guest' => 0])
+                    : self::incrementScore($g, $winner);
+                $state['phase'] = 'finished';
+                $label = $winner === 'draw'
+                    ? "🤝 ¡Empate perfecto ({$admHits}/5 — {$gstHits}/5) en 5 Preguntas Personales!"
+                    : "🏆 ¡" . ($winner === 'admin' ? 'Admin' : 'Invitado') . " conoce mejor a su pareja ({$admHits}/5 — {$gstHits}/5)!";
+
+                $g->forceFill([
+                    'status' => 'finished',
+                    'turn_role' => null,
+                    'winner_role' => $winner,
+                    'state_json' => $state,
+                    'scores_json' => $scores,
+                    'last_action_label' => $label,
+                    'version' => (int) $g->version + 1,
+                ])->save();
+
+                return [
+                    'game' => $g->fresh(),
+                    'correct' => $isCorrect,
+                    'notify_peer' => true,
+                    'notify_body' => $label,
+                    'record_chat' => "💞 5 Preguntas Personales: Admin {$admHits}/5 — Invitado {$gstHits}/5",
+                ];
+            }
+
+            $qNum = $idx + 1;
+            $label = "{$name} respondió la #{$qNum} (" . ($isCorrect ? '✔ Correcto' : '✖ Falló') . ')';
+            $g->forceFill([
+                'state_json' => $state,
+                'last_action_label' => $label,
+                'version' => (int) $g->version + 1,
+            ])->save();
+
+            return ['game' => $g->fresh(), 'correct' => $isCorrect];
+        }
+
+        if ($op === 'override_correct') {
+            if ($phase !== 'answering') {
+                return ['error' => 'Solo puedes validar mientras la ronda sigue abierta.', 'status' => 422, 'game' => $g];
+            }
+            $idx = (int) ($payload['index'] ?? -1);
+            $answers = $state['answers'] ?? ['admin' => [], 'guest' => []];
+            if (! isset($answers[$peer][$idx])) {
+                return ['error' => 'Tu pareja aún no responde esa pregunta.', 'status' => 422, 'game' => $g];
+            }
+            $answers[$peer][$idx]['correct'] = true;
+            $answers[$peer][$idx]['overridden'] = true;
+            $state['answers'] = $answers;
+
+            $g->forceFill([
+                'state_json' => $state,
+                'last_action_label' => "✅ {$name} dio por buena la respuesta #" . ($idx + 1),
+                'version' => (int) $g->version + 1,
+            ])->save();
+
+            return ['game' => $g->fresh(), 'correct' => true];
+        }
+
+        return ['error' => 'Acción inválida en 5 Preguntas Personales.', 'status' => 422, 'game' => $g];
     }
 
     // ── 8. MEMORIA ROMÁNTICA 3D ──────────────────────────────────────────────
@@ -1930,7 +2566,9 @@ class PrivateChatGameController extends Controller
             'connect4' => 'Conecta 4 / Tres en Raya 3D',
             'draw' => 'Dibuja y Adivina',
             'truth_or_dare' => 'Preguntas en Pareja',
-            'battleship' => 'Batalla Naval 3D',
+            'song_guess' => 'Adivina la Canción',
+            'bible_50x50' => 'Pregunta Bíblica 50x50',
+            'personal_quiz' => '5 Preguntas Personales',
             'memory' => 'Memoria Romántica 3D',
             'penalties' => 'Penales 3D',
             default => 'Juegos en Pareja',

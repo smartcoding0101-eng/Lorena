@@ -66,12 +66,13 @@ export function createPrivateChatGamesController({ getCsrf, getMyRole, setFeedba
 
     // Instancias 2D/3D persistentes (evitan recrear el Canvas en cada frame o jugada)
     let activeCanvasRenderer = null;
-    let mountedStageType = null; // 'ludo' | 'maze' | 'riddle' | 'connect4_classic' | 'connect4_inf' | 'draw' | 'battleship' | 'penalties'
+    let mountedStageType = null; // 'ludo' | 'maze' | 'riddle' | 'connect4_classic' | 'connect4_inf' | 'draw' | 'song_guess' | 'bible_50x50' | 'personal_quiz' | 'penalties'
     let ludoMountGen = 0;
     let sceneMountGen = 0;
     let ludoAutoMoveTimer = null;
     let ludoAutoMoveVer = -1;
-    let bsViewBoard = 'enemy';
+    let songSubPhase = '';
+    let pqSubPhase = '';
     let lastShownTodCardNum = 0;
     let memPreviewSeq = 0;
     let memPreviewData = null;
@@ -122,6 +123,8 @@ export function createPrivateChatGamesController({ getCsrf, getMyRole, setFeedba
         memPreviewData = null;
         memPreviewSeq = 0;
         lastShownTodCardNum = 0;
+        songSubPhase = '';
+        pqSubPhase = '';
         if (activeCanvasRenderer && typeof activeCanvasRenderer.destroy === 'function') {
             activeCanvasRenderer.destroy();
         }
@@ -184,7 +187,7 @@ export function createPrivateChatGamesController({ getCsrf, getMyRole, setFeedba
     function syncFastGamePolling() {
         stopFastGamePolling();
         const isLiveInteractive = modal?.open && currentGame?.status === 'active'
-            && ['maze', 'draw', 'ludo', 'connect4', 'riddle', 'battleship', 'memory', 'penalties'].includes(currentGame.game_type);
+            && ['maze', 'draw', 'ludo', 'connect4', 'riddle', 'song_guess', 'bible_50x50', 'personal_quiz', 'memory', 'penalties'].includes(currentGame.game_type);
         if (!isLiveInteractive) return;
         const intervalMs = ['maze', 'draw'].includes(currentGame.game_type) ? 450 : 900;
         fastPollTimer = setInterval(() => {
@@ -211,7 +214,9 @@ export function createPrivateChatGamesController({ getCsrf, getMyRole, setFeedba
             connect4: currentGame?.state?.submode === 'infinite_ttt' ? '❌ Gato 3D' : '🔴 Conecta 4 3D',
             draw: '🎨 Pizarra 3D',
             truth_or_dare: '💌 Cartas 3D',
-            battleship: '⚓ Batalla Naval 3D',
+            song_guess: '🎵 Adivina la Canción',
+            bible_50x50: '📖 Pregunta Bíblica 50x50',
+            personal_quiz: '💞 5 Preguntas Personales',
             memory: '🃏 Memoria 3D',
             penalties: '⚽ Penales 3D',
         }[type] || '🎮 Juegos 3D';
@@ -395,7 +400,7 @@ export function createPrivateChatGamesController({ getCsrf, getMyRole, setFeedba
                 lastRenderedVersion = incomingVer;
                 renderCurrentView();
             }
-            if (currentGame.status === 'active' && ['maze', 'draw', 'ludo', 'connect4', 'riddle', 'battleship', 'memory', 'penalties'].includes(currentGame.game_type)) {
+            if (currentGame.status === 'active' && ['maze', 'draw', 'ludo', 'connect4', 'riddle', 'song_guess', 'bible_50x50', 'personal_quiz', 'memory', 'penalties'].includes(currentGame.game_type)) {
                 if (!fastPollTimer) syncFastGamePolling();
             } else {
                 stopFastGamePolling();
@@ -425,7 +430,9 @@ export function createPrivateChatGamesController({ getCsrf, getMyRole, setFeedba
             case 'connect4': renderConnect4(); break;
             case 'draw': renderDraw(); break;
             case 'truth_or_dare': renderTruthOrDare(); break;
-            case 'battleship': renderBattleship(); break;
+            case 'song_guess': renderSongGuess(); break;
+            case 'bible_50x50': renderBible50x50(); break;
+            case 'personal_quiz': renderPersonalQuiz(); break;
             case 'memory': renderMemory(); break;
             case 'penalties': renderPenalties(); break;
             default:
@@ -1388,87 +1395,446 @@ export function createPrivateChatGamesController({ getCsrf, getMyRole, setFeedba
         });
     }
 
-    // ── 7. BATALLA NAVAL 3D (OCÉANO CON OLAS Y CAÑONAZOS 3D) ──────────────────
-    function renderBattleship() {
+    // ── 7. ADIVINA LA CANCIÓN (BUSCADOR EN INTERNET + PANEL DE LETRA) ────────
+    function renderSongGuess() {
+        const st = currentGame.state || {};
+        const myRole = getMyRole?.() || 'admin';
+        const phase = st.phase || 'picking';
+        const isPicker = st.picker_role === myRole;
+        const isFinished = currentGame.status === 'finished';
+        const subKey = `${phase}:${isPicker ? 1 : 0}:${isFinished ? 1 : 0}`;
+
+        if (mountedStageType !== 'song_guess' || songSubPhase !== subKey) {
+            destroyActiveCanvasRenderer();
+            mountedStageType = 'song_guess';
+            songSubPhase = subKey;
+
+            if (phase === 'picking' && !isFinished) {
+                stageEl.innerHTML = isPicker
+                    ? `
+                        ${buildStatusBarHtml()}
+                        <div class="pchat-song-wrap">
+                            <p class="pchat-ttt-note">Ronda #${st.round || 1} · Busca una canción en internet; la letra aparecerá en el panel para que tu pareja adivine el título.</p>
+                            <form id="pchat-song-search-form" class="pchat-song-search-form">
+                                <input type="search" id="pchat-song-search-input" maxlength="90" placeholder="Ej: Shakira, Camila, Coldplay..." autocomplete="off">
+                                <button type="submit" id="pchat-song-search-btn">🔍 Buscar</button>
+                            </form>
+                            <div class="pchat-song-results" id="pchat-song-results"></div>
+                        </div>
+                    `
+                    : `
+                        ${buildStatusBarHtml()}
+                        <div class="pchat-song-wrap">
+                            <div class="pchat-song-lyrics-panel">
+                                <div class="pchat-song-panel-head"><span>🎵 Ronda #${st.round || 1}</span><span>Buscando canción...</span></div>
+                                <p class="pchat-song-line">⏳ Tu pareja está buscando una canción en internet para ponerte la letra. ¡Prepárate para adivinar!</p>
+                            </div>
+                        </div>
+                    `;
+
+                if (isPicker) {
+                    const form = stageEl.querySelector('#pchat-song-search-form');
+                    const input = stageEl.querySelector('#pchat-song-search-input');
+                    const resWrap = stageEl.querySelector('#pchat-song-results');
+                    const searchBtn = stageEl.querySelector('#pchat-song-search-btn');
+
+                    form?.addEventListener('submit', async (e) => {
+                        e.preventDefault();
+                        const q = (input?.value || '').trim();
+                        if (q.length < 2) return;
+                        if (searchBtn) { searchBtn.disabled = true; searchBtn.textContent = '...'; }
+                        if (resWrap) resWrap.innerHTML = '<p class="pchat-ttt-note">🔍 Buscando letras en internet...</p>';
+                        try {
+                            const r = await fetch(`/private-chat/games/songs/search?q=${encodeURIComponent(q)}`, { headers: { Accept: 'application/json' } });
+                            const d = await r.json();
+                            if (!resWrap) return;
+                            resWrap.innerHTML = '';
+                            const list = Array.isArray(d.results) ? d.results : [];
+                            if (!list.length) {
+                                resWrap.innerHTML = '<p class="pchat-ttt-note">No se encontraron canciones con letra. Prueba otro título o artista.</p>';
+                                return;
+                            }
+                            list.forEach((item) => {
+                                const row = document.createElement('div');
+                                row.className = 'pchat-song-item';
+                                const meta = document.createElement('div');
+                                meta.className = 'pchat-song-item-meta';
+                                const strong = document.createElement('strong');
+                                strong.textContent = item.track_name || '';
+                                const small = document.createElement('small');
+                                small.textContent = `${item.artist_name || ''} · ${(item.lines || []).length} versos`;
+                                meta.append(strong, small);
+
+                                const pickBtn = document.createElement('button');
+                                pickBtn.type = 'button';
+                                pickBtn.className = 'pchat-song-pick-btn';
+                                pickBtn.textContent = '🎵 Elegir';
+                                pickBtn.addEventListener('click', () => {
+                                    sfx.play('card');
+                                    sendAction('pick_song', {
+                                        track_name: item.track_name,
+                                        artist_name: item.artist_name,
+                                        lines: item.lines,
+                                    });
+                                });
+                                row.append(meta, pickBtn);
+                                resWrap.appendChild(row);
+                            });
+                        } catch (_) {
+                            if (resWrap) resWrap.innerHTML = '<p class="pchat-ttt-note">Error al consultar buscador de canciones.</p>';
+                        } finally {
+                            if (searchBtn) { searchBtn.disabled = false; searchBtn.textContent = '🔍 Buscar'; }
+                        }
+                    });
+                }
+            } else {
+                stageEl.innerHTML = `
+                    ${buildStatusBarHtml()}
+                    <div class="pchat-song-wrap">
+                        <div class="pchat-song-lyrics-panel">
+                            <div class="pchat-song-panel-head">
+                                <span>🎶 Panel de Letra · Ronda #${st.round || 1}</span>
+                                <span id="pchat-song-meta-right"></span>
+                            </div>
+                            <div class="pchat-song-lines" id="pchat-song-lines"></div>
+                        </div>
+                        <p class="pchat-ttt-note" id="pchat-song-hint-extra" hidden></p>
+                        ${(!isPicker && !isFinished) ? `
+                            <form id="pchat-song-guess-form" class="pchat-riddle-guess-form">
+                                <input type="text" id="pchat-song-guess-input" maxlength="80" placeholder="Escribe el nombre de la canción..." autocomplete="off">
+                                <button type="submit">Adivinar</button>
+                            </form>
+                            <div class="pchat-song-actions-row">
+                                <button type="button" class="pchat-mp-row-btn" id="pchat-song-hint-btn">💡 Pedir pista</button>
+                                <button type="button" class="pchat-mp-row-btn" id="pchat-song-giveup-btn">🏳️ Rendirse</button>
+                            </div>
+                        ` : ''}
+                        <div class="pchat-draw-wrong" id="pchat-song-wrong"></div>
+                        ${isFinished ? '<button type="button" class="pchat-gc-play-btn" id="pchat-song-next-turn-btn">🔄 Siguiente turno (cambia quien busca)</button>' : ''}
+                    </div>
+                `;
+
+                stageEl.querySelector('#pchat-song-guess-form')?.addEventListener('submit', (e) => {
+                    e.preventDefault();
+                    const inp = stageEl.querySelector('#pchat-song-guess-input');
+                    const val = (inp?.value || '').trim();
+                    if (val) {
+                        if (inp) inp.value = '';
+                        sendAction('guess', { attempt: val });
+                    }
+                });
+                stageEl.querySelector('#pchat-song-hint-btn')?.addEventListener('click', () => {
+                    sfx.play('card');
+                    sendAction('hint');
+                });
+                stageEl.querySelector('#pchat-song-giveup-btn')?.addEventListener('click', () => {
+                    sfx.play('miss');
+                    sendAction('give_up');
+                });
+                stageEl.querySelector('#pchat-song-next-turn-btn')?.addEventListener('click', () => {
+                    sfx.play('card');
+                    sendAction('next_turn');
+                });
+            }
+        }
+
+        updateStatusBarUI('song_guess');
+        if (phase === 'guessing' || isFinished) {
+            const linesEl = stageEl.querySelector('#pchat-song-lines');
+            if (linesEl) {
+                linesEl.innerHTML = '';
+                (st.visible_lines || []).forEach((line) => {
+                    const p = document.createElement('p');
+                    p.className = 'pchat-song-line';
+                    p.textContent = line;
+                    linesEl.appendChild(p);
+                });
+            }
+            const metaRight = stageEl.querySelector('#pchat-song-meta-right');
+            if (metaRight) {
+                if (isFinished || isPicker) {
+                    metaRight.textContent = `🎵 ${st.track_name || ''} — ${st.artist_name || ''}`;
+                } else {
+                    const shown = (st.visible_lines || []).length;
+                    const rem = Math.max(0, (st.max_attempts || 5) - (st.wrong_guesses || []).length);
+                    metaRight.textContent = `${shown}/${st.total_lines || shown} versos · ${rem} intentos`;
+                }
+            }
+            const extraEl = stageEl.querySelector('#pchat-song-hint-extra');
+            if (extraEl) {
+                const hints = [];
+                if (st.artist_revealed && st.artist_name) hints.push(`Artista: ${st.artist_name}`);
+                if (st.masked_title) hints.push(`Iniciales: ${st.masked_title}`);
+                extraEl.textContent = hints.join(' · ');
+                extraEl.hidden = hints.length === 0;
+            }
+            const wrongEl = stageEl.querySelector('#pchat-song-wrong');
+            if (wrongEl) {
+                wrongEl.textContent = (Array.isArray(st.wrong_guesses) && st.wrong_guesses.length > 0)
+                    ? `Fallos previos: ${st.wrong_guesses.join(' · ')}`
+                    : '';
+            }
+        }
+    }
+
+    // ── 8. PREGUNTA BÍBLICA 50x50 (ESCALERA 15 + COMODÍN 50:50) ─────────────
+    function renderBible50x50() {
+        destroyActiveCanvasRenderer();
+        mountedStageType = 'bible_50x50';
         const st = currentGame.state || {};
         const myRole = getMyRole?.() || 'admin';
         const myTurn = currentGame.status === 'active' && currentGame.turn_role === myRole;
-        const canShuffle = currentGame.status === 'active'
-            && (st.shots?.admin?.length || 0) === 0
-            && (st.shots?.guest?.length || 0) === 0;
+        const step = Number(st.step || 1);
+        const totalSteps = Number(st.total_steps || 15);
+        const qObj = st.current || {};
+        const eliminated = new Set((st.eliminated || []).map(Number));
+        const myLL = st.lifelines?.[myRole] || {};
+        const admLives = Number(st.lives?.admin ?? 2);
+        const gstLives = Number(st.lives?.guest ?? 2);
+        const admHits = Number(st.correct_counts?.admin ?? 0);
+        const gstHits = Number(st.correct_counts?.guest ?? 0);
+        const letters = ['A', 'B', 'C', 'D'];
 
-        if (mountedStageType !== 'battleship') {
-            destroyActiveCanvasRenderer();
-            mountedStageType = 'battleship';
-            bsViewBoard = 'enemy';
-            const myGen = ++sceneMountGen;
-
-            stageEl.innerHTML = `
-                ${buildStatusBarHtml()}
-                <div class="pchat-bs-wrap">
-                    <div class="pchat-bs-tabs">
-                        <button type="button" class="pchat-bs-tab-btn is-active" data-bs-tab="enemy">🎯 Mar Enemigo (Atacar)</button>
-                        <button type="button" class="pchat-bs-tab-btn" data-bs-tab="mine">🚢 Mi Flota 3D</button>
-                        <button type="button" class="pchat-bs-tab-btn" id="pchat-bs-shuffle-btn" hidden>🔀 Reubicar flota</button>
-                    </div>
-                    <div class="pchat-3d-stage-wrap is-ocean">
-                        <canvas id="pchat-bs-canvas" class="pchat-3d-canvas" width="390" height="390"></canvas>
-                    </div>
-                    <div class="pchat-bs-stats" id="pchat-bs-stats"></div>
+        stageEl.innerHTML = `
+            ${buildStatusBarHtml()}
+            <div class="pchat-bible-wrap">
+                <div class="pchat-bible-hud">
+                    <span>🌹 ${'❤️'.repeat(admLives)}${'🤍'.repeat(2 - admLives)} (${admHits} ✔)</span>
+                    <span>Nivel ${step}/${totalSteps}</span>
+                    <span>👑 ${'❤️'.repeat(gstLives)}${'🤍'.repeat(2 - gstLives)} (${gstHits} ✔)</span>
                 </div>
-            `;
+                <div class="pchat-bible-ladder">
+                    ${Array.from({ length: totalSteps }, (_, i) => {
+                        const n = i + 1;
+                        const cls = n < step ? 'is-done' : (n === step ? 'is-current' : '');
+                        const safe = (n === 5 || n === 10 || n === 15) ? ' is-safe' : '';
+                        return `<span class="pchat-bible-step ${cls}${safe}">${n}</span>`;
+                    }).join('')}
+                </div>
+                <div class="pchat-bible-lifelines">
+                    <button type="button" class="pchat-bible-ll-btn" data-bible-ll="fifty_fifty" ${(!myTurn || !myLL.fifty_fifty) ? 'disabled' : ''}>🌓 50:50</button>
+                    <button type="button" class="pchat-bible-ll-btn" data-bible-ll="verse" ${(!myTurn || !myLL.verse) ? 'disabled' : ''}>📖 Cita Bíblica</button>
+                    <button type="button" class="pchat-bible-ll-btn" data-bible-ll="swap" ${(!myTurn || !myLL.swap) ? 'disabled' : ''}>🔄 Cambiar</button>
+                </div>
+                <div class="pchat-bible-qcard">
+                    <p id="pchat-bible-q-text"></p>
+                    ${(st.verse_revealed && qObj.ref) ? `<span class="pchat-bible-verse-tag" id="pchat-bible-ref"></span>` : ''}
+                </div>
+                <div class="pchat-bible-options" id="pchat-bible-options"></div>
+            </div>
+        `;
 
-            stageEl.querySelectorAll('[data-bs-tab]').forEach((btn) => {
+        updateStatusBarUI('bible_50x50');
+        stageEl.querySelector('#pchat-bible-q-text').textContent = qObj.q || '';
+        const refEl = stageEl.querySelector('#pchat-bible-ref');
+        if (refEl) refEl.textContent = `📖 ${qObj.ref}`;
+
+        const optsWrap = stageEl.querySelector('#pchat-bible-options');
+        (qObj.options || []).forEach((optText, idx) => {
+            const btn = document.createElement('button');
+            btn.type = 'button';
+            const isElim = eliminated.has(idx);
+            btn.className = `pchat-bible-opt-btn${isElim ? ' is-eliminated' : ''}`;
+            btn.textContent = `${letters[idx]}. ${optText}`;
+            btn.disabled = !myTurn || isElim;
+            if (!btn.disabled) {
                 btn.addEventListener('click', () => {
-                    bsViewBoard = btn.dataset.bsTab;
-                    stageEl.querySelectorAll('[data-bs-tab]').forEach((x) => x.classList.toggle('is-active', x === btn));
-                    const cur = currentGame?.state || {};
-                    const turn = currentGame?.status === 'active' && currentGame?.turn_role === (getMyRole?.() || 'admin');
-                    activeCanvasRenderer?.update?.(cur, getMyRole?.() || 'admin', turn, bsViewBoard);
+                    btn.disabled = true;
+                    sendAction('answer', { option: idx });
                 });
-            });
+            }
+            optsWrap.appendChild(btn);
+        });
 
-            stageEl.querySelector('#pchat-bs-shuffle-btn')?.addEventListener('click', () => {
+        stageEl.querySelectorAll('[data-bible-ll]').forEach((btn) => {
+            btn.addEventListener('click', () => {
                 sfx.play('card');
-                sendAction('shuffle');
+                sendAction('lifeline', { type: btn.dataset.bibleLl });
             });
+        });
 
-            import('./private-chat-games-scenes-3d.js')
-                .then(({ createBattleship3DSceneRenderer }) => {
-                    if (myGen !== sceneMountGen || mountedStageType !== 'battleship') return null;
-                    const canvas = stageEl.querySelector('#pchat-bs-canvas');
-                    if (!canvas) return null;
-                    return createBattleship3DSceneRenderer(canvas, {
-                        onCellFire: (cell) => {
-                            sfx.play('dice');
-                            sendAction('fire', { cell });
-                        },
+        gsap.fromTo(
+            stageEl.querySelector('.pchat-bible-qcard'),
+            { scale: 0.94, opacity: 0.6 },
+            { scale: 1, opacity: 1, duration: 0.24, ease: 'power2.out' }
+        );
+    }
+
+    // ── 9. PREGUNTAS PERSONALES (5 POR CADA USUARIO) ─────────────────────────
+    function renderPersonalQuiz() {
+        const st = currentGame.state || {};
+        const myRole = getMyRole?.() || 'admin';
+        const peerRole = myRole === 'admin' ? 'guest' : 'admin';
+        const phase = st.phase || 'writing';
+        const myDeckCount = Number(st.my_deck_count || 0);
+        const peerReady = Boolean(st.peer_deck_ready);
+        const myAnswers = Array.isArray(st.answers?.[myRole]) ? st.answers[myRole] : [];
+        const nextUnansweredIdx = [0, 1, 2, 3, 4].find((i) => !myAnswers[i]);
+        const subKey = `${phase}:${myDeckCount >= 5 ? 1 : 0}:${nextUnansweredIdx ?? 'done'}`;
+
+        if (mountedStageType !== 'personal_quiz' || pqSubPhase !== subKey) {
+            destroyActiveCanvasRenderer();
+            mountedStageType = 'personal_quiz';
+            pqSubPhase = subKey;
+
+            if (phase === 'writing') {
+                if (myDeckCount >= 5) {
+                    stageEl.innerHTML = `
+                        ${buildStatusBarHtml()}
+                        <div class="pchat-pq-wrap">
+                            <div class="pchat-tod-card is-3d-flip">
+                                <span class="pchat-tod-kind">✅ Listo en secreto</span>
+                                <p class="pchat-tod-text">Ya escribiste tus 5 preguntas personales. Esperando a que tu pareja termine las suyas para comenzar.</p>
+                            </div>
+                        </div>
+                    `;
+                } else {
+                    const samplePrompts = [
+                        '¿Cuál es mi comida favorita?',
+                        '¿Qué canción me recuerda a nosotros?',
+                        '¿A dónde quiero viajar contigo primero?',
+                        '¿Qué es lo que más me hace reír de ti?',
+                        '¿De qué color era lo que más me gustó recordar?',
+                    ];
+                    stageEl.innerHTML = `
+                        ${buildStatusBarHtml()}
+                        <div class="pchat-pq-wrap">
+                            <p class="pchat-ttt-note" id="pchat-pq-peer-badge">${peerReady ? '✅ Tu pareja ya terminó sus 5 preguntas. ¡Faltan las tuyas!' : 'Escribe en secreto tus 5 preguntas y su respuesta exacta para evaluar a tu pareja:'}</p>
+                            <form id="pchat-pq-form" class="pchat-pq-form">
+                                ${[0, 1, 2, 3, 4].map((i) => `
+                                    <div class="pchat-pq-row">
+                                        <label>Pregunta #${i + 1}</label>
+                                        <input type="text" data-pq-q="${i}" maxlength="160" placeholder="${samplePrompts[i]}" required>
+                                        <input type="text" data-pq-a="${i}" maxlength="110" placeholder="Respuesta correcta esperada..." required>
+                                    </div>
+                                `).join('')}
+                                <div class="pchat-song-actions-row">
+                                    <button type="button" class="pchat-mp-row-btn" id="pchat-pq-fill-samples">✨ Rellenar preguntas guía</button>
+                                    <button type="submit" class="pchat-gc-play-btn">💌 Guardar mis 5 preguntas</button>
+                                </div>
+                            </form>
+                        </div>
+                    `;
+
+                    stageEl.querySelector('#pchat-pq-fill-samples')?.addEventListener('click', () => {
+                        samplePrompts.forEach((txt, i) => {
+                            const qEl = stageEl.querySelector(`[data-pq-q="${i}"]`);
+                            if (qEl && !qEl.value.trim()) qEl.value = txt;
+                        });
                     });
-                })
-                .then((r3d) => {
-                    if (!r3d) return;
-                    if (myGen !== sceneMountGen || mountedStageType !== 'battleship') {
-                        r3d.destroy?.();
-                        return;
+
+                    stageEl.querySelector('#pchat-pq-form')?.addEventListener('submit', (e) => {
+                        e.preventDefault();
+                        const questions = [0, 1, 2, 3, 4].map((i) => ({
+                            q: (stageEl.querySelector(`[data-pq-q="${i}"]`)?.value || '').trim(),
+                            a: (stageEl.querySelector(`[data-pq-a="${i}"]`)?.value || '').trim(),
+                        }));
+                        sfx.play('card');
+                        sendAction('save_questions', { questions });
+                    });
+                }
+            } else if (phase === 'answering') {
+                const peerDeck = Array.isArray(st.decks?.[peerRole]) ? st.decks[peerRole] : [];
+                const activeQ = nextUnansweredIdx !== undefined ? peerDeck[nextUnansweredIdx] : null;
+                stageEl.innerHTML = `
+                    ${buildStatusBarHtml()}
+                    <div class="pchat-pq-wrap">
+                        ${activeQ ? `
+                            <div class="pchat-tod-card is-3d-flip">
+                                <span class="pchat-tod-kind">Pregunta ${nextUnansweredIdx + 1} de 5 hecha por tu pareja</span>
+                                <p class="pchat-tod-text" id="pchat-pq-active-q"></p>
+                            </div>
+                            <form id="pchat-pq-answer-form" class="pchat-riddle-guess-form">
+                                <input type="text" id="pchat-pq-answer-input" maxlength="120" placeholder="Escribe tu respuesta..." autocomplete="off" required>
+                                <button type="submit">Responder</button>
+                            </form>
+                        ` : '<p class="pchat-tod-peer-state">✅ Ya respondiste las 5 preguntas. Esperando que tu pareja termine...</p>'}
+                        <div class="pchat-pq-review-list" id="pchat-pq-review-list"></div>
+                    </div>
+                `;
+                const qTextEl = stageEl.querySelector('#pchat-pq-active-q');
+                if (qTextEl && activeQ) qTextEl.textContent = activeQ.q || '';
+
+                stageEl.querySelector('#pchat-pq-answer-form')?.addEventListener('submit', (e) => {
+                    e.preventDefault();
+                    const val = (stageEl.querySelector('#pchat-pq-answer-input')?.value || '').trim();
+                    if (val && nextUnansweredIdx !== undefined) {
+                        sendAction('submit_answer', { index: nextUnansweredIdx, attempt: val });
                     }
-                    activeCanvasRenderer = r3d;
-                    const cur = currentGame?.state || {};
-                    const turn = currentGame?.status === 'active' && currentGame?.turn_role === (getMyRole?.() || 'admin');
-                    activeCanvasRenderer.update(cur, getMyRole?.() || 'admin', turn, bsViewBoard);
                 });
+            } else {
+                stageEl.innerHTML = `
+                    ${buildStatusBarHtml()}
+                    <div class="pchat-pq-wrap">
+                        <div class="pchat-mem-scores" id="pchat-pq-final-scores"></div>
+                        <div class="pchat-pq-review-list" id="pchat-pq-review-list"></div>
+                    </div>
+                `;
+            }
         }
 
-        updateStatusBarUI('battleship');
-        activeCanvasRenderer?.update?.(st, myRole, myTurn, bsViewBoard);
+        updateStatusBarUI('personal_quiz');
+        if (phase === 'writing') {
+            const peerBadge = stageEl.querySelector('#pchat-pq-peer-badge');
+            if (peerBadge && myDeckCount < 5) {
+                peerBadge.textContent = peerReady
+                    ? '✅ Tu pareja ya terminó sus 5 preguntas. ¡Faltan las tuyas!'
+                    : 'Escribe en secreto tus 5 preguntas y su respuesta exacta para evaluar a tu pareja:';
+            }
+            return;
+        }
 
-        const shuffleBtn = stageEl.querySelector('#pchat-bs-shuffle-btn');
-        if (shuffleBtn) shuffleBtn.hidden = !canShuffle;
+        const reviewEl = stageEl.querySelector('#pchat-pq-review-list');
+        const peerDeck = Array.isArray(st.decks?.[peerRole]) ? st.decks[peerRole] : [];
+        const myDeck = Array.isArray(st.decks?.[myRole]) ? st.decks[myRole] : [];
+        const peerAnswers = Array.isArray(st.answers?.[peerRole]) ? st.answers[peerRole] : [];
 
-        const statsEl = stageEl.querySelector('#pchat-bs-stats');
-        if (statsEl) {
-            const myHits = (st.hits?.[myRole] || []).length;
-            const mySunk = (st.sunk?.[myRole] || []).length;
-            statsEl.innerHTML = `<span>🔥 Impactos: <strong>${myHits}/8</strong></span><span>💥 Barcos hundidos: <strong>${mySunk}/4</strong></span>`;
+        if (phase === 'finished') {
+            const fScores = stageEl.querySelector('#pchat-pq-final-scores');
+            if (fScores) {
+                const admOk = (st.answers?.admin || []).filter((x) => x?.correct).length;
+                const gstOk = (st.answers?.guest || []).filter((x) => x?.correct).length;
+                fScores.innerHTML = `<span>🌹 Admin: <strong>${admOk}/5 ✔</strong></span><span>👑 Invitado: <strong>${gstOk}/5 ✔</strong></span>`;
+            }
+        }
+
+        if (reviewEl) {
+            reviewEl.innerHTML = '';
+            // Mostrar mis respuestas ya enviadas
+            myAnswers.forEach((ans, idx) => {
+                if (!ans) return;
+                const q = peerDeck[idx] || {};
+                const card = document.createElement('div');
+                card.className = `pchat-pq-ans-card ${ans.correct ? 'is-ok' : 'is-bad'}`;
+                const title = document.createElement('strong');
+                title.textContent = `Tú #${idx + 1}: ${q.q || ''}`;
+                const detail = document.createElement('small');
+                detail.textContent = `${ans.correct ? '✔' : '✖'} Tu respuesta: «${ans.attempt}» · Esperada: «${q.a || ''}»`;
+                card.append(title, detail);
+                reviewEl.appendChild(card);
+            });
+
+            // Mostrar respuestas de tu pareja a TUS preguntas (con opción de validar si hubo sinónimo/error leve)
+            peerAnswers.forEach((ans, idx) => {
+                if (!ans) return;
+                const q = myDeck[idx] || {};
+                const card = document.createElement('div');
+                card.className = `pchat-pq-ans-card ${ans.correct ? 'is-ok' : 'is-bad'}`;
+                const title = document.createElement('strong');
+                title.textContent = `Pareja #${idx + 1}: ${q.q || ''}`;
+                const detail = document.createElement('small');
+                detail.textContent = `${ans.correct ? '✔' : '✖'} Respondió: «${ans.attempt}» (tú pusiste: «${q.a || ''}»)`;
+                card.append(title, detail);
+                if (!ans.correct && phase === 'answering') {
+                    const okBtn = document.createElement('button');
+                    okBtn.type = 'button';
+                    okBtn.className = 'pchat-mp-row-btn';
+                    okBtn.textContent = '✅ Dar por buena';
+                    okBtn.addEventListener('click', () => sendAction('override_correct', { index: idx }));
+                    card.appendChild(okBtn);
+                }
+                reviewEl.appendChild(card);
+            });
         }
     }
 

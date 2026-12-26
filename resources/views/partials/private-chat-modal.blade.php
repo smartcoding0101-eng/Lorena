@@ -102,7 +102,7 @@
                             <div class="pchat-more-menu" id="pchat-more-menu" role="menu" hidden>
                                 <button type="button" class="pchat-menu-item" id="pchat-more-games-btn" role="menuitem">
                                     <span class="pchat-menu-icon" aria-hidden="true">🎮</span>
-                                    <span>Juegos 3D en pareja (9)</span>
+                                    <span>Juegos 3D en pareja (11)</span>
                                     <span class="pchat-menu-status-dot" id="pchat-games-menu-dot" aria-hidden="true"></span>
                                 </button>
                                 <button type="button" class="pchat-menu-item" id="pchat-voice-call-btn" role="menuitem">
@@ -811,23 +811,37 @@
                         <button type="button" class="pchat-gc-play-btn" data-start-game="truth_or_dare">▶ Sacar Carta 3D</button>
                     </article>
 
-                    <!-- 7. Batalla Naval 3D (NUEVO) -->
+                    <!-- 7. Adivina la Canción (NUEVO) -->
                     <article class="pchat-game-card is-new-game">
-                        <div class="pchat-gc-head"><span>⚓</span><strong>Batalla Naval 3D</strong><span class="pchat-gc-new-badge">NUEVO</span></div>
-                        <p>Flota 3D sobre olas en movimiento. Lanza cañonazos y hunde los 4 barcos rivales.</p>
-                        <button type="button" class="pchat-gc-play-btn" data-start-game="battleship">▶ Jugar Batalla 3D</button>
+                        <div class="pchat-gc-head"><span>🎵</span><strong>Adivina la Canción</strong><span class="pchat-gc-new-badge">NUEVO</span></div>
+                        <p>Busca cualquier canción en internet por turnos: el panel muestra la letra censurando el título para adivinar.</p>
+                        <button type="button" class="pchat-gc-play-btn" data-start-game="song_guess">▶ Jugar Canciones</button>
                     </article>
 
-                    <!-- 8. Memoria Romántica 3D (NUEVO) -->
+                    <!-- 8. Pregunta Bíblica 50x50 (NUEVO) -->
                     <article class="pchat-game-card is-new-game">
-                        <div class="pchat-gc-head"><span>🃏</span><strong>Memoria Romántica 3D</strong><span class="pchat-gc-new-badge">NUEVO</span></div>
+                        <div class="pchat-gc-head"><span>📖</span><strong>Pregunta Bíblica 50x50</strong><span class="pchat-gc-new-badge">NUEVO</span></div>
+                        <p>Clásico 50x50 (15 niveles) por turnos con comodín 50:50, Cita Bíblica y Cambio.</p>
+                        <button type="button" class="pchat-gc-play-btn" data-start-game="bible_50x50">▶ Jugar 50x50</button>
+                    </article>
+
+                    <!-- 9. 5 Preguntas Personales (NUEVO) -->
+                    <article class="pchat-game-card is-new-game">
+                        <div class="pchat-gc-head"><span>💞</span><strong>5 Preguntas Personales</strong><span class="pchat-gc-new-badge">NUEVO</span></div>
+                        <p>Cada uno escribe 5 preguntas propias en secreto y el otro debe responder correctamente.</p>
+                        <button type="button" class="pchat-gc-play-btn" data-start-game="personal_quiz">▶ Escribir 5 Preguntas</button>
+                    </article>
+
+                    <!-- 10. Memoria Romántica 3D -->
+                    <article class="pchat-game-card">
+                        <div class="pchat-gc-head"><span>🃏</span><strong>Memoria Romántica 3D</strong></div>
                         <p>16 cartas 3D en mesa de terciopelo. Encuentra más pares que tu pareja para ganar.</p>
                         <button type="button" class="pchat-gc-play-btn" data-start-game="memory">▶ Jugar Memoria 3D</button>
                     </article>
 
-                    <!-- 9. Penales 3D en Pareja (NUEVO) -->
-                    <article class="pchat-game-card is-new-game">
-                        <div class="pchat-gc-head"><span>⚽</span><strong>Penales 3D en Pareja</strong><span class="pchat-gc-new-badge">NUEVO</span></div>
+                    <!-- 11. Penales 3D en Pareja -->
+                    <article class="pchat-game-card">
+                        <div class="pchat-gc-head"><span>⚽</span><strong>Penales 3D en Pareja</strong></div>
                         <p>Pateador vs portero en arco 3D: apuntan en secreto y el balón vuela en tiempo real.</p>
                         <button type="button" class="pchat-gc-play-btn" data-start-game="penalties">▶ Jugar Penales 3D</button>
                     </article>

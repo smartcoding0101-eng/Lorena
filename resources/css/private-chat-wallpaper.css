@@ -4752,45 +4752,333 @@ dialog.pchat-games-modal::backdrop {
     transform: rotateX(4deg) translateY(-2px);
 }
 
-/* Batalla Naval 3D */
-.pchat-bs-wrap {
+/* ── Adivina la Canción (Buscador + Panel 3D de Letra) ── */
+.pchat-song-wrap,
+.pchat-bible-wrap,
+.pchat-pq-wrap {
     display: flex;
     flex-direction: column;
     align-items: center;
     gap: 10px;
 }
 
-.pchat-bs-tabs {
+.pchat-song-search-form {
     display: flex;
-    flex-wrap: wrap;
-    align-items: center;
-    justify-content: center;
-    gap: 8px;
+    gap: 6px;
+    width: min(440px, 100%);
 }
 
-.pchat-bs-tab-btn {
-    border: 1.5px solid rgba(14, 165, 233, 0.35);
-    background: #ffffff;
-    color: #0369a1;
-    border-radius: 999px;
-    padding: 6px 14px;
-    font-size: 12px;
+.pchat-song-search-form input {
+    flex: 1;
+    border: 1.5px solid rgba(190, 24, 93, 0.3);
+    border-radius: 12px;
+    padding: 8px 12px;
+    font-size: 13px;
+}
+
+.pchat-song-search-form button {
+    border: none;
+    border-radius: 12px;
+    padding: 8px 14px;
+    background: linear-gradient(135deg, #be185d, #9d174d);
+    color: #ffffff;
+    font-size: 12.5px;
     font-weight: 800;
     cursor: pointer;
 }
 
-.pchat-bs-tab-btn.is-active {
-    background: linear-gradient(135deg, #0284c7, #0369a1);
-    color: #ffffff;
-    border-color: #0284c7;
+.pchat-song-results {
+    width: min(440px, 100%);
+    max-height: 250px;
+    overflow-y: auto;
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
 }
 
-.pchat-bs-stats {
+.pchat-song-item {
     display: flex;
-    gap: 12px;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+    padding: 9px 12px;
+    background: #ffffff;
+    border: 1.5px solid rgba(190, 24, 93, 0.18);
+    border-radius: 12px;
+    box-shadow: 0 4px 10px rgba(131, 24, 67, 0.08);
+}
+
+.pchat-song-item-meta {
+    min-width: 0;
+    display: flex;
+    flex-direction: column;
+}
+
+.pchat-song-item-meta strong {
+    font-size: 13px;
+    color: #831843;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+}
+
+.pchat-song-item-meta small {
+    font-size: 11px;
+    color: #6b7280;
+}
+
+.pchat-song-pick-btn {
+    border: none;
+    border-radius: 999px;
+    padding: 6px 12px;
+    background: linear-gradient(135deg, #db2777, #be185d);
+    color: #ffffff;
+    font-size: 11.5px;
+    font-weight: 800;
+    cursor: pointer;
+    flex-shrink: 0;
+}
+
+.pchat-song-lyrics-panel {
+    width: min(440px, 100%);
+    background: linear-gradient(160deg, #1f0a17, #500724);
+    color: #fdf2f8;
+    border-radius: 18px;
+    padding: 14px 16px;
+    border: 1.5px solid rgba(244, 114, 182, 0.45);
+    box-shadow: 0 14px 30px rgba(80, 7, 36, 0.35);
+    transform-style: preserve-3d;
+}
+
+.pchat-song-panel-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    margin-bottom: 10px;
     font-size: 12px;
+    color: #f9a8d4;
+    font-weight: 800;
+}
+
+.pchat-song-lines {
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+    max-height: 210px;
+    overflow-y: auto;
+    padding-right: 4px;
+}
+
+.pchat-song-line {
+    margin: 0;
+    font-size: 13.5px;
+    line-height: 1.45;
+    color: #ffffff;
+    background: rgba(255, 255, 255, 0.06);
+    padding: 5px 10px;
+    border-radius: 8px;
+}
+
+.pchat-song-actions-row {
+    display: flex;
+    gap: 8px;
+    flex-wrap: wrap;
+    justify-content: center;
+}
+
+/* ── Pregunta Bíblica 50x50 (Estudio TV 3D + Comodines) ── */
+.pchat-bible-hud {
+    width: min(460px, 100%);
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    padding: 8px 12px;
+    border-radius: 14px;
+    background: linear-gradient(135deg, #0f172a, #1e3a8a);
+    color: #ffffff;
+    font-size: 12px;
+    font-weight: 800;
+    border: 1px solid rgba(250, 204, 21, 0.45);
+}
+
+.pchat-bible-ladder {
+    width: min(460px, 100%);
+    display: grid;
+    grid-template-columns: repeat(15, 1fr);
+    gap: 3px;
+}
+
+.pchat-bible-step {
+    text-align: center;
+    font-size: 10px;
+    font-weight: 900;
+    padding: 4px 0;
+    border-radius: 6px;
+    background: #e2e8f0;
+    color: #475569;
+}
+
+.pchat-bible-step.is-safe {
+    border-bottom: 2px solid #eab308;
+}
+
+.pchat-bible-step.is-done {
+    background: #10b981;
+    color: #ffffff;
+}
+
+.pchat-bible-step.is-current {
+    background: linear-gradient(135deg, #f59e0b, #d97706);
+    color: #ffffff;
+    transform: scale(1.08);
+    box-shadow: 0 2px 8px rgba(245, 158, 11, 0.5);
+}
+
+.pchat-bible-lifelines {
+    display: flex;
+    gap: 7px;
+    flex-wrap: wrap;
+    justify-content: center;
+}
+
+.pchat-bible-ll-btn {
+    border: 1.5px solid #f59e0b;
+    background: linear-gradient(135deg, #1e293b, #0f172a);
+    color: #fde047;
+    border-radius: 999px;
+    padding: 6px 12px;
+    font-size: 11.5px;
+    font-weight: 800;
+    cursor: pointer;
+    box-shadow: 0 4px 10px rgba(15, 23, 42, 0.25);
+}
+
+.pchat-bible-ll-btn:disabled {
+    opacity: 0.35;
+    text-decoration: line-through;
+    cursor: not-allowed;
+}
+
+.pchat-bible-qcard {
+    width: min(460px, 100%);
+    background: linear-gradient(155deg, #172554, #1e1b4b);
+    color: #ffffff;
+    border-radius: 16px;
+    padding: 14px 16px;
+    border: 2px solid rgba(250, 204, 21, 0.55);
+    text-align: center;
+    box-shadow: 0 14px 26px rgba(23, 37, 84, 0.32);
+}
+
+.pchat-bible-qcard p {
+    margin: 0;
+    font-size: 14.5px;
     font-weight: 700;
-    color: #0c4a6e;
+    line-height: 1.4;
+}
+
+.pchat-bible-verse-tag {
+    display: inline-block;
+    margin-top: 8px;
+    background: rgba(250, 204, 21, 0.2);
+    color: #fde047;
+    padding: 2px 10px;
+    border-radius: 999px;
+    font-size: 11.5px;
+    font-weight: 800;
+}
+
+.pchat-bible-options {
+    width: min(460px, 100%);
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(195px, 1fr));
+    gap: 8px;
+}
+
+.pchat-bible-opt-btn {
+    text-align: left;
+    border: 1.5px solid rgba(59, 130, 246, 0.45);
+    background: linear-gradient(135deg, #1e293b, #0f172a);
+    color: #f8fafc;
+    border-radius: 12px;
+    padding: 10px 12px;
+    font-size: 12.5px;
+    font-weight: 700;
+    cursor: pointer;
+    box-shadow: 0 4px 0 #020617;
+    transition: transform 0.1s ease;
+}
+
+.pchat-bible-opt-btn:hover:not(:disabled) {
+    border-color: #facc15;
+    transform: translateY(-1px);
+}
+
+.pchat-bible-opt-btn.is-eliminated {
+    opacity: 0.2;
+    text-decoration: line-through;
+    cursor: not-allowed;
+}
+
+/* ── 5 Preguntas Personales de Pareja ── */
+.pchat-pq-form {
+    width: min(460px, 100%);
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+}
+
+.pchat-pq-row {
+    background: #ffffff;
+    border: 1.5px solid rgba(190, 24, 93, 0.22);
+    border-radius: 14px;
+    padding: 9px 11px;
+    display: flex;
+    flex-direction: column;
+    gap: 5px;
+    box-shadow: 0 4px 10px rgba(131, 24, 67, 0.06);
+}
+
+.pchat-pq-row label {
+    font-size: 11px;
+    font-weight: 800;
+    color: #9d174d;
+}
+
+.pchat-pq-row input {
+    border: 1px solid rgba(190, 24, 93, 0.22);
+    border-radius: 8px;
+    padding: 6px 9px;
+    font-size: 12.5px;
+}
+
+.pchat-pq-review-list {
+    width: min(460px, 100%);
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+}
+
+.pchat-pq-ans-card {
+    background: #ffffff;
+    border: 1.5px solid rgba(190, 24, 93, 0.2);
+    border-radius: 14px;
+    padding: 10px 12px;
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+}
+
+.pchat-pq-ans-card.is-ok {
+    border-color: #10b981;
+    background: #ecfdf5;
+}
+
+.pchat-pq-ans-card.is-bad {
+    border-color: #f43f5e;
+    background: #fff1f2;
 }
 
 /* Memoria Romántica 3D */

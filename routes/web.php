@@ -412,6 +412,9 @@ Route::prefix('private-chat')->name('private-chat.')->group(function () {
 
     // ── Juegos en Línea en Pareja 1-a-1 dentro del Chat Privado ──
     Route::get('/games/state', [\App\Http\Controllers\PrivateChatGameController::class, 'state'])->name('games.state');
+    Route::get('/games/songs/search', [\App\Http\Controllers\PrivateChatGameController::class, 'searchSongs'])
+        ->middleware('throttle:45,1')
+        ->name('games.songs.search');
     Route::post('/games/start', [\App\Http\Controllers\PrivateChatGameController::class, 'start'])
         ->middleware('throttle:45,1')
         ->name('games.start');

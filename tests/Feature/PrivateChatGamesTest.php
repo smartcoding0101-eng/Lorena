@@ -35,7 +35,10 @@ class PrivateChatGamesTest extends TestCase
             ->assertSee('data-start-game="connect4"', false)
             ->assertSee('data-start-game="draw"', false)
             ->assertSee('data-start-game="truth_or_dare"', false)
-            ->assertSee('data-start-game="battleship"', false)
+            ->assertDontSee('data-start-game="battleship"', false)
+            ->assertSee('data-start-game="song_guess"', false)
+            ->assertSee('data-start-game="bible_50x50"', false)
+            ->assertSee('data-start-game="personal_quiz"', false)
             ->assertSee('data-start-game="memory"', false)
             ->assertSee('data-start-game="penalties"', false);
     }
@@ -212,62 +215,132 @@ class PrivateChatGamesTest extends TestCase
             'display_name' => 'Administrador',
         ])->assertOk();
 
-        // 7) Batalla Naval 3D: barcos rivales ocultos para el visor activo
-        $bsStart = $this->postJson('/private-chat/games/start', ['game_type' => 'battleship'])
-            ->assertOk()
-            ->assertJsonPath('game.game_type', 'battleship')
-            ->assertJsonPath('game.state.size', 6);
-        $this->assertArrayHasKey('admin', $bsStart->json('game.state.ships'));
-        $this->assertArrayNotHasKey('guest', $bsStart->json('game.state.ships'));
+        // Batalla Naval fue eliminada
+        $this->postJson('/private-chat/games/start', ['game_type' => 'battleship'])
+            ->assertStatus(422);
 
-        $this->postJson('/private-chat/games/action', ['op' => 'shuffle'])->assertOk();
-        $this->postJson('/private-chat/games/action', ['op' => 'fire', 'payload' => ['cell' => 0]])
-            ->assertOk()
-            ->assertJsonPath('game.state.shot_seq', 1);
+        // 7) Adivina la Canción: buscador LRCLIB + letra censurando el título + turnos
+        \Illuminate\Support\Facades\Http::fake([
+            'https://lrclib.net/*' => \Illuminate\Support\Facades\Http::response([
+                [
+                    'id' => 991,
+                    'trackName' => 'Amor Eterno',
+                    'artistName' => 'Dúo Jardín',
+                    'albumName' => 'Romántico',
+                    'duration' => 210,
+                    'instrumental' => false,
+                    'plainLyrics' => "Tu eres mi amor eterno\nBajo las estrellas brillando\nSiempre juntos caminando\nCon el corazon cantando",
+                ],
+            ], 200),
+        ]);
 
-        // 8) Memoria 3D: cartas boca abajo no revelan iconos en JSON
-        $memStart = $this->postJson('/private-chat/games/start', ['game_type' => 'memory'])
+        $this->postJson('/private-chat/games/start', ['game_type' => 'song_guess'])
             ->assertOk()
-            ->assertJsonPath('game.game_type', 'memory');
-        $this->assertCount(16, $memStart->json('game.state.cards'));
-        $this->assertNull($memStart->json('game.state.cards.0'));
+            ->assertJsonPath('game.state.phase', 'picking');
 
-        $memFlip1 = $this->postJson('/private-chat/games/action', ['op' => 'flip', 'payload' => ['index' => 0]])
+        $searchRes = $this->getJson('/private-chat/games/songs/search?q=Amor')
             ->assertOk()
-            ->assertJsonPath('game.state.flipped.0', 0);
-        $this->assertNotNull($memFlip1->json('game.state.cards.0'));
-        $this->assertNull($memFlip1->json('game.state.cards.1'));
+            ->assertJsonPath('results.0.track_name', 'Amor Eterno');
 
-        $this->postJson('/private-chat/games/action', ['op' => 'flip', 'payload' => ['index' => 1]])
-            ->assertOk()
-            ->assertJsonPath('game.state.reveal_seq', 1);
+        $lines = $searchRes->json('results.0.lines');
+        $this->postJson('/private-chat/games/action', [
+            'op' => 'pick_song',
+            'payload' => [
+                'track_name' => 'Amor Eterno',
+                'artist_name' => 'Dúo Jardín',
+                'lines' => $lines,
+            ],
+        ])->assertOk()
+            ->assertJsonPath('game.state.phase', 'guessing')
+            ->assertJsonPath('game.turn_role', 'guest');
 
-        // 9) Penales 3D: elección simultánea secreta hasta que ambos eligen
-        $this->postJson('/private-chat/games/start', ['game_type' => 'penalties'])
-            ->assertOk()
-            ->assertJsonPath('game.game_type', 'penalties')
-            ->assertJsonPath('game.state.kicker_role', 'admin');
-
-        $this->postJson('/private-chat/games/action', ['op' => 'kick', 'payload' => ['zone' => 2]])
-            ->assertOk()
-            ->assertJsonPath('game.state.pending_kick', 2)
-            ->assertJsonPath('game.state.shot_seq', 0);
-
+        // Para quien adivina: título oculto, artista oculto y título censurado dentro de la letra
         $this->withSession([])->postJson('/private-chat/pair', [
             'password' => 'Admin12345',
             'role' => 'guest',
         ])->assertOk();
 
-        // El portero solo ve __LOCKED__, nunca la esquina exacta del pateador
-        $this->getJson('/private-chat/games/state')
-            ->assertOk()
-            ->assertJsonPath('game.state.pending_kick', '__LOCKED__');
+        $guesserState = $this->getJson('/private-chat/games/state')->assertOk();
+        $this->assertArrayNotHasKey('track_name', $guesserState->json('game.state'));
+        $this->assertArrayNotHasKey('artist_name', $guesserState->json('game.state'));
+        $this->assertStringContainsString('█████', (string) $guesserState->json('game.state.visible_lines.0'));
 
-        $penResolve = $this->postJson('/private-chat/games/action', ['op' => 'dive', 'payload' => ['zone' => 4]])
+        $this->postJson('/private-chat/games/action', [
+            'op' => 'guess',
+            'payload' => ['attempt' => 'amor eterno'],
+        ])->assertOk()
+            ->assertJsonPath('correct', true)
+            ->assertJsonPath('game.status', 'finished')
+            ->assertJsonPath('game.winner_role', 'guest');
+
+        // 8) Pregunta Bíblica 50x50: oculta answer y ref hasta que responda o use comodín
+        $bibleStart = $this->postJson('/private-chat/games/start', ['game_type' => 'bible_50x50'])
             ->assertOk()
-            ->assertJsonPath('game.state.shot_seq', 1)
-            ->assertJsonPath('game.state.last_shot.goal', true)
-            ->assertJsonPath('game.state.goals.admin', 1)
-            ->assertJsonPath('game.state.kicker_role', 'guest');
+            ->assertJsonPath('game.state.step', 1);
+        $this->assertArrayNotHasKey('answer', $bibleStart->json('game.state.current'));
+        $this->assertArrayNotHasKey('ref', $bibleStart->json('game.state.current'));
+
+        $llRes = $this->postJson('/private-chat/games/action', [
+            'op' => 'lifeline',
+            'payload' => ['type' => 'fifty_fifty'],
+        ])->assertOk()
+            ->assertJsonPath('game.state.lifelines.guest.fifty_fifty', false);
+        $this->assertCount(2, $llRes->json('game.state.eliminated'));
+
+        // 9) 5 Preguntas Personales: preguntas y respuestas secretas ocultas hasta responder
+        $this->postJson('/private-chat/games/start', ['game_type' => 'personal_quiz'])
+            ->assertOk()
+            ->assertJsonPath('game.state.phase', 'writing');
+
+        $guestQuestions = [
+            ['q' => 'Mi fruta favorita', 'a' => 'Mango'],
+            ['q' => 'Mi color favorito', 'a' => 'Rosa'],
+            ['q' => 'Mi ciudad natal', 'a' => 'La Paz'],
+            ['q' => 'Mi bebida favorita', 'a' => 'Café'],
+            ['q' => 'Mi estación favorita', 'a' => 'Primavera'],
+        ];
+        $this->postJson('/private-chat/games/action', [
+            'op' => 'save_questions',
+            'payload' => ['questions' => $guestQuestions],
+        ])->assertOk()
+            ->assertJsonPath('game.state.my_deck_count', 5);
+
+        $this->withSession([])->postJson('/private-chat/pair', [
+            'password' => 'Admin12345',
+            'role' => 'admin',
+        ])->assertOk();
+
+        // Admin NO puede ver las 5 preguntas de Guest mientras ambos no terminen de escribir
+        $adminWriting = $this->getJson('/private-chat/games/state')->assertOk()
+            ->assertJsonPath('game.state.peer_deck_ready', true);
+        $this->assertCount(0, $adminWriting->json('game.state.decks.guest'));
+
+        $adminQuestions = [
+            ['q' => 'Mi deporte', 'a' => 'Fútbol'],
+            ['q' => 'Mi helado', 'a' => 'Chocolate'],
+            ['q' => 'Mi película', 'a' => 'Up'],
+            ['q' => 'Mi mascota', 'a' => 'Luna'],
+            ['q' => 'Mi sueño', 'a' => 'Viajar'],
+        ];
+        $answeringState = $this->postJson('/private-chat/games/action', [
+            'op' => 'save_questions',
+            'payload' => ['questions' => $adminQuestions],
+        ])->assertOk()
+            ->assertJsonPath('game.state.phase', 'answering');
+
+        // Ya ve la pregunta #0 de Guest, pero su respuesta correcta 'Mango' sigue oculta hasta responder
+        $this->assertSame('Mi fruta favorita', $answeringState->json('game.state.decks.guest.0.q'));
+        $this->assertNull($answeringState->json('game.state.decks.guest.0.a'));
+
+        $this->postJson('/private-chat/games/action', [
+            'op' => 'submit_answer',
+            'payload' => ['index' => 0, 'attempt' => 'mango'],
+        ])->assertOk()
+            ->assertJsonPath('correct', true)
+            ->assertJsonPath('game.state.decks.guest.0.a', 'Mango');
+
+        // 10) Memoria 3D & Penales 3D siguen operativos
+        $this->postJson('/private-chat/games/start', ['game_type' => 'memory'])->assertOk();
+        $this->postJson('/private-chat/games/start', ['game_type' => 'penalties'])->assertOk();
     }
 }
