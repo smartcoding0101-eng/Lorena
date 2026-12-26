@@ -52,6 +52,7 @@ export function createPrivateChatGamesController({ getCsrf, getMyRole, setFeedba
         riddle: 'bank',
         connect4: 'classic',
         truth_or_dare: 'romantic',
+        intimate_passion: 'medium',
     };
 
     let currentGame = { status: 'idle', game_type: null, version: 0, scores: { admin: 0, guest: 0 } };
@@ -73,6 +74,8 @@ export function createPrivateChatGamesController({ getCsrf, getMyRole, setFeedba
     let ludoAutoMoveVer = -1;
     let songSubPhase = '';
     let pqSubPhase = '';
+    let passionSubKey = '';
+    let passionCountdownTimer = null;
     let lastShownTodCardNum = 0;
     let memPreviewSeq = 0;
     let memPreviewData = null;
@@ -125,6 +128,11 @@ export function createPrivateChatGamesController({ getCsrf, getMyRole, setFeedba
         lastShownTodCardNum = 0;
         songSubPhase = '';
         pqSubPhase = '';
+        passionSubKey = '';
+        if (passionCountdownTimer) {
+            clearInterval(passionCountdownTimer);
+            passionCountdownTimer = null;
+        }
         if (activeCanvasRenderer && typeof activeCanvasRenderer.destroy === 'function') {
             activeCanvasRenderer.destroy();
         }
@@ -187,7 +195,7 @@ export function createPrivateChatGamesController({ getCsrf, getMyRole, setFeedba
     function syncFastGamePolling() {
         stopFastGamePolling();
         const isLiveInteractive = modal?.open && currentGame?.status === 'active'
-            && ['maze', 'draw', 'ludo', 'connect4', 'riddle', 'song_guess', 'bible_50x50', 'personal_quiz', 'memory', 'penalties'].includes(currentGame.game_type);
+            && ['maze', 'draw', 'ludo', 'connect4', 'riddle', 'song_guess', 'bible_50x50', 'personal_quiz', 'memory', 'penalties', 'intimate_passion'].includes(currentGame.game_type);
         if (!isLiveInteractive) return;
         const intervalMs = ['maze', 'draw'].includes(currentGame.game_type) ? 450 : 900;
         fastPollTimer = setInterval(() => {
@@ -219,6 +227,7 @@ export function createPrivateChatGamesController({ getCsrf, getMyRole, setFeedba
             personal_quiz: '💞 5 Preguntas Personales',
             memory: '🃏 Memoria 3D',
             penalties: '⚽ Penales 3D',
+            intimate_passion: '🔥 Pasión 18+',
         }[type] || '🎮 Juegos 3D';
     }
 
@@ -400,7 +409,7 @@ export function createPrivateChatGamesController({ getCsrf, getMyRole, setFeedba
                 lastRenderedVersion = incomingVer;
                 renderCurrentView();
             }
-            if (currentGame.status === 'active' && ['maze', 'draw', 'ludo', 'connect4', 'riddle', 'song_guess', 'bible_50x50', 'personal_quiz', 'memory', 'penalties'].includes(currentGame.game_type)) {
+            if (currentGame.status === 'active' && ['maze', 'draw', 'ludo', 'connect4', 'riddle', 'song_guess', 'bible_50x50', 'personal_quiz', 'memory', 'penalties', 'intimate_passion'].includes(currentGame.game_type)) {
                 if (!fastPollTimer) syncFastGamePolling();
             } else {
                 stopFastGamePolling();
@@ -435,6 +444,7 @@ export function createPrivateChatGamesController({ getCsrf, getMyRole, setFeedba
             case 'personal_quiz': renderPersonalQuiz(); break;
             case 'memory': renderMemory(); break;
             case 'penalties': renderPenalties(); break;
+            case 'intimate_passion': renderIntimatePassion(); break;
             default:
                 destroyActiveCanvasRenderer();
                 lobbyEl.hidden = false;
@@ -2004,6 +2014,194 @@ export function createPrivateChatGamesController({ getCsrf, getMyRole, setFeedba
                 btn.addEventListener('click', () => selectZone(idx));
                 zonesEl.appendChild(btn);
             });
+        }
+    }
+
+    // ── 12. PASIÓN & SEDUCCIÓN 18+ (POSICIONES, PALABRAS, CARICIAS, RULETA) ──
+    function renderIntimatePassion() {
+        const st = currentGame.state || {};
+        const myRole = getMyRole?.() || 'admin';
+        const peerRole = myRole === 'admin' ? 'guest' : 'admin';
+        const category = st.category || 'mix';
+        const level = st.level || 'medium';
+        const card = st.card || {};
+        const isQuestion = card.cat === 'questions';
+        const revealed = Boolean(st.revealed);
+        const myAns = st.answers?.[myRole];
+        const peerAns = st.answers?.[peerRole];
+        const cardNum = Number(st.card_num || 1);
+        const timerSec = Number(card.timer || 0);
+        const nextSubKey = `${cardNum}:${category}:${level}:${revealed ? 1 : 0}:${st.roulette?.seq || 0}`;
+
+        const CATEGORIES = [
+            { id: 'mix', label: '🎲 Mixto' },
+            { id: 'questions', label: '🔥 Preguntas' },
+            { id: 'positions', label: '💃 Posiciones' },
+            { id: 'seduction', label: '💋 Seducción' },
+            { id: 'caresses', label: '🤲 Caricias' },
+        ];
+        const LEVELS = [
+            { id: 'soft', label: '🌸 Suave' },
+            { id: 'medium', label: '🔥 Pasional' },
+            { id: 'intense', label: '❤️‍🔥 Intenso 18+' },
+            { id: 'all', label: '✨ Todos' },
+        ];
+        const lvlLabel = { soft: '🌸 Suave', medium: '🔥 Pasional', intense: '❤️‍🔥 Intenso' }[card.level] || '🔥 Pasional';
+
+        if (mountedStageType !== 'intimate_passion' || passionSubKey !== nextSubKey) {
+            if (passionCountdownTimer) {
+                clearInterval(passionCountdownTimer);
+                passionCountdownTimer = null;
+            }
+            mountedStageType = 'intimate_passion';
+            passionSubKey = nextSubKey;
+
+            stageEl.innerHTML = `
+                ${buildStatusBarHtml()}
+                <div class="pchat-passion-wrap">
+                    <div class="pchat-passion-filter-row" role="group" aria-label="Categorías">
+                        ${CATEGORIES.map((c) => `
+                            <button type="button" class="pchat-passion-pill${category === c.id ? ' is-active' : ''}" data-passion-cat="${c.id}">${c.label}</button>
+                        `).join('')}
+                    </div>
+                    <div class="pchat-passion-filter-row" role="group" aria-label="Intensidad">
+                        ${LEVELS.map((lv) => `
+                            <button type="button" class="pchat-passion-pill${level === lv.id ? ' is-active' : ''}" data-passion-lvl="${lv.id}">${lv.label}</button>
+                        `).join('')}
+                    </div>
+
+                    <div class="pchat-passion-scene">
+                        <div class="pchat-passion-card" id="pchat-passion-card">
+                            <div class="pchat-passion-card-top">
+                                <span class="pchat-passion-kind">${card.kind || 'Carta 18+'} · #${cardNum}</span>
+                                <span class="pchat-passion-lvl">${lvlLabel}</span>
+                            </div>
+                            <p class="pchat-passion-text" id="pchat-passion-text"></p>
+                            ${(!isQuestion && timerSec > 0) ? `
+                                <div class="pchat-passion-timer-row">
+                                    <span class="pchat-passion-timer-badge" id="pchat-passion-timer-val">⏱ ${timerSec}s</span>
+                                    <button type="button" class="pchat-mp-row-btn" id="pchat-passion-timer-start">▶ Iniciar reloj</button>
+                                </div>
+                            ` : ''}
+                        </div>
+                    </div>
+
+                    ${isQuestion ? (!revealed ? `
+                        <form id="pchat-passion-ans-form" class="pchat-tod-form">
+                            <textarea id="pchat-passion-ans-input" rows="2" maxlength="300" placeholder="Confiesa en secreto (solo se revela cuando ambos respondan)..."></textarea>
+                            <div class="pchat-tod-form-btns">
+                                <button type="submit" class="pchat-tod-send-btn">${myAns ? '✏️ Actualizar secreto' : '💋 Enviar en secreto'}</button>
+                            </div>
+                        </form>
+                        <p class="pchat-tod-peer-state" id="pchat-passion-peer-state"></p>
+                    ` : `
+                        <div class="pchat-tod-reveal-grid">
+                            <div class="pchat-tod-ans-box is-admin"><strong>🌹 Admin</strong><p id="pchat-passion-a-adm"></p></div>
+                            <div class="pchat-tod-ans-box is-guest"><strong>👑 Invitado</strong><p id="pchat-passion-a-gst"></p></div>
+                        </div>
+                    `) : ''}
+
+                    <div class="pchat-song-actions-row">
+                        ${!isQuestion ? '<button type="button" class="pchat-tod-done-btn" id="pchat-passion-done-btn">✅ ¡Cumplido! (+1)</button>' : ''}
+                        <button type="button" class="pchat-gc-play-btn" id="pchat-passion-roulette-btn">🎲 Ruleta del Deseo</button>
+                        <button type="button" class="pchat-mp-row-btn" id="pchat-passion-skip-btn">🤍 Cambiar carta</button>
+                        ${isQuestion ? '<button type="button" class="pchat-mp-row-btn" id="pchat-passion-next-btn">🔥 Siguiente</button>' : ''}
+                    </div>
+                    <p class="pchat-passion-consent-note">🔒 Privado 18+ entre ustedes · Siempre pueden cambiar una carta para sentirse 100% cómodos</p>
+                </div>
+            `;
+
+            stageEl.querySelector('#pchat-passion-text').textContent = card.text || '';
+            const pCardEl = stageEl.querySelector('#pchat-passion-card');
+            if (pCardEl) {
+                gsap.fromTo(
+                    pCardEl,
+                    { rotationY: st.roulette ? -180 : -75, scale: 0.9 },
+                    { rotationY: 0, scale: 1, duration: 0.5, ease: 'back.out(1.4)' }
+                );
+            }
+
+            if (isQuestion && !revealed) {
+                const inp = stageEl.querySelector('#pchat-passion-ans-input');
+                if (inp && myAns) inp.value = myAns;
+                stageEl.querySelector('#pchat-passion-ans-form')?.addEventListener('submit', (e) => {
+                    e.preventDefault();
+                    const txt = (inp?.value || '').trim();
+                    if (txt) {
+                        sfx.play('card');
+                        sendAction('answer', { text: txt });
+                    }
+                });
+            }
+
+            if (isQuestion && revealed) {
+                stageEl.querySelector('#pchat-passion-a-adm').textContent = st.answers?.admin || '';
+                stageEl.querySelector('#pchat-passion-a-gst').textContent = st.answers?.guest || '';
+            }
+
+            stageEl.querySelectorAll('[data-passion-cat]').forEach((b) => {
+                b.addEventListener('click', () => {
+                    sfx.play('card');
+                    sendAction('set_filter', { category: b.dataset.passionCat, level });
+                });
+            });
+            stageEl.querySelectorAll('[data-passion-lvl]').forEach((b) => {
+                b.addEventListener('click', () => {
+                    sfx.play('card');
+                    sendAction('set_filter', { category, level: b.dataset.passionLvl });
+                });
+            });
+
+            stageEl.querySelector('#pchat-passion-done-btn')?.addEventListener('click', () => {
+                sfx.play('win');
+                sendAction('complete', { category, level });
+            });
+            stageEl.querySelector('#pchat-passion-roulette-btn')?.addEventListener('click', () => {
+                sfx.play('dice');
+                sendAction('spin_roulette', { category, level });
+            });
+            stageEl.querySelector('#pchat-passion-skip-btn')?.addEventListener('click', () => {
+                sfx.play('move');
+                sendAction('skip', { category, level });
+            });
+            stageEl.querySelector('#pchat-passion-next-btn')?.addEventListener('click', () => {
+                sfx.play('card');
+                sendAction('next_card', { category, level });
+            });
+
+            const timerStartBtn = stageEl.querySelector('#pchat-passion-timer-start');
+            const timerValEl = stageEl.querySelector('#pchat-passion-timer-val');
+            if (timerStartBtn && timerValEl && timerSec > 0) {
+                timerStartBtn.addEventListener('click', () => {
+                    if (passionCountdownTimer) clearInterval(passionCountdownTimer);
+                    let rem = timerSec;
+                    timerStartBtn.disabled = true;
+                    timerStartBtn.textContent = '⏳ En curso...';
+                    passionCountdownTimer = setInterval(() => {
+                        rem -= 1;
+                        if (rem <= 0) {
+                            clearInterval(passionCountdownTimer);
+                            passionCountdownTimer = null;
+                            timerValEl.textContent = '✨ ¡Tiempo!';
+                            timerStartBtn.disabled = false;
+                            timerStartBtn.textContent = '🔄 Reiniciar';
+                            sfx.play('hit');
+                        } else {
+                            timerValEl.textContent = `⏱ ${rem}s`;
+                        }
+                    }, 1000);
+                });
+            }
+        }
+
+        updateStatusBarUI('intimate_passion');
+        if (isQuestion && !revealed) {
+            const peerEl = stageEl.querySelector('#pchat-passion-peer-state');
+            if (peerEl) {
+                peerEl.textContent = peerAns === '__SUBMITTED__'
+                    ? '🔥 Tu pareja ya confesó su respuesta. ¡Faltas tú para revelar!'
+                    : '⏳ Tu pareja está pensando o escribiendo...';
+            }
         }
     }
 

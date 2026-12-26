@@ -21,6 +21,44 @@ class PrivateChatGameController extends Controller
 
     private const MEMORY_ICONS = ['🌹', '💍', '🍫', '🌙', '💌', '🎵', '🥂', '🦋'];
 
+    private const PASSION_CARDS = [
+        // ── Preguntas Íntimas (respuesta secreta simultánea + revelación 3D) ──
+        ['cat' => 'questions', 'level' => 'soft', 'kind' => 'Pregunta Íntima', 'timer' => 0, 'text' => '¿Qué parte de mi cuerpo te provoca más deseo cuando la acaricio lentamente y cómo te gusta que empiece?'],
+        ['cat' => 'questions', 'level' => 'soft', 'kind' => 'Pregunta Íntima', 'timer' => 0, 'text' => '¿Prefieres que empecemos con besos largos y miradas o con caricias directas bajo la ropa? Describe el inicio ideal.'],
+        ['cat' => 'questions', 'level' => 'medium', 'kind' => 'Pregunta Íntima', 'timer' => 0, 'text' => '¿Cuál es tu posición favorita cuando quieres sentir máxima cercanía, besos y contacto piel con piel?'],
+        ['cat' => 'questions', 'level' => 'medium', 'kind' => 'Pregunta Íntima', 'timer' => 0, 'text' => '¿Qué palabra o frase te enciende más escuchar al oído cuando ya estamos en la cama?'],
+        ['cat' => 'questions', 'level' => 'medium', 'kind' => 'Pregunta Íntima', 'timer' => 0, 'text' => '¿En qué lugar de la casa (fuera de la cama) te gustaría tener nuestro próximo encuentro apasionado?'],
+        ['cat' => 'questions', 'level' => 'intense', 'kind' => 'Pregunta Íntima', 'timer' => 0, 'text' => 'Confiesa una fantasía o posición intensa que aún no hemos probado pero te encantaría explorar con total confianza conmigo.'],
+        ['cat' => 'questions', 'level' => 'intense', 'kind' => 'Pregunta Íntima', 'timer' => 0, 'text' => '¿Te excita más tomar el control y guiar el ritmo o dejarte llevar por completo con los ojos vendados?'],
+        ['cat' => 'questions', 'level' => 'soft', 'kind' => 'Acuerdo y Deseo', 'timer' => 0, 'text' => 'Para disfrutar más juntos: ¿qué detalle previo (ambiente, música, ritmo o cuidado) hace que te entregues al 100%?'],
+
+        // ── Posiciones y Encuentros (retos guiados con consejo de comodidad) ──
+        ['cat' => 'positions', 'level' => 'soft', 'kind' => 'Posición Romántica', 'timer' => 60, 'text' => 'El Loto Frente a Frente: Siéntate frente a tu pareja abrazando su cintura, respiren al mismo ritmo, bésense lento y balanceen sus cuerpos sin prisa. (Tip: cojín bajo la cadera para comodidad).'],
+        ['cat' => 'positions', 'level' => 'soft', 'kind' => 'Posición Cucharita', 'timer' => 60, 'text' => 'Cucharita Profunda: Acuéstense de lado bien pegados; quien va detrás besa cuello y hombros mientras sus manos recorren pecho, cintura y caderas.'],
+        ['cat' => 'positions', 'level' => 'medium', 'kind' => 'Posición Amazona', 'timer' => 60, 'text' => 'Arriba al Control (Amazona): Quien queda arriba elige exactamente la velocidad, la profundidad y guía las manos de su pareja hacia donde más siente placer.'],
+        ['cat' => 'positions', 'level' => 'medium', 'kind' => 'Posición Elevada', 'timer' => 60, 'text' => 'Misionero Elevado con Almohada: Coloca una almohada firme bajo la cadera para cambiar el ángulo de contacto y mantén mirada fija con besos profundos.'],
+        ['cat' => 'positions', 'level' => 'intense', 'kind' => 'Posición Borde', 'timer' => 60, 'text' => 'Borde de la Cama: Uno recostado justo al borde de la cama y el otro de pie guiando el ritmo con agarre firme en caderas o muslos.'],
+        ['cat' => 'positions', 'level' => 'intense', 'kind' => 'Posición Invertida', 'timer' => 60, 'text' => 'Ritmo Invertido / Espalda Curvada: Prueba el ángulo de espaldas combinando caricias suaves en la columna y cadera, manteniendo comunicación constante sobre la intensidad.'],
+
+        // ── Palabras y Seducción ──
+        ['cat' => 'seduction', 'level' => 'soft', 'kind' => 'Seducción Verbal', 'timer' => 30, 'text' => 'Acércate al oído de tu pareja (o mándale un audio ahora) y susúrrale en voz muy baja qué es lo primero que le harás esta noche.'],
+        ['cat' => 'seduction', 'level' => 'soft', 'kind' => 'Mirada y Tensión', 'timer' => 40, 'text' => 'Sostén la mirada a pocos centímetros de sus labios durante 40 segundos sin tocarle aún, diciendo tres cosas que amas de su cuerpo.'],
+        ['cat' => 'seduction', 'level' => 'medium', 'kind' => 'Palabras al Oído', 'timer' => 35, 'text' => 'Guía verbalmente a tu pareja por 35 segundos: dile paso a paso exactamente cómo quieres que te bese y dónde ponga sus manos.'],
+        ['cat' => 'seduction', 'level' => 'medium', 'kind' => 'Juego de Seducción', 'timer' => 45, 'text' => 'Quita lentamente una prenda (tuya o de tu pareja) usando solamente una mano o los labios, manteniendo una sonrisa provocadora.'],
+        ['cat' => 'seduction', 'level' => 'intense', 'kind' => 'Audio / Susurro 18+', 'timer' => 45, 'text' => 'Describe sin filtros pero con dulzura y pasión tu escena favorita juntos, enfocándote en sonidos, respiración y calor.'],
+
+        // ── Caricias y Masajes Sensoriales ──
+        ['cat' => 'caresses', 'level' => 'soft', 'kind' => 'Caricia Lenta', 'timer' => 60, 'text' => 'Usa únicamente las yemas de los dedos para recorrer suavemente espalda baja, nuca y cintura de tu pareja durante 60 segundos sin hablar.'],
+        ['cat' => 'caresses', 'level' => 'soft', 'kind' => 'Besos sin Manos', 'timer' => 45, 'text' => 'Pon las manos detrás de tu espalda y recorre con besos lentos y aliento tibio el cuello, clavícula y orejas de tu pareja durante 45 segundos.'],
+        ['cat' => 'caresses', 'level' => 'medium', 'kind' => 'Masaje Pasional', 'timer' => 90, 'text' => 'Masaje caliente de 90 segundos en hombros, glúteos y parte interna de los muslos alternando presión firme con roces muy ligeros.'],
+        ['cat' => 'caresses', 'level' => 'medium', 'kind' => 'Sentidos Vendados', 'timer' => 60, 'text' => 'Tu pareja cierra los ojos (o se los vendas) por 60 segundos mientras la sorprendes alternando besos húmedos, soplidos suaves y caricias en zonas sensibles.'],
+        ['cat' => 'caresses', 'level' => 'intense', 'kind' => 'Clímax Lento (Tease)', 'timer' => 75, 'text' => 'Durante 75 segundos dedica caricias y besos continuos muy cerca de su zona más sensible aumentando la excitación, deteniéndote unos segundos justo antes para hacerla desear más.'],
+    ];
+
+    private const PASSION_ROULETTE_ACTIONS = ['Besar lentamente', 'Acariciar con las yemas', 'Susurrar algo picante cerca de', 'Dar masaje tibio en', 'Rozar con los labios'];
+    private const PASSION_ROULETTE_ZONES = ['el cuello y clavícula', 'los labios y mejillas', 'la espalda baja y cintura', 'la parte interna de los muslos', 'el pecho y costillas', 'las caderas y glúteos'];
+    private const PASSION_ROULETTE_MODIFIERS = ['con los ojos cerrados', 'en ritmo muy lento y profundo', 'diciéndole lo mucho que te encanta', 'sin usar las manos', 'con música suave de fondo'];
+
     private const BIBLE_50X50_BANK = [
         // Nivel 1: Fácil (1..5)
         ['tier' => 1, 'q' => '¿Cuántos libros tiene la Biblia protestante en total?', 'options' => ['66 libros', '73 libros', '52 libros', '80 libros'], 'answer' => 0, 'ref' => '39 AT + 27 NT'],
@@ -321,6 +359,23 @@ class PrivateChatGameController extends Controller
             }
         }
 
+        if ($type === 'intimate_passion') {
+            $card = is_array($state['card'] ?? null) ? $state['card'] : [];
+            if (($card['cat'] ?? '') === 'questions') {
+                $answers = is_array($state['answers'] ?? null) ? $state['answers'] : [];
+                $bothAnswered = ($answers['admin'] ?? null) !== null && ($answers['guest'] ?? null) !== null;
+                if (! $bothAnswered && $isActive) {
+                    $other = $viewerRole === 'admin' ? 'guest' : 'admin';
+                    $filtered = $answers;
+                    if (($filtered[$other] ?? null) !== null) {
+                        $filtered[$other] = '__SUBMITTED__';
+                    }
+                    $state['answers'] = $filtered;
+                }
+                $state['revealed'] = $bothAnswered;
+            }
+        }
+
         return $state;
     }
 
@@ -360,7 +415,7 @@ class PrivateChatGameController extends Controller
         }
 
         $validated = $request->validate([
-            'game_type' => ['required', 'string', 'in:ludo,maze,riddle,connect4,draw,truth_or_dare,song_guess,bible_50x50,personal_quiz,memory,penalties'],
+            'game_type' => ['required', 'string', 'in:ludo,maze,riddle,connect4,draw,truth_or_dare,song_guess,bible_50x50,personal_quiz,memory,penalties,intimate_passion'],
             'submode' => ['nullable', 'string', 'max:40'],
             'custom_secret' => ['nullable', 'string', 'max:40'],
             'custom_hint' => ['nullable', 'string', 'max:180'],
@@ -446,6 +501,7 @@ class PrivateChatGameController extends Controller
                 'personal_quiz' => self::handlePersonalQuizAction($g, $myRole, $paired['name'], $op, $payload),
                 'memory' => self::handleMemoryAction($g, $myRole, $paired['name'], $op, $payload),
                 'penalties' => self::handlePenaltiesAction($g, $myRole, $paired['name'], $op, $payload),
+                'intimate_passion' => self::handleIntimatePassionAction($g, $myRole, $paired['name'], $op, $payload),
                 default => ['error' => 'Tipo de juego no válido.', 'status' => 422, 'game' => $g],
             };
         });
@@ -764,6 +820,24 @@ class PrivateChatGameController extends Controller
                 ],
                 '⚽ Duelo de Penales 3D · Tiro #1 listo',
             ],
+            'intimate_passion' => (function () use ($submode, $hostRole, $hostName) {
+                $level = in_array($submode, ['soft', 'medium', 'intense'], true) ? $submode : 'medium';
+                $card = self::pickPassionCard('mix', $level);
+
+                return [
+                    ($card['cat'] ?? '') === 'questions' ? 'both' : $hostRole,
+                    [
+                        'category' => 'mix',
+                        'level' => $level,
+                        'card' => $card,
+                        'answers' => ['admin' => null, 'guest' => null],
+                        'card_num' => 1,
+                        'roulette' => null,
+                        'completed_count' => ['admin' => 0, 'guest' => 0],
+                    ],
+                    '🔥 Pasión & Seducción 18+ iniciado por ' . $hostName,
+                ];
+            })(),
         };
     }
 
@@ -2518,6 +2592,154 @@ class PrivateChatGameController extends Controller
         ];
     }
 
+    // ── 12. PASIÓN & SEDUCCIÓN 18+ (POSICIONES, PALABRAS, CARICIAS, RULETA) ──
+    private static function pickPassionCard(string $category = 'mix', string $level = 'all'): array
+    {
+        $pool = array_values(array_filter(self::PASSION_CARDS, function ($card) use ($category, $level) {
+            $catOk = $category === 'mix' || ($card['cat'] ?? '') === $category;
+            $lvlOk = $level === 'all' || ($card['level'] ?? '') === $level;
+
+            return $catOk && $lvlOk;
+        }));
+        if (empty($pool)) {
+            $pool = array_values(array_filter(
+                self::PASSION_CARDS,
+                fn ($card) => $category === 'mix' || ($card['cat'] ?? '') === $category
+            ));
+        }
+        if (empty($pool)) {
+            $pool = self::PASSION_CARDS;
+        }
+
+        return $pool[array_rand($pool)];
+    }
+
+    private static function handleIntimatePassionAction(PrivateChatGame $g, string $role, string $name, string $op, array $payload): array
+    {
+        $state = is_array($g->state_json) ? $g->state_json : [];
+        $peer = $role === 'admin' ? 'guest' : 'admin';
+        $category = in_array($payload['category'] ?? ($state['category'] ?? 'mix'), ['mix', 'questions', 'positions', 'seduction', 'caresses'], true)
+            ? (string) ($payload['category'] ?? ($state['category'] ?? 'mix'))
+            : 'mix';
+        $level = in_array($payload['level'] ?? ($state['level'] ?? 'medium'), ['all', 'soft', 'medium', 'intense'], true)
+            ? (string) ($payload['level'] ?? ($state['level'] ?? 'medium'))
+            : 'medium';
+
+        if ($op === 'answer') {
+            $text = trim(strip_tags((string) ($payload['text'] ?? '')));
+            if ($text === '') {
+                return ['error' => 'Escribe tu respuesta íntima en secreto.', 'status' => 422, 'game' => $g];
+            }
+            $answers = is_array($state['answers'] ?? null) ? $state['answers'] : ['admin' => null, 'guest' => null];
+            $answers[$role] = Str::limit($text, 300, '');
+            $state['answers'] = $answers;
+            $both = ($answers['admin'] ?? null) !== null && ($answers['guest'] ?? null) !== null;
+            $label = $both ? '🔥 ¡Ambos confesaron! Mira las respuestas' : "💋 {$name} respondió en secreto · Falta tu pareja";
+            $g->forceFill([
+                'state_json' => $state,
+                'last_action_label' => $label,
+                'version' => (int) $g->version + 1,
+            ])->save();
+
+            return ['game' => $g->fresh(), 'notify_peer' => true, 'notify_body' => $label];
+        }
+
+        if ($op === 'complete') {
+            $counts = $state['completed_count'] ?? ['admin' => 0, 'guest' => 0];
+            $counts[$role] = (int) ($counts[$role] ?? 0) + 1;
+            $state['completed_count'] = $counts;
+            $scores = self::incrementScore($g, $role);
+
+            $nextCard = self::pickPassionCard($category, $level);
+            $nextTurn = ($nextCard['cat'] ?? '') === 'questions' ? 'both' : $peer;
+            $state['category'] = $category;
+            $state['level'] = $level;
+            $state['card'] = $nextCard;
+            $state['answers'] = ['admin' => null, 'guest' => null];
+            $state['roulette'] = null;
+            $state['card_num'] = (int) ($state['card_num'] ?? 1) + 1;
+
+            $label = "❤️‍🔥 ¡{$name} lo cumplió (+1)! · Turno #" . $state['card_num'];
+            $g->forceFill([
+                'status' => 'active',
+                'turn_role' => $nextTurn,
+                'state_json' => $state,
+                'scores_json' => $scores,
+                'last_action_label' => $label,
+                'version' => (int) $g->version + 1,
+            ])->save();
+
+            return [
+                'game' => $g->fresh(),
+                'correct' => true,
+                'notify_peer' => true,
+                'notify_body' => "❤️‍🔥 {$name} cumplió el reto y te toca en Pasión 18+",
+            ];
+        }
+
+        if ($op === 'spin_roulette') {
+            $action = self::PASSION_ROULETTE_ACTIONS[array_rand(self::PASSION_ROULETTE_ACTIONS)];
+            $zone = self::PASSION_ROULETTE_ZONES[array_rand(self::PASSION_ROULETTE_ZONES)];
+            $mod = self::PASSION_ROULETTE_MODIFIERS[array_rand(self::PASSION_ROULETTE_MODIFIERS)];
+            $dur = [30, 45, 60, 75][array_rand([30, 45, 60, 75])];
+
+            $state['category'] = $category;
+            $state['level'] = $level;
+            $state['card_num'] = (int) ($state['card_num'] ?? 1) + 1;
+            $state['answers'] = ['admin' => null, 'guest' => null];
+            $state['card'] = [
+                'cat' => 'caresses',
+                'level' => $level === 'all' ? 'medium' : $level,
+                'kind' => '🎲 Ruleta del Deseo',
+                'timer' => $dur,
+                'text' => "{$action} {$zone} ({$mod}) durante {$dur} segundos.",
+            ];
+            $state['roulette'] = [
+                'action' => $action,
+                'zone' => $zone,
+                'modifier' => $mod,
+                'duration' => $dur,
+                'seq' => (int) ($state['roulette']['seq'] ?? 0) + 1,
+            ];
+
+            $label = "🎲 {$name} giró la Ruleta del Deseo ({$dur}s)";
+            $g->forceFill([
+                'status' => 'active',
+                'turn_role' => $role,
+                'state_json' => $state,
+                'last_action_label' => $label,
+                'version' => (int) $g->version + 1,
+            ])->save();
+
+            return ['game' => $g->fresh(), 'notify_peer' => true, 'notify_body' => $label];
+        }
+
+        if (in_array($op, ['next_card', 'skip', 'set_filter'], true)) {
+            $nextCard = self::pickPassionCard($category, $level);
+            $nextTurn = ($nextCard['cat'] ?? '') === 'questions' ? 'both' : ($op === 'next_card' ? $peer : $role);
+            $state['category'] = $category;
+            $state['level'] = $level;
+            $state['card'] = $nextCard;
+            $state['answers'] = ['admin' => null, 'guest' => null];
+            $state['roulette'] = null;
+            $state['card_num'] = (int) ($state['card_num'] ?? 1) + 1;
+
+            $prefix = $op === 'skip' ? '🤍 Cambio cómodo de carta' : '🔥 Nueva carta 18+';
+            $label = "{$prefix} · {$nextCard['kind']}";
+            $g->forceFill([
+                'status' => 'active',
+                'turn_role' => $nextTurn,
+                'state_json' => $state,
+                'last_action_label' => $label,
+                'version' => (int) $g->version + 1,
+            ])->save();
+
+            return ['game' => $g->fresh()];
+        }
+
+        return ['error' => 'Acción inválida en Pasión & Seducción.', 'status' => 422, 'game' => $g];
+    }
+
     private static function incrementScore(PrivateChatGame $g, string $winnerRole): array
     {
         $scores = is_array($g->scores_json) ? $g->scores_json : ['admin' => 0, 'guest' => 0];
@@ -2571,6 +2793,7 @@ class PrivateChatGameController extends Controller
             'personal_quiz' => '5 Preguntas Personales',
             'memory' => 'Memoria Romántica 3D',
             'penalties' => 'Penales 3D',
+            'intimate_passion' => 'Pasión & Seducción 18+',
             default => 'Juegos en Pareja',
         };
     }

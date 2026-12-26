@@ -5218,3 +5218,108 @@ dialog.pchat-games-modal::backdrop {
     opacity: 0.55;
     cursor: not-allowed;
 }
+
+/* ── 12. Pasión & Seducción 18+ (Terciopelo Carmesí 3D + Ruleta + Cronómetro) ── */
+.pchat-passion-wrap {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 10px;
+}
+
+.pchat-passion-filter-row {
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: center;
+    gap: 5px;
+    width: min(460px, 100%);
+}
+
+.pchat-passion-pill {
+    border: 1px solid rgba(190, 24, 93, 0.3);
+    background: #ffffff;
+    color: #831843;
+    border-radius: 999px;
+    padding: 4px 10px;
+    font-size: 11px;
+    font-weight: 800;
+    cursor: pointer;
+}
+
+.pchat-passion-pill.is-active {
+    background: linear-gradient(135deg, #9f1239, #4c0519);
+    color: #fde047;
+    border-color: #eab308;
+    box-shadow: 0 3px 10px rgba(76, 5, 25, 0.28);
+}
+
+.pchat-passion-scene {
+    perspective: 1150px;
+    width: min(460px, 100%);
+}
+
+.pchat-passion-card {
+    background: radial-gradient(circle at 22% 18%, #9f1239 0%, #6b0f2a 55%, #3b0718 100%);
+    color: #fff1f2;
+    border-radius: 20px;
+    padding: 18px 16px;
+    border: 2px solid rgba(250, 204, 21, 0.55);
+    box-shadow: 0 18px 34px rgba(59, 7, 24, 0.42), inset 0 1px 0 rgba(255, 255, 255, 0.28);
+    text-align: center;
+    transform-style: preserve-3d;
+}
+
+.pchat-passion-card-top {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    margin-bottom: 10px;
+    font-size: 11px;
+    font-weight: 800;
+}
+
+.pchat-passion-kind {
+    background: rgba(250, 204, 21, 0.2);
+    color: #fde047;
+    padding: 3px 10px;
+    border-radius: 999px;
+    border: 1px solid rgba(250, 204, 21, 0.4);
+}
+
+.pchat-passion-lvl {
+    color: #fbcfe8;
+}
+
+.pchat-passion-text {
+    margin: 0;
+    font-size: 14.5px;
+    font-weight: 700;
+    line-height: 1.48;
+    color: #ffffff;
+}
+
+.pchat-passion-timer-row {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    gap: 10px;
+    margin-top: 12px;
+}
+
+.pchat-passion-timer-badge {
+    background: rgba(0, 0, 0, 0.35);
+    color: #fde047;
+    border: 1px solid rgba(250, 204, 21, 0.45);
+    border-radius: 999px;
+    padding: 4px 12px;
+    font-size: 13px;
+    font-weight: 900;
+}
+
+.pchat-passion-consent-note {
+    margin: 0;
+    font-size: 10.5px;
+    color: #9d174d;
+    text-align: center;
+}

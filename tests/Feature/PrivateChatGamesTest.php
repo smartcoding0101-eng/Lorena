@@ -40,7 +40,8 @@ class PrivateChatGamesTest extends TestCase
             ->assertSee('data-start-game="bible_50x50"', false)
             ->assertSee('data-start-game="personal_quiz"', false)
             ->assertSee('data-start-game="memory"', false)
-            ->assertSee('data-start-game="penalties"', false);
+            ->assertSee('data-start-game="penalties"', false)
+            ->assertSee('data-start-game="intimate_passion"', false);
     }
 
     public function test_all_six_in_chat_games_sync_and_protect_secrets(): void
@@ -342,5 +343,53 @@ class PrivateChatGamesTest extends TestCase
         // 10) Memoria 3D & Penales 3D siguen operativos
         $this->postJson('/private-chat/games/start', ['game_type' => 'memory'])->assertOk();
         $this->postJson('/private-chat/games/start', ['game_type' => 'penalties'])->assertOk();
+    }
+
+    public function test_intimate_passion_couple_game_syncs_and_protects_secrets(): void
+    {
+        $this->postJson('/private-chat/pair', [
+            'password' => 'Admin12345',
+            'role' => 'admin',
+            'display_name' => 'Administrador',
+        ])->assertOk();
+
+        // 11) Pasión & Seducción 18+: preguntas secretas ocultas hasta que ambos confiesan + ruleta y categorías
+        $this->postJson('/private-chat/games/start', ['game_type' => 'intimate_passion', 'submode' => 'medium'])
+            ->assertOk()
+            ->assertJsonPath('game.game_type', 'intimate_passion');
+
+        $this->postJson('/private-chat/games/action', [
+            'op' => 'set_filter',
+            'payload' => ['category' => 'questions', 'level' => 'intense'],
+        ])->assertOk()
+            ->assertJsonPath('game.state.card.cat', 'questions');
+
+        $this->postJson('/private-chat/games/action', [
+            'op' => 'answer',
+            'payload' => ['text' => 'Masaje lento al oído'],
+        ])->assertOk()
+            ->assertJsonPath('game.state.revealed', false);
+
+        $this->withSession([])->postJson('/private-chat/pair', [
+            'password' => 'Admin12345',
+            'role' => 'guest',
+        ])->assertOk();
+
+        $this->getJson('/private-chat/games/state')
+            ->assertOk()
+            ->assertJsonPath('game.state.answers.admin', '__SUBMITTED__')
+            ->assertJsonPath('game.state.revealed', false);
+
+        $this->postJson('/private-chat/games/action', [
+            'op' => 'spin_roulette',
+            'payload' => ['category' => 'caresses', 'level' => 'medium'],
+        ])->assertOk()
+            ->assertJsonPath('game.state.roulette.seq', 1);
+
+        $this->postJson('/private-chat/games/action', [
+            'op' => 'complete',
+            'payload' => ['category' => 'positions', 'level' => 'medium'],
+        ])->assertOk()
+            ->assertJsonPath('game.scores.guest', 1);
     }
 }

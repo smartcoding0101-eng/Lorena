@@ -102,7 +102,7 @@
                             <div class="pchat-more-menu" id="pchat-more-menu" role="menu" hidden>
                                 <button type="button" class="pchat-menu-item" id="pchat-more-games-btn" role="menuitem">
                                     <span class="pchat-menu-icon" aria-hidden="true">🎮</span>
-                                    <span>Juegos 3D en pareja (11)</span>
+                                    <span>Juegos 3D en pareja (12)</span>
                                     <span class="pchat-menu-status-dot" id="pchat-games-menu-dot" aria-hidden="true"></span>
                                 </button>
                                 <button type="button" class="pchat-menu-item" id="pchat-voice-call-btn" role="menuitem">
@@ -844,6 +844,18 @@
                         <div class="pchat-gc-head"><span>⚽</span><strong>Penales 3D en Pareja</strong></div>
                         <p>Pateador vs portero en arco 3D: apuntan en secreto y el balón vuela en tiempo real.</p>
                         <button type="button" class="pchat-gc-play-btn" data-start-game="penalties">▶ Jugar Penales 3D</button>
+                    </article>
+
+                    <!-- 12. Pasión & Seducción 18+ (NUEVO) -->
+                    <article class="pchat-game-card is-new-game">
+                        <div class="pchat-gc-head"><span>🔥</span><strong>Pasión & Seducción 18+</strong><span class="pchat-gc-new-badge">18+</span></div>
+                        <p>Posiciones, preguntas íntimas secretas, seducción, caricias con cronómetro y Ruleta del Deseo.</p>
+                        <div class="pchat-gc-pills" role="group" aria-label="Nivel de intensidad">
+                            <button type="button" class="pchat-gc-pill" data-game-opt="intimate_passion" data-submode="soft">🌸 Suave</button>
+                            <button type="button" class="pchat-gc-pill is-active" data-game-opt="intimate_passion" data-submode="medium">🔥 Pasional</button>
+                            <button type="button" class="pchat-gc-pill" data-game-opt="intimate_passion" data-submode="intense">❤️‍🔥 Intenso</button>
+                        </div>
+                        <button type="button" class="pchat-gc-play-btn" data-start-game="intimate_passion">▶ Abrir Juego 18+</button>
                     </article>
                 </div>
             </div>
